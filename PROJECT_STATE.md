@@ -1,6 +1,12 @@
 # Project state
 
-Status: 2026-10-25. The v0.2 FIXED-7 sink/listener pipeline is implemented. Historical scaffold work is retained below.
+## Header formatting fix — 2026-10-26
+
+Corrected the local formatter executable path in both `.idea/editor.xml` and `.idea/codeStyles/Project.xml`; both pointed to the `.clang-format` style file instead of CLion's bundled `clang-format.exe`. The existing C++ style also covers `.hpp` headers without additional extension rules. Both local settings files remain ignored by Git.
+
+Validation: both XML files parse, a deliberately unformatted sample produces identical output for `.hpp` and `.cpp`, the formatted header passes `--dry-run --Werror`, and the formatter processes `core/QueuedMessage.hpp` successfully. Source files were not rewritten. No build settings changed; no compilation or live CLion GUI validation was performed.
+
+Status: 2026-10-26. The v0.2 FIXED-7 sink/listener pipeline is implemented. Historical scaffold work is retained below.
 The user has changed the target's requested language standard from C++20 to C++26.
 Working rules: [AGENTS.md](AGENTS.md). Structure and contracts: [MAP.md](MAP.md).
 
@@ -234,3 +240,21 @@ ctest --test-dir build/cli -C Debug --output-on-failure --no-tests=error
 cmake --build build/cli --config Release
 ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
 ```
+
+## No-argument startup and console banner ? 2026-10-26
+
+Preserved the user's simplified `main()` and explicit configuration path. Added a signal-controlled wait so the asynchronous sink remains alive, explicit `stop()` to flush/join and propagate worker failures, and a nonzero exit on exceptions. Ctrl+C stops collection; final counters print after successful shutdown. CLion uses `bin/` as its working directory for the relative output path. No CLI options are supported.
+
+Replaced the oversized Python banner with compact ASCII branding and wrote it to stdout so CLion does not treat the banner as error output. Python remains unchanged.
+
+Validation: Intel Debug and Release builds passed. Separate eight-second no-argument live Binance runs received and archived 1,542 and 1,152 records respectively, across all six lanes, with zero overruns. Both handled an actual Windows console Ctrl+C event, closed their JSON files, and exited with code 0. Independent Python JSON reads counted exactly the accepted records. No rotation or cloud upload was exercised. The existing IntegrationTest runner still requires the removed CLI configuration/timed-run interface and was not run; its historical results above do not validate this entry point.
+
+## Minimal main - 2026-10-26
+
+At the user's request, removed signal handlers, exception handling and status output from main. It loads the same configuration, starts the sink and sleeps for one second while it is running, without a time limit. A worker-triggered stop leaves the loop and calls `stop()` to propagate failures. External process termination no longer performs the previously tested graceful Ctrl+C shutdown.
+
+Validation: Debug and Release built successfully and each remained running during a three-second no-argument smoke check, then was forcibly terminated. This check does not validate graceful shutdown or archive completion.
+
+## Original banner retained - 2026-10-26
+
+The original Python ASCII banner is restored in the working tree. Retained stdout output in the sink constructor, avoiding CLion stderr coloring. Debug and Release builds passed; captured application output confirmed the complete banner on stdout in both variants. The wide banner still needs sufficient console width or a smaller monospace font.

@@ -64,15 +64,15 @@ SCALE-OUT, kernel timestamp provenance and DPDK/AF_XDP/io_uring bypass remain th
 
 ## Running
 
-From `bin/`:
+Run the application without arguments from `bin/`, or use the shared CLion run configuration:
 
 ```powershell
-../build/cli/Release/UnhumanBinanceDataProcessor.exe --config Config.example.json
-../build/cli/Release/UnhumanBinanceDataProcessor.exe --config Config.example.json --run-for 30
-../build/cli/Release/UnhumanBinanceDataProcessor.exe --config Config.example.json --check-config
+../build/cli/Release/UnhumanBinanceDataProcessor.exe
 ```
 
-Ctrl+C requests shutdown. No arguments print usage. `--check-config` validates and creates the output directory without starting workers. Configuration uses camelCase. `runtime` exposes memory limits, timeouts, CPU mapping, snapshots, CA and endpoint overrides.
+`Main.cpp` loads the explicitly selected absolute `bin/Config.example.json` path. Edit that path when moving the checkout. Relative output paths resolve against the working directory; CLion uses `bin/`, placing the example output in the project `dump/` directory.
+
+The main thread sleeps while the sink runs, with no time limit. If a worker stops the sink, `stop()` joins workers and propagates its failure. There are no custom signal handlers or final counters in main; terminating the process externally does not request a graceful flush. There are no CLI options. Configuration uses camelCase; `runtime` exposes memory limits, timeouts, CPU mapping, snapshots, CA and endpoint overrides.
 
 For Backblaze use `saveTarget: backblaze` and the original variables `BACKBLAZE_ACCESS_KEY_ID`, `BACKBLAZE_SECRET_ACCESS_KEY`, `BACKBLAZE_ENDPOINT_URL`, `BACKBLAZE_BUCKET_NAME`. Endpoint/bucket can also appear in JSON `blobConnParams`; credentials are loaded from the environment. No `.env` file is read or logged.
 

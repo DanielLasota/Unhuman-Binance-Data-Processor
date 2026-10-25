@@ -8,7 +8,7 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 
 | Path | Responsibility / Python counterpart |
 | --- | --- |
-| `bin/Main.cpp`, `bin/Config.example.json` | Configuration, CLI, signals, timed runs and final counters / `bin/main_data_sink.py` |
+| `bin/Main.cpp`, `bin/Config.example.json` | Fixed configuration path, no-argument startup and continuous wait / `bin/main_data_sink.py` |
 | `data_sink/DataSinkFacade.*` | `BinanceDataSink`, `launchDataSink`, thread lifecycle and errors / `data_sink/data_sink_facade.py` |
 | `data_listener/DataListenerFacade.*` | `BinanceDataListener`, observers and launch helper / `listener/listener_facade.py` |
 | `core/StreamSrv.*` | `StreamService`, six ingress owners, old/new sockets, generation acknowledgements, subscription commands / `stream_srv.py` |
@@ -52,4 +52,6 @@ Every ingress ring has one producer and one collector consumer. Both sockets dur
 
 ## Build
 
-One Intel C/C++ toolchain and one application target, with Debug and Release profiles. `BUILD_TESTING=ON` adds `URLFactoryTest`, `RuntimeTest` and a Python integration CTest entry. Assertions stay active in Release. The CLion application runs from `bin/` with `--config Config.example.json`. CLI output remains `build/cli`. Linux branches were not built in this Windows session.
+The root `.clang-format` applies to C++ sources and `.hpp` headers. Local CLion formatter executable settings must point to `clang-format.exe`, not the style file.
+
+One Intel C/C++ toolchain and one application target, with Debug and Release profiles. `BUILD_TESTING=ON` adds `URLFactoryTest`, `RuntimeTest` and a Python integration CTest entry. Assertions stay active in Release. The CLion application runs from `bin/` without arguments; `Main.cpp` selects the configuration path. CLI output remains `build/cli`. Linux branches were not built in this Windows session.
