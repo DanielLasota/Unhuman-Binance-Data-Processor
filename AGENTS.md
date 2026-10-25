@@ -1,6 +1,6 @@
 # Working rules
 
-This project is an incremental C++ port of the Binance listener and archiver.
+This project is a C++ port of the Binance listener and archiver implementing the v0.2 FIXED-7 baseline.
 The current CMake target requests C++26.
 Python reference: `C:\Users\daniel\PycharmProjects\Binance-Data-Processor\binance_data_processor`.
 Do not modify the Python project as part of porting unless explicitly asked.
@@ -30,9 +30,13 @@ Do not modify the Python project as part of porting unless explicitly asked.
 - The intended design uses threads and SRB/SPSC queues. Each SPSC queue has exactly one producer and one consumer.
 - Synchronize data visibility with atomics and appropriate memory ordering; `volatile` is not synchronization. Optimization flags do not fix data races.
 - Do not force non-temporal stores in queues without analyzing data publication and required fences. The current policy is `/Qopt-streaming-stores:never`.
-- Keep one Intel toolchain and one application executable/run configuration. Debug and Release are two build profiles of that same program. The optional `URLFactoryTest` executable is enabled with `BUILD_TESTING`. Do not add a separate “nuclear” variant.
+- Keep one Intel C/C++ toolchain and one application executable/run configuration. Debug and Release are two build profiles of that same program. Optional `URLFactoryTest` and `RuntimeTest` executables are enabled with `BUILD_TESTING`. Do not add a separate “nuclear” variant.
 - When changing queues, check ordering, full/empty buffers, wraparound, dropped or duplicated records, and shutdown with pending data.
 - Do not copy secrets from Python or `.env` files into source code, documentation or logs.
+- Architecture reference: `binance_architecture_v0_2/DECISIONS.md`. The user's explicit Python TQ/DDQ equality requirement overrides its proposed replacement predicates. Do not replace those predicates or raw `@trade` feeds without a new user instruction.
+- Each ingress owner services both old and new sockets. Only the collector writes its recycle SPSC; archive workers return completions through separate queues. Preserve the full release/acquire ownership chain.
+- Retain explicit failure on exhausted ingress/spool budgets. Never report accepted RAM records as committed cloud objects. Keep timestamp provenance and units explicit.
+- Python compatibility, source-specific no-op methods and C++ lifetime differences are documented in `IMPLEMENTATION.md`. Read that contract before changing queues, rotation or archive formats.
 
 ## After making changes
 

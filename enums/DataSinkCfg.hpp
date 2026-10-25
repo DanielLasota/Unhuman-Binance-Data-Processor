@@ -4,6 +4,7 @@
 #include "enums/InstrumentMatrix.hpp"
 #include "enums/SaveTargetEnum.hpp"
 #include "enums/TimeCfg.hpp"
+#include "enums/RuntimeCfg.hpp"
 
 #include <optional>
 #include <string>
@@ -15,4 +16,8 @@ struct DataSinkCfg {
   std::optional<BlobConnParams> blobConnParams{};
   std::string savePath = "../dump/";
   bool showLogo = true;
+  RuntimeCfg runtime{};
+
+  void validate();
+  static DataSinkCfg fromFile(const std::string &path);
 };

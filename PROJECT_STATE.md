@@ -1,6 +1,6 @@
 # Project state
 
-Status: 2026-10-25. Initial stages of the Python-to-C++ port.
+Status: 2026-10-25. The v0.2 FIXED-7 sink/listener pipeline is implemented. Historical scaffold work is retained below.
 The user has changed the target's requested language standard from C++20 to C++26.
 Working rules: [AGENTS.md](AGENTS.md). Structure and contracts: [MAP.md](MAP.md).
 
@@ -15,10 +15,7 @@ Working rules: [AGENTS.md](AGENTS.md). Structure and contracts: [MAP.md](MAP.md)
 - Intel oneAPI `icx-cl`, C++26 requested by CMake, system `Threads::Threads` target.
 - PascalCase/camelCase rules, preservation of Python names and a preference for simple code.
 
-This is a set of data declarations and a minimal entry point.
-WebSockets, REST, worker threads, SRB/SPSC queues, persistence, uploads and complete sink/listener facades are not implemented.
-Most Python helper methods, configuration validation, environment loading and automatic output-directory creation have not been ported. The URL factory validates its basic inputs.
-There is no scraper. The source Python project remains unchanged.
+The list above describes the initial scaffold. Current implementation includes WebSocket/TLS transport, REST snapshots, worker threads, SPSC/slab ownership, streaming JSON/ZIP64, bounded Backblaze upload/retry and sink/listener facades. Configuration validation, environment loading and output-directory creation are implemented. See [IMPLEMENTATION.md](IMPLEMENTATION.md) and the v0.2 evidence section below. There is no scraper; it is outside the architecture's scope. The source Python project remains unchanged.
 
 ## Building
 
@@ -203,7 +200,37 @@ Known limitation: `BlockIndent` places a multiline closing `) {` at the declarat
 
 The local `.idea/editor.xml` selected a custom formatter executable but pointed to the repository's `.clang-format` configuration file. Corrected that executable path to CLion's bundled Windows x64 `clang-format.exe`. The executable runs, accepts the current style file and formats a header successfully. Local editor settings remain ignored by Git; source files and the user's style edits were preserved. The user also confirmed the closing `) {` aligned with the declaration.
 
-## Next steps
+## Architecture v0.2 implementation — 2026-10-25
 
-Port subsequent modules according to the user's next instructions.
-Before implementing SRB/SPSC, define the full-buffer, record-publication and thread-shutdown contracts.
+Read the complete design decisions/model and the corresponding Python sink, stream, client, collector, queues, writer, archiver, snapshots, emergency sender, S3, listener and configuration modules. Implemented the FIXED-7 baseline in one process with six ingress owners and bounded downstream handoff. The user's TQ/DDQ predicate requirement explicitly supersedes the architecture's proposed replacement acceptance rules. No TQ/DDQ tests were written or executed.
+
+The implementation includes custom RFC 6455 upgrade/frame/fragment/control handling over curl's TCP/TLS connect-only adapter; preallocated normal/large slabs; batch SPSC plus completion/recycle queues; source-compatible filters; ordered generational rotation control; explicit disconnect/overrun/deadline records; incremental JSON/ZIP64; per-window parts/manifests; shared strict spool byte reservations; SigV4 single/multipart upload, abort, retry and cancellation; REST snapshots; observer facade; CLI/configuration and graceful shutdown. Exact contracts and limits are in [IMPLEMENTATION.md](IMPLEMENTATION.md).
+
+Dependencies are pinned by version and archive SHA-256: curl tag `curl-8_23_0` (its source reports `8.23.0-DEV`), zlib `v1.3.2`, simdjson `v5.0.5`. They build with the existing Intel toolchain. Windows TLS uses Schannel; crypto primitives use BCrypt. No external WebSocket library is used. Test-only prerequisites are Python and OpenSSL for generating a local certificate. Both CLion profiles explicitly select `icx-cl` for C and C++; the single application run configuration loads `Config.example.json`.
+
+Validation on Windows x64 / i9-13980HX (24 physical cores, 32 logical processors), Intel oneAPI 2025.3.1, CMake 4.1.2:
+
+- Debug and Release builds and all three CTest entries passed: URLFactoryTest, RuntimeTest, IntegrationTest. Current own-source compilation emits no warnings; test targets use warnings as errors and retain assertions in Release.
+- SPSC checks cover full/empty, wraparound, caller ownership on failed put, large slab exhaustion, payload lifetime, partial final batches and 400,000 concurrently transferred variable-sized records. The consumer reads/verifies every payload byte and deliberately pauses.
+- Local integration uses real WSS/TLS and tests trusted and untrusted certificates, incorrect upgrades, invalid masked/RSV/continuation/control/length/UTF-8/close frames, interleaved ping, fragmented messages and a 70,000-byte transport message.
+- Six local WSS lanes each deliver 100 records, including one 300,000-byte field per lane, through actual JSON, ZIP and Backblaze-fixture runs. Output is opened with Python's independent JSON/ZIP readers; record counts, CRCs, timestamps, snapshots, part manifests and clean shutdown are checked.
+- A local S3 fixture independently verifies AWS SigV4 headers and payload hashes, receives a multipart file larger than 9 MiB, verifies part assembly, injects a retryable failure, and checks abort on an error body returned with HTTP 200. This is a labelled fixture, not a real B2 account upload.
+- Additional cancellation verification stalls a multipart PUT and checks termination within five seconds. The integration runner then resumes any completed spool files retained during application shutdown and verifies their remote objects/manifests. A fixture assumption that shutdown must empty the spool was corrected to this explicit recovery contract.
+- Both native CLion profile commands configured, built and ran `--check-config` successfully with testing disabled, retaining one application target. All nine Python files listed in the supplied architecture source manifest still match their SHA-256 hashes. Formatting and `git diff --check` passed. No source Python file or supplied architecture artifact was edited.
+- A preliminary pinned Release in-memory measurement on logical CPUs 1/2 transferred 400,000 records / 217,297,600 payload bytes in 0.164922 s: approximately 2.43M records/s and 1.32 GB/s. Sampled p50 was 57,000 ns and p99 11,095,700 ns, including deliberate consumer pauses. This measures payload copy/read/check, not descriptor-only throughput or WebSockets; no competitive baseline or fastest-queue claim is made. Reproduce with `build/cli/Release/RuntimeTest.exe --benchmark`.
+- An 8-second live Binance listen-only smoke received/accepted 410 messages with zero overruns. A follow-up 20-second run confirmed all six feeds: Spot trade 1,147; USD-M trade 532; COIN-M trade 48; Spot depth 192; USD-M depth 189; COIN-M depth 174. Total 2,282 messages / 1,364,249 payload bytes; zero overruns and no worker failure. Rotation was not exercised.
+- A final six-second live ZIP run accepted 164 records and flushed five ZIP files at shutdown. Independent Python ZIP/CRC/JSON reading confirmed exactly 164 archived records and no remaining `.part` files. COIN-M trade was silent during this shorter run; its live reception was established by the earlier 20-second run.
+
+Remaining validation boundaries: no TQ/DDQ rotation tests by user request, no real authenticated B2 bucket, no Linux build/runtime (WSL is unavailable), no kernel/NIC timestamp provenance, no production soak or competitive queue benchmark. These are not presented as validated. SCALE-OUT and bypass remain the design's later measured alternatives. No 100M/s guarantee is asserted.
+
+Build from a terminal initialized for Intel and MSVC:
+
+```powershell
+$env:CC = "icx-cl"
+$env:CXX = "icx-cl"
+cmake -S . -B build/cli -G "Ninja Multi-Config" -DBUILD_TESTING=ON
+cmake --build build/cli --config Debug
+ctest --test-dir build/cli -C Debug --output-on-failure --no-tests=error
+cmake --build build/cli --config Release
+ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
+```

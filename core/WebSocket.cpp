@@ -1,0 +1,327 @@
+#include "core/WebSocket.hpp"
+#include "utils/Runtime.hpp"
+#include <simdjson.h>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <map>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+std::string lower(
+  std::string_view value
+) {
+  std::string result(value);
+  std::ranges::transform(result, result.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  return result;
+}
+std::string_view trim(
+  std::string_view value
+) {
+  auto first = value.find_first_not_of(" \t\r\n");
+  if (first == std::string_view::npos)
+    return {};
+  return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
+}
+bool containsToken(
+  std::string_view value,
+  std::string_view expected
+) {
+  while (!value.empty()) {
+    auto comma = value.find(',');
+    if (lower(trim(value.substr(0, comma))) == expected)
+      return true;
+    if (comma == std::string_view::npos)
+      return false;
+    value.remove_prefix(comma + 1);
+  }
+  return false;
+}
+}
+
+WebSocket::WebSocket(
+  const std::string &url,
+  std::size_t maxMessageBytes,
+  const std::string &caFile,
+  int connectTimeoutSeconds
+)
+    : maxMessageBytes(maxMessageBytes),
+      deadline(std::chrono::steady_clock::now() + std::chrono::seconds(connectTimeoutSeconds)) {
+  initializeNetwork();
+  std::string transportUrl = url;
+  if (url.starts_with("wss://"))
+    transportUrl.replace(0, 3, "https");
+  else if (url.starts_with("ws://"))
+    transportUrl.replace(0, 2, "http");
+  else
+    throw std::invalid_argument("WebSocket URL must use ws or wss");
+  std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> parsed(curl_url(), curl_url_cleanup);
+  if (!parsed || curl_url_set(parsed.get(), CURLUPART_URL, transportUrl.c_str(), 0) != CURLUE_OK)
+    throw std::invalid_argument("Invalid WebSocket URL");
+  auto part = [&](CURLUPart field) {
+    char *value = nullptr;
+    auto result = curl_url_get(parsed.get(), field, &value, 0);
+    if (result != CURLUE_OK)
+      return std::string{};
+    std::string text(value);
+    curl_free(value);
+    return text;
+  };
+  auto host = part(CURLUPART_HOST);
+  if (url.starts_with("ws://") && host != "127.0.0.1" && host != "localhost" && host != "[::1]")
+    throw std::invalid_argument("Plaintext WebSocket is limited to loopback fixtures");
+  auto port = part(CURLUPART_PORT);
+  auto path = part(CURLUPART_PATH);
+  auto query = part(CURLUPART_QUERY);
+  if (!query.empty())
+    path += '?' + query;
+  if (!port.empty())
+    host += ':' + port;
+  std::array<char, 16> nonce;
+  secureRandom(nonce.data(), nonce.size());
+  auto key = base64({nonce.data(), nonce.size()});
+  expectedAccept = websocketAccept(key);
+  request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+  input.reserve(maxMessageBytes + 65536);
+  fragments.reserve(maxMessageBytes);
+  output.reserve(65536);
+  handle = curl_easy_init();
+  multi = curl_multi_init();
+  if (!handle || !multi) {
+    if (handle)
+      curl_easy_cleanup(handle);
+    if (multi)
+      curl_multi_cleanup(multi);
+    throw std::bad_alloc();
+  }
+  configureHttp(handle, transportUrl, caFile, connectTimeoutSeconds);
+  curl_easy_setopt(handle, CURLOPT_CONNECT_ONLY, 1L);
+  if (curl_multi_add_handle(multi, handle) != CURLM_OK) {
+    curl_multi_cleanup(multi);
+    curl_easy_cleanup(handle);
+    throw std::runtime_error("Cannot initialize transport");
+  }
+}
+
+WebSocket::~WebSocket() {
+  if (multi && handle)
+    curl_multi_remove_handle(multi, handle);
+  if (handle)
+    curl_easy_cleanup(handle);
+  if (multi)
+    curl_multi_cleanup(multi);
+}
+
+void WebSocket::validateUpgrade(
+  std::string_view response,
+  std::string_view expectedAccept
+) {
+  auto first = response.find("\r\n");
+  if (first == std::string_view::npos || (!response.substr(0, first).starts_with("HTTP/1.1 101 ") && response.substr(0, first) != "HTTP/1.1 101"))
+    throw std::runtime_error("WebSocket upgrade rejected");
+  std::map<std::string, std::string> headers;
+  response.remove_prefix(first + 2);
+  while (!response.empty() && !response.starts_with("\r\n")) {
+    auto end = response.find("\r\n");
+    auto line = response.substr(0, end);
+    auto colon = line.find(':');
+    if (end == std::string_view::npos || colon == std::string_view::npos)
+      throw std::runtime_error("Malformed WebSocket upgrade");
+    auto key = lower(trim(line.substr(0, colon)));
+    if (!headers.emplace(key, trim(line.substr(colon + 1))).second)
+      throw std::runtime_error("Duplicate WebSocket upgrade header");
+    response.remove_prefix(end + 2);
+  }
+  if (lower(headers["upgrade"]) != "websocket" || !containsToken(headers["connection"], "upgrade") || headers["sec-websocket-accept"] != expectedAccept || headers.contains("sec-websocket-extensions") || headers.contains("sec-websocket-protocol"))
+    throw std::runtime_error("Invalid WebSocket upgrade response");
+}
+
+bool WebSocket::flushOutput() {
+  while (outputOffset < output.size()) {
+    std::size_t sent = 0;
+    auto result = curl_easy_send(handle, output.data() + outputOffset, output.size() - outputOffset, &sent);
+    if (result == CURLE_AGAIN)
+      return false;
+    if (result != CURLE_OK || sent == 0)
+      throw std::runtime_error("WebSocket send failed");
+    outputOffset += sent;
+  }
+  output.clear();
+  outputOffset = 0;
+  return true;
+}
+
+bool WebSocket::poll(
+  const MessageHandler &handler
+) {
+  if (state == State::Closed)
+    return false;
+  if ((state == State::Connecting || state == State::Handshake || state == State::Closing) && std::chrono::steady_clock::now() >= deadline)
+    throw std::runtime_error("WebSocket handshake/close timeout");
+  if (state == State::Connecting) {
+    int running = 0;
+    if (curl_multi_perform(multi, &running) != CURLM_OK)
+      throw std::runtime_error("WebSocket connect failed");
+    int remaining = 0;
+    auto *message = curl_multi_info_read(multi, &remaining);
+    if (!message)
+      return false;
+    if (message->msg != CURLMSG_DONE || message->data.result != CURLE_OK)
+      throw std::runtime_error("WebSocket TCP/TLS connect failed");
+    output = request;
+    state = State::Handshake;
+  }
+  bool flushed = flushOutput();
+  if (state == State::Closing && flushed) {
+    state = State::Closed;
+    return false;
+  }
+  bool progress = false;
+  std::array<char, 32768> bytes;
+  for (int drain = 0; drain < 32; ++drain) {
+    std::size_t count = 0;
+    auto result = curl_easy_recv(handle, bytes.data(), bytes.size(), &count);
+    auto ts = epochNs();
+    if (result == CURLE_AGAIN)
+      break;
+    if (result != CURLE_OK || count == 0)
+      throw std::runtime_error("WebSocket connection lost");
+    progress = true;
+    if (input.size() + count > maxMessageBytes + 65536)
+      throw std::runtime_error("WebSocket receive limit exceeded");
+    input.append(bytes.data(), count);
+    if (state == State::Handshake) {
+      auto end = input.find("\r\n\r\n");
+      if (end == std::string::npos) {
+        if (input.size() > 16384)
+          throw std::runtime_error("WebSocket upgrade headers too large");
+        continue;
+      }
+      validateUpgrade(std::string_view(input).substr(0, end + 4), expectedAccept);
+      input.erase(0, end + 4);
+      state = State::Open;
+    }
+    parseFrames(handler, ts);
+    if (state == State::Closing)
+      break;
+  }
+  flushOutput();
+  return progress;
+}
+
+void WebSocket::sendFrame(
+  std::uint8_t opcode,
+  std::string_view payload
+) {
+  if (payload.size() > 60000 || output.size() + payload.size() + 14 > 65536)
+    throw std::runtime_error("WebSocket output limit exceeded");
+  output += static_cast<char>(0x80 | opcode);
+  if (payload.size() < 126)
+    output += static_cast<char>(0x80 | payload.size());
+  else {
+    output += static_cast<char>(0x80 | 126);
+    output += static_cast<char>((payload.size() >> 8) & 255);
+    output += static_cast<char>(payload.size() & 255);
+  }
+  std::array<unsigned char, 4> mask;
+  secureRandom(mask.data(), mask.size());
+  output.append(reinterpret_cast<const char *>(mask.data()), mask.size());
+  auto start = output.size();
+  output.resize(start + payload.size());
+  for (std::size_t i = 0; i < payload.size(); ++i)
+    output[start + i] = static_cast<char>(static_cast<unsigned char>(payload[i]) ^ mask[i & 3]);
+}
+
+void WebSocket::send(
+  std::string_view message
+) {
+  if (!isOpen())
+    throw std::runtime_error("WebSocket is not open");
+  sendFrame(1, message);
+}
+
+void WebSocket::close() {
+  if (state != State::Open) {
+    state = State::Closed;
+    return;
+  }
+  sendFrame(8, std::string_view("\x03\xe8", 2));
+  state = State::Closing;
+  deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  flushOutput();
+}
+
+void WebSocket::parseFrames(
+  const MessageHandler &handler,
+  std::uint64_t ts
+) {
+  std::size_t offset = 0;
+  while (input.size() - offset >= 2) {
+    auto *data = reinterpret_cast<const unsigned char *>(input.data() + offset);
+    bool fin = (data[0] & 128) != 0;
+    auto opcode = static_cast<std::uint8_t>(data[0] & 15);
+    if ((data[0] & 112) || (data[1] & 128))
+      throw std::runtime_error("Unsupported WebSocket RSV/masked server frame");
+    std::uint64_t length = data[1] & 127;
+    std::size_t header = 2;
+    if (length == 126 || length == 127) {
+      header += length == 126 ? 2 : 8;
+      if (input.size() - offset < header)
+        break;
+      auto marker = length;
+      length = 0;
+      for (std::size_t i = 2; i < header; ++i)
+        length = (length << 8) | data[i];
+      if ((marker == 126 && length < 126) || (marker == 127 && (length < 65536 || (data[2] & 128))))
+        throw std::runtime_error("Noncanonical WebSocket length");
+    }
+    if (length > maxMessageBytes || (opcode >= 8 && (!fin || length > 125)))
+      throw std::runtime_error("WebSocket frame exceeds limits");
+    if (length > input.size() - offset - header)
+      break;
+    std::string_view payload(input.data() + offset + header, static_cast<std::size_t>(length));
+    offset += header + static_cast<std::size_t>(length);
+    if (opcode == 9)
+      sendFrame(10, payload);
+    else if (opcode == 10) {
+    } else if (opcode == 8) {
+      if (length == 1)
+        throw std::runtime_error("Invalid WebSocket close payload");
+      if (length >= 2) {
+        auto code = static_cast<unsigned char>(payload[0]) * 256 + static_cast<unsigned char>(payload[1]);
+        if (code < 1000 || code >= 5000 || code == 1004 || code == 1005 || code == 1006 || code == 1015 || (code >= 1016 && code < 3000) || !simdjson::validate_utf8(payload.data() + 2, payload.size() - 2))
+          throw std::runtime_error("Invalid WebSocket close code/reason");
+      }
+      sendFrame(8, payload);
+      state = State::Closing;
+      deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      break;
+    } else if (opcode == 0 || opcode == 1 || opcode == 2) {
+      if ((opcode == 0 && fragmentedOpcode == 0) || (opcode != 0 && fragmentedOpcode != 0))
+        throw std::runtime_error("Invalid WebSocket fragmentation");
+      if (opcode != 0 && fin) {
+        if (!simdjson::validate_utf8(payload.data(), payload.size()))
+          throw std::runtime_error("Invalid WebSocket UTF8");
+        handler(payload, ts);
+      } else {
+        if (opcode != 0)
+          fragmentedOpcode = opcode;
+        if (fragments.size() + payload.size() > maxMessageBytes)
+          throw std::runtime_error("Fragmented message exceeds limit");
+        fragments.append(payload);
+        if (fin) {
+          if (!simdjson::validate_utf8(fragments.data(), fragments.size()))
+            throw std::runtime_error("Invalid WebSocket UTF8");
+          handler(fragments, ts);
+          fragments.clear();
+          fragmentedOpcode = 0;
+        }
+      }
+    } else
+      throw std::runtime_error("Unknown WebSocket opcode");
+  }
+  input.erase(0, offset);
+}

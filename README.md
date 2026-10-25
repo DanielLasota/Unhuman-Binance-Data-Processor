@@ -6,8 +6,8 @@
 
 6 950 000
 
-> **Early development:** the build, configuration types, URL factory, ASCII logo and facade outlines are ready.
-> Market data ingestion, queues and persistence are the next implementation stages.
+> The v0.2 FIXED-7 pipeline is implemented: six WebSocket owners, SPSC channels, Python-compatible TQ/DDQ predicates, streaming JSON/ZIP64, snapshots and bounded Backblaze upload.
+> Runtime contracts and verification limits are in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
 [Quick start](#quick-start) · [Offline tests](#offline-tests) · [Configuration](#configuration) · [Screenshots](#screenshots)
 
@@ -19,6 +19,7 @@
 - Intel oneAPI DPC++/C++ compiler (`icx-cl`).
 - Visual Studio C++ build tools and Windows SDK.
 - CMake and Intel compiler versions that support the requested C++26 mode; verified with **CMake 4.1.2** and **Intel oneAPI 2025.3.1**. Ninja is required.
+- Initial configuration downloads hash-pinned curl, zlib and simdjson sources. TLS uses Windows Schannel.
 
 Use a terminal initialized for both **Intel oneAPI and MSVC x64**, with `cmake`, `ninja` and `icx-cl` available on `PATH`.
 
@@ -27,6 +28,7 @@ Use a terminal initialized for both **Intel oneAPI and MSVC x64**, with `cmake`,
 From the repository root:
 
 ```powershell
+$env:CC = "icx-cl"
 $env:CXX = "icx-cl"
 cmake -S . -B build/cli -G "Ninja Multi-Config"
 cmake --build build/cli --config Debug
@@ -50,7 +52,7 @@ Run from `bin/` so the default `../dump/` path resolves to this repository's out
 ```powershell
 Push-Location bin
 try {
-    & ../build/cli/Debug/UnhumanBinanceDataProcessor.exe
+    & ../build/cli/Release/UnhumanBinanceDataProcessor.exe --config Config.example.json
 } finally {
     Pop-Location
 }
@@ -58,9 +60,10 @@ try {
 
 ## Offline tests
 
-Enable the optional regression test target and run it in both build variants:
+Tests require Python 3 and an OpenSSL executable for the local TLS fixture. They use loopback servers and need no Binance/B2 credentials. Enable them in both variants:
 
 ```powershell
+$env:CC = "icx-cl"
 $env:CXX = "icx-cl"
 cmake -S . -B build/cli -G "Ninja Multi-Config" -DBUILD_TESTING=ON
 cmake --build build/cli --config Debug
@@ -69,7 +72,7 @@ cmake --build build/cli --config Release
 ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
 ```
 
-The test uses nine plain assertions for URLFactory: stream and snapshot URLs for three markets, a custom snapshot limit and an empty pair list. It requires no network connection, Python installation or fixtures. Assertions remain enabled in Release builds.
+CTest runs URLFactory assertions, SPSC/runtime checks and local WSS/JSON/ZIP/S3 integration. Assertions remain enabled in Release. No TQ/DDQ tests were added for this implementation stage.
 
 ## Configuration
 
@@ -97,7 +100,7 @@ const DataSinkCfg cfg{
 
 `InstrumentMatrix` stores three lists of pairs. `TimeCfg` uses seconds.
 `BlobConnParams` holds optional Backblaze connection fields, and `AssetParams` identifies a market, stream, pair list and optional date.
-These are data structures at this stage: environment loading, validation and storage behavior are not implemented yet.
+Configuration validation, directory creation and environment loading are implemented. The runnable JSON example is [bin/Config.example.json](bin/Config.example.json). Ctrl+C drains pending ingress/archive work; cloud work can remain in the bounded local spool for restart. `--run-for 30` limits a run, and `--check-config` validates without starting workers.
 
 ## Screenshots
 

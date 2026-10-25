@@ -1,0 +1,107 @@
+{
+  "version": "0.2",
+  "date": "2026-10-25",
+  "status": "proposal_not_benchmarked",
+  "primary_design_document": "DECISIONS.md",
+  "cpu_assignment_status": "proposed_mapping_not_verified_physical_core_topology",
+  "lanes": [
+    {
+      "i": 1,
+      "market": "SPOT",
+      "kind": "trade",
+      "filter": "TQ",
+      "style": "trade"
+    },
+    {
+      "i": 2,
+      "market": "USD-M",
+      "kind": "trade-feed",
+      "filter": "TQ",
+      "style": "trade"
+    },
+    {
+      "i": 3,
+      "market": "COIN-M",
+      "kind": "trade-feed",
+      "filter": "TQ",
+      "style": "trade"
+    },
+    {
+      "i": 4,
+      "market": "SPOT",
+      "kind": "diff depth",
+      "filter": "DDQ",
+      "style": "depth"
+    },
+    {
+      "i": 5,
+      "market": "USD-M",
+      "kind": "diff depth",
+      "filter": "DDQ",
+      "style": "depth"
+    },
+    {
+      "i": 6,
+      "market": "COIN-M",
+      "kind": "diff depth",
+      "filter": "DDQ",
+      "style": "depth"
+    }
+  ],
+  "placex": {
+    "role": "bounded_transport_not_archive",
+    "ready": "SPSC<BatchRef>",
+    "recycle": "SPSC<ReclaimBatch>",
+    "payload": "preallocated_stable_slabs",
+    "producer": "one_IngressWorker_per_lane_even_during_old_new_overlap",
+    "consumer_fixed7": "one_Collector_on_CPU0",
+    "consumer_scaleout": "one_ValidatorShard_per_lane_on_additional_CPU",
+    "put": "descriptor_only_if_payload_already_has_valid_owned_lifetime",
+    "initial_batch_sweep": [
+      16,
+      32,
+      64
+    ],
+    "memory_reclamation": "collector_aggregates_archive_completions_then_returns_pages",
+    "full_policy": "explicit_failure_no_silent_overwrite_or_drop"
+  },
+  "fixed7": {
+    "cpu0": [
+      "system",
+      "collector",
+      "TQ_DDQ_states",
+      "control",
+      "archive",
+      "upload",
+      "snapshot_retry"
+    ],
+    "cpu1_6": [
+      "one_IngressWorker_each"
+    ],
+    "throughput_guarantee": null,
+    "limitation": "all_downstream_and_housekeeping_share_CPU0"
+  },
+  "scaleout": {
+    "requires_changed_constraints": true,
+    "changes": [
+      "dedicated_validation_CPUs",
+      "dedicated_archive_upload_CPUs_or_hosts",
+      "no_global_per_message_collector"
+    ],
+    "throughput_guarantee": null
+  },
+  "storage": {
+    "TQ_DDQ": "per_instrument_FSM_and_bounded_overlap_buffer",
+    "accepted": "ArchiveSegmentStore",
+    "payload_ownership": "slabs_may_be_retained_zero_copy_until_encoded",
+    "window": "60s_logical_window_with_incremental_processing",
+    "durability": "committed_B2_object_not_merely_enqueued_in_RAM"
+  },
+  "timestamps": {
+    "unit_internal": "epoch_ns",
+    "always_tag_source_and_scope": true,
+    "baseline": "verified_kernel_RX_timestamp_via_recvmsg_transport_instrumentation",
+    "fallback": "explicitly_labelled_userspace_timestamp",
+    "hardware": "requires_actual_driver_NIC_VM_support_and_clock_conversion"
+  }
+}

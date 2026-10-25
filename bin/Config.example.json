@@ -1,0 +1,19 @@
+{
+  "instruments": {
+    "spot": ["btcusdt"],
+    "usdMFutures": ["btcusdt"],
+    "coinMFutures": ["btcusd_perp"]
+  },
+  "time": {
+    "fileDurationSeconds": 60,
+    "snapshotIntervalSeconds": 180,
+    "wsLifetimeSeconds": 180
+  },
+  "saveTarget": "json",
+  "savePath": "../dump/",
+  "showLogo": true,
+  "runtime": {
+    "pinThreads": true,
+    "snapshots": true
+  }
+}
