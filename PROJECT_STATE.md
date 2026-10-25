@@ -1,0 +1,209 @@
+# Project state
+
+Status: 2026-10-25. Initial stages of the Python-to-C++ port.
+The user has changed the target's requested language standard from C++20 to C++26.
+Working rules: [AGENTS.md](AGENTS.md). Structure and contracts: [MAP.md](MAP.md).
+
+## Implemented
+
+- Directory scaffold, `bin/Main.cpp`, four enums and five configuration structs.
+- URL factory for snapshot/stream addresses, original ASCII logo, and declaration-only sink/listener facades.
+- `utils/FileUtils` generates archive base filenames with the Python naming format and UTC timestamps.
+- One `UnhumanBinanceDataProcessor` target and one CLion run configuration.
+- Ordinary CLI CMake commands and two native CLion profiles; no imported project presets.
+- Two enabled shared CLion build profiles, `Debug` and `Release`, using the same `Intel C++` toolchain.
+- Intel oneAPI `icx-cl`, C++26 requested by CMake, system `Threads::Threads` target.
+- PascalCase/camelCase rules, preservation of Python names and a preference for simple code.
+
+This is a set of data declarations and a minimal entry point.
+WebSockets, REST, worker threads, SRB/SPSC queues, persistence, uploads and complete sink/listener facades are not implemented.
+Most Python helper methods, configuration validation, environment loading and automatic output-directory creation have not been ported. The URL factory validates its basic inputs.
+There is no scraper. The source Python project remains unchanged.
+
+## Building
+
+The project requires CMake >= 3.25. The current C++26 target also requires a CMake/compiler combination that recognizes that language mode.
+The verified installation uses CMake 4.1.2 and Intel oneAPI 2025.3.1.
+Ninja and the MSVC/Windows SDK x64 environment are required.
+
+Run from the repository root in a terminal initialized for both oneAPI and MSVC, with `cmake`, `ninja` and `icx-cl` on PATH:
+
+```powershell
+$env:CXX = "icx-cl"
+cmake -S . -B build/cli -G "Ninja Multi-Config"
+cmake --build build/cli --config Debug
+cmake --build build/cli --config Release
+Push-Location bin
+try {
+    & ../build/cli/Debug/UnhumanBinanceDataProcessor.exe
+    & ../build/cli/Release/UnhumanBinanceDataProcessor.exe
+} finally {
+    Pop-Location
+}
+```
+
+Ninja Multi-Config generates both CLI variants in one build directory.
+
+### CLion
+
+Shared profiles live in `.idea/cmake.xml`; both are enabled and reference the existing `Intel C++` toolchain.
+`.idea/misc.xml` identifies the project root as a CMake workspace.
+The shared run configuration selects `Release` by default and uses `bin/` as its working directory.
+
+After receiving the configuration files, reload or reopen the project.
+If CMake has not been loaded, right-click the root `CMakeLists.txt` and select **Load CMake Project**.
+Use **Settings → Build, Execution, Deployment → CMake** to inspect the enabled **Debug** and **Release** profiles.
+Select the **UnhumanBinanceDataProcessor** CMake run configuration and choose its build profile; the temporary **Main.cpp** entry runs a single file and does not represent this CMake target.
+
+The native CLion profiles use Ninja with separate `build/clion-debug` and `build/clion-release` directories.
+There is no project preset file to import. CLI builds use `build/cli` independently of the IDE profiles.
+Other machines need a toolchain named `Intel C++`, or an updated toolchain selection in the profiles.
+
+References: [CLion shared profiles](https://www.jetbrains.com/help/clion/cmake-profile.html), [loading CMake](https://www.jetbrains.com/help/clion/reloading-project.html), [preset import](https://www.jetbrains.com/help/clion/cmake-presets.html).
+
+## Optimization flags
+
+- Debug: `/Od`, `/Zi` and linker debug information; no `/O3` or `/QxHost`.
+- Release: `FLAGS_INTEL` contains `/O3` and `/QxHost`. The result targets the compilation host's CPU instruction set and is not a universal binary for older CPUs. [Intel: QxHost](https://www.intel.com/content/www/us/en/docs/dpcpp-cpp-compiler/developer-guide-reference/2025-1/xhost-qxhost.html).
+- Both variants: `/fp:precise`, `/Qopt-streaming-stores:never`, `/W4`, `/EHsc`.
+- `/fp:fast`, `/Qftz`, `/Qfast_transcendentals` and `/Qimf-arch-consistency:false` are omitted: there is no workload yet that justifies changing FP semantics. Multithreading alone does not prohibit fast-math. [Intel: FP models](https://www.intel.com/content/www/us/en/docs/dpcpp-cpp-compiler/developer-guide-reference/2025-2/fp-model-fp.html).
+- `/Qopt-streaming-stores:always` is omitted because it requires analysis of memory fences. Planned shared queues retain ordinary cached stores; correctness still depends on atomics and the publication protocol. [Intel: streaming stores](https://www.intel.com/content/www/us/en/docs/dpcpp-cpp-compiler/developer-guide-reference/2023-0/qopt-streaming-stores-qopt-streaming-stores.html).
+- We do not force `/Qansi-alias`, `/Qunroll`, `/Qopt-zmm-usage:high`, `/Qopt-prefetch`, `/Qvec-threshold:0` or `/Qoverride-limits`. Additional assumptions and heuristics need measurements on a real workload. There is no separate `FLAGS_INTEL_NUCLEAR` set.
+
+## Initial validation — 2026-10-25
+
+Historical validation of the initial C++20 scaffold on Windows x64: Intel oneAPI 2025.3.1, MSVC/Windows SDK from Visual Studio 2022 Community, CMake 4.1.2 and Ninja 1.12.1 bundled with CLion 2025.3.2.
+
+- `cmake --preset intel`: configured successfully and found `Threads::Threads`.
+- Debug and Release builds completed without compiler or linker warnings.
+- Both initial executables ran from `bin/` with exit code 0, reporting one example pair and a 180-second file duration. The user subsequently replaced this demo with a minimal text-printing main.
+- Debug produced `UnhumanBinanceDataProcessor.pdb`; compile commands contained `/Od` and `/Zi`, without Release flags. Release contained `/O3`, `/QxHost` and `NDEBUG`.
+- Preset JSON and run-configuration XML parsed successfully.
+- No debugger, CLion GUI, network integration, queue tests or benchmarks were exercised during that validation.
+
+## Documentation and Git — 2026-10-25
+
+- README includes both images from the Binance Unfazed README, preserving the original GitHub URLs and identifying their source in the Screenshots section.
+- README was adapted from `CPlusPlusBinanceUnfazedOrderBook` (Binance Unfazed with a Python API). Its description and code examples cover this C++ scaffold; performance claims from the other project were not transferred.
+- `.gitignore` covers build/compiler output, local IDE settings, runtime dumps, logs, environment files and caches. Shared `.run/` files, sanitized environment templates, `dump/.gitkeep` and fixtures outside output directories remain visible. The later CLion fix also preserves `.idea/cmake.xml` and `.idea/misc.xml`.
+- Earlier validation: `git check-ignore --no-index` verified 35 ignored/retained paths; local README links and `git diff --check` passed. Documentation-only changes did not trigger another compilation.
+
+## Configuration and command enums — 2026-10-25
+
+Added `SaveTargetEnum` and `CmdRegEnum` from the current Python enums.
+`DataSinkCfg.saveTarget` now uses `SaveTargetEnum::Json` instead of a string.
+Both enums provide `toString` with the original textual values; command execution remains unimplemented.
+
+Their headers and the README configuration example passed compiler checks with `/Zs /W4 /WX`.
+Debug and Release built without warnings and ran with exit code 0.
+The user's simplified `Main.cpp` only prints text, so execution did not exercise configuration; that was checked separately by the compiler.
+The user's edits to `Main.cpp` and CMake were preserved. `git diff --check` passed.
+
+## English documentation and CLion configuration — 2026-10-25
+
+Translated AGENTS.md, MAP.md and this file into English.
+Inspection found no CMake workspace declaration or enabled native CMake profiles in the project's IDE settings.
+The shared run configuration referred to lowercase `debug`, while the available IDE run list contained a temporary single-file launch and an unresolved CMake target.
+
+Added the workspace declaration and shared Debug/Release profiles, selected the existing Intel C++ toolchain, and updated the run configuration to match `Debug`.
+The CLI preset also identifies the Intel C++ toolchain for optional CLion import.
+The user's C++26 change is preserved.
+
+A default local Debug profile appeared in the IDE workspace during the work. Its compiler, toolchain and build-directory settings were aligned with the shared Debug profile because local profiles take precedence over shared profiles with the same name.
+
+Validation: both native profile configurations were read directly from XML, configured, built and launched successfully with exit code 0. Both CLI preset variants also built and ran successfully. Compiler commands use `-Qstd=c++26`; Debug has symbols and no Release flags, while Release uses `/O3 /QxHost`. No compiler/linker warnings. This validates the profile build commands, not the GUI selector or a live debugger session; reload the CMake project in CLion to apply the IDE changes.
+
+## URL factory, logo and facade outlines — 2026-10-25
+
+- Ported `URLFactory` with `getDifferenceDepthSnapshotUrl` and `getStreamUrl`, preserving the Python URLs for valid input across all three markets. Added explicit exceptions for unsupported market/stream types, missing pairs and non-positive snapshot limits. Above-maximum positive limits still produce a warning and are preserved, matching the source behavior.
+- Added `core/Logo.hpp` with `binanceArchiverLogo`, preserving the Python banner apart from trailing line whitespace.
+- Added `DataSinkFacade.hpp` and `DataListenerFacade.hpp` with constructor/lifecycle declarations and TODOs only. No service, thread, observer or shutdown implementation was added. The user's `Main.cpp` was not changed.
+- Added the new files to the existing CMake target without extra dependencies or executable targets.
+- Validation: Debug/Release builds and launches succeeded. A temporary offline harness in ignored `build/` passed 25 checks in each mode: 15 exact URL comparisons against isolated source Python class definitions, nine invalid-input checks and one logo comparison. Both facade headers compiled with the harness. Checks remain active under `NDEBUG`; compiler checks used `/W4 /WX` and `/Qstd=c++26`.
+- No Binance requests were made. Source endpoint behavior was preserved; this is not validation of live service availability or every symbol. Spot URL conventions were cross-checked against the [official Binance WebSocket documentation](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md).
+
+## Git ignore maintenance — 2026-10-25
+
+Extended `.gitignore` for CMake/CTest/CPack output, downloaded build dependencies, C++ module caches, incremental compiler/linker files, profiling output and named environment variants such as `private.env.production`.
+Source directories (including `bin/`), shared CLion configuration, `.run/`, environment templates and JSON/CSV/ZIP fixtures remain visible.
+Validation: `git check-ignore --no-index` passed for 75 representative paths; `git ls-files -ci --exclude-standard` found no tracked files requiring removal from the index. No files were staged or removed.
+
+## README cleanup — 2026-10-25
+
+Removed the Project layout and Development sections, their navigation links and the final attribution at the user's request. Replaced the introductory port description with the user's exact alpha-version text reporting 6 950 000 msg/s on an i9-13980hx. This is user-supplied README copy, not a benchmark run or independently verified result from this session.
+
+Removed the requested Scope section, post-run notes, CLion instructions and the introductory Binance Unfazed caption from README.
+Added all four images from the remote Python Data Processor README, including the older Binance-Archiver image link as clarified by the user. The two existing order book images remain, giving six images in total.
+Verified the source Markdown URLs and local documentation links. Direct image HEAD requests returned HTTP 403 in this environment, so image rendering was not verified. No code or build settings changed.
+
+## Preparing the scaffold commit — 2026-10-25
+
+- Added `.gitattributes`: normalized LF text, CRLF for `.bat`/`.cmd`, and binary treatment for common assets/fixtures.
+- Restored Debug beside Release in shared `.idea/cmake.xml`, so the application run configuration can resolve its default profile on a fresh checkout.
+- Promoted the 25 temporary checks to `test/URLFactoryTest.cpp` with a committed logo fixture. Golden URLs remain independent expected outputs captured from Python; tests require no source Python checkout or network access.
+- Added optional CTest integration via `BUILD_TESTING=ON`; normal builds still contain one application target. Test checks remain active in Release, and failures report a source line.
+- Per the user's clarification, README now retains only the bare number `6 950 000` in place of the earlier performance sentence; no throughput measurement was performed.
+- Validation: exported the staged files with `git checkout-index` into a fresh ignored build directory. That snapshot configured successfully, built Debug and Release without compiler/linker warnings, and passed CTest in both variants (one registered suite, 25 checks per run). Both application executables also exited with code 0. This verifies the staged source and fixture are sufficient without the temporary harness or source Python checkout.
+- Updated staging to include the current source, documentation, shared IDE settings, attributes and tests. Build output and local IDE workspace state remain ignored. No commit was created.
+
+To reproduce the tests from the initialized compiler terminal:
+
+```powershell
+$env:CXX = "icx-cl"
+cmake -S . -B build/cli -G "Ninja Multi-Config" -DBUILD_TESTING=ON
+cmake --build build/cli --config Debug
+ctest --test-dir build/cli -C Debug --output-on-failure --no-tests=error
+cmake --build build/cli --config Release
+ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
+```
+
+## Simplified URL factory tests — 2026-10-25
+
+Replaced the earlier suite at the user's request with nine plain assertions in `test/URLFactoryTest.cpp`, covering only URLFactory. The test checks stream and snapshot URLs for all three markets, Spot depth streams, a custom snapshot limit and rejection of an empty pair list. No helpers, frameworks, logo checks or fixtures remain.
+
+Debug and Release builds and CTest runs passed. `/UNDEBUG` follows `/DNDEBUG` in the Release test compile command, keeping assertions active. The test target uses `/WX`; both builds completed without warnings.
+
+At that stage, the preset could reset the compiler cache on reconfiguration, dropping `BUILD_TESTING`. The later profile simplification removed that preset; the current commands above use the compiler environment for initial selection and make CTest fail if no tests are registered.
+
+## File utilities for the sink — 2026-10-25
+
+Added `utils/FileUtils.hpp` and `.cpp` to the application target. Only `getBaseOfBlobFileName(assetParameters)` is ported: it is the file utility called by Python's DataArchiver and SnapshotSrv. CSV, scraper, directory-browser and data-quality helpers are excluded.
+
+The function preserves Python's enum tokens, lowercase pair and UTC timestamp format at second precision, without a file extension. It requires exactly one non-empty pair and rejects invalid enum values. It uses only the standard library and has no shared mutable state. The facade remains declaration-only; this helper does not write files.
+
+Validation: Debug and Release application builds succeeded. A temporary check under ignored `build/`, compiled with `/W4 /WX` in both variants, verified UTC filename formatting, all three markets, all stream enum values, preservation of input data, and rejection of missing, empty or multiple pairs. No permanent test target was added.
+
+## Pre-push review — 2026-10-25
+
+Scanned repository source and configuration, excluding generated build trees and local IDE workspace data. C++ and CMake contain no comments; removed twelve comments from `.gitignore` and `.gitattributes` without changing their rules.
+
+A fresh `build/prepush-check` configuration with `BUILD_TESTING=ON` built both Debug and Release without warnings. URLFactory CTest and the minimal application launch passed in each variant. This checks the working tree; it does not claim that unstaged changes are included in a commit.
+
+Review findings: the working `.idea/cmake.xml` has only Release, while the shared run configuration selects Debug and the staged profile file still contains both variants. User changes to URLFactory and its test also differ from staging. These edits were preserved. The previously documented preset cache-reset issue remains.
+
+## Simplified CLion profiles — 2026-10-25
+
+Compared the reference `CPlusPlusBinanceUnfazedOrderBook` workspace: it uses only native Debug and Release profiles. This project now shares those same two profile names, both selecting Intel C++. Removed `CMakePresets.json` and the three imported preset entries from the local workspace. The shared run configuration defaults to Release. Existing build directories were retained.
+
+README and current build instructions now use ordinary CMake commands with `CXX=icx-cl`, writing CLI output to `build/cli`. Two consecutive CLI configurations preserved `BUILD_TESTING=ON` without resetting the compiler cache. Debug/Release builds and CTest passed, and both native profile configurations built and launched successfully. No compiler/linker warnings were emitted.
+
+Reload or reopen the project in CLion to discard its in-memory preset selection. The open IDE rewrote the selected target to the old preset during validation; the profile files contain only the two shared native configurations. GUI refresh was not exercised.
+
+## C++ formatting configuration — 2026-10-25
+
+Added `.clang-format` after inspecting the Python reference's URL factory, sink facade, writer, asset parameters and CSV concatenator. The Python files have no shared formatter configuration and vary in manual wrapping, so this is an adaptation, not a claim of identical formatting across languages.
+
+The user's subsequent C++ examples define the final conventions: two-space indentation, attached opening braces for all blocks, references next to parameter names, and vertical function-definition parameters. Include order and up to two empty lines are preserved, and no hard column limit is imposed. PascalCase/camelCase remain naming rules in AGENTS.md; the formatter does not rename identifiers or add namespace comments.
+
+The bundled clang-format 22.0.0git accepts the configuration. Formatting temporary copies of all 18 C++ files and running a second pass with `--dry-run --Werror` succeeded. Source files were not reformatted and no compilation was needed for this configuration-only change.
+
+Known limitation: `BlockIndent` places a multiline closing `) {` at the declaration's indentation, rather than adding the two spaces shown in the user's example. This is the closest supported layout tested with the installed formatter. Function definitions force a break before parameters; short declarations and calls can retain their existing compact layout. Options reference: [ClangFormatStyleOptions](https://clang.llvm.org/docs/ClangFormatStyleOptions.html).
+
+## CLion formatter executable fix — 2026-10-25
+
+The local `.idea/editor.xml` selected a custom formatter executable but pointed to the repository's `.clang-format` configuration file. Corrected that executable path to CLion's bundled Windows x64 `clang-format.exe`. The executable runs, accepts the current style file and formats a header successfully. Local editor settings remain ignored by Git; source files and the user's style edits were preserved. The user also confirmed the closing `) {` aligned with the declaration.
+
+## Next steps
+
+Port subsequent modules according to the user's next instructions.
+Before implementing SRB/SPSC, define the full-buffer, record-publication and thread-shutdown contracts.

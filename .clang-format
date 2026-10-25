@@ -1,0 +1,53 @@
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: Latest
+UseTab: Never
+IndentWidth: 2
+ContinuationIndentWidth: 2
+TabWidth: 2
+ColumnLimit: 0
+BreakBeforeBraces: Attach
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AllowShortLambdasOnASingleLine: None
+AllowShortNamespacesOnASingleLine: false
+AlignAfterOpenBracket: BlockIndent
+AlignOperands: DontAlign
+BinPackArguments: false
+BinPackParameters: AlwaysOnePerLine
+BinPackLongBracedList: false
+AllowAllArgumentsOnNextLine: false
+AllowAllParametersOfDeclarationOnNextLine: false
+BreakAfterReturnType: None
+BreakFunctionDefinitionParameters: true
+BreakStringLiterals: false
+PackConstructorInitializers: Never
+SpaceBeforeParens: ControlStatements
+SpaceBeforeAssignmentOperators: true
+SpacesInParens: Never
+SpacesInSquareBrackets: false
+Cpp11BracedListStyle: true
+DerivePointerAlignment: false
+PointerAlignment: Right
+ReferenceAlignment: Right
+IndentAccessModifiers: false
+AccessModifierOffset: -2
+IndentCaseLabels: true
+NamespaceIndentation: None
+MaxEmptyLinesToKeep: 2
+KeepEmptyLines:
+  AtStartOfFile: false
+  AtStartOfBlock: true
+  AtEndOfFile: true
+SeparateDefinitionBlocks: Leave
+SortIncludes: Never
+IncludeBlocks: Preserve
+SortUsingDeclarations: Never
+FixNamespaceComments: false
+ReflowComments: Never
+LineEnding: LF
+InsertNewlineAtEOF: true

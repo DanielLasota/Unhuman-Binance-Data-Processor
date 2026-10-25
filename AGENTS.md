@@ -1,0 +1,43 @@
+# Working rules
+
+This project is an incremental C++ port of the Binance listener and archiver.
+The current CMake target requests C++26.
+Python reference: `C:\Users\daniel\PycharmProjects\Binance-Data-Processor\binance_data_processor`.
+Do not modify the Python project as part of porting unless explicitly asked.
+
+## Before making changes
+
+1. Read [PROJECT_STATE.md](PROJECT_STATE.md) and the relevant sections of [MAP.md](MAP.md).
+2. Check `git status --short` and the current code; preserve the user's changes.
+3. Read the corresponding Python module. Port only the agreed stage.
+
+## Naming and simplicity
+
+- Types, classes, structs, enums, enum members and C++ filenames use `PascalCase`.
+- Variables, fields, parameters, functions and methods use `camelCase`.
+- Ported variable names must match Python 1:1 except for the conversion to camelCase/PascalCase. Do not introduce synonyms or new abbreviations: `stream_type` → `streamType`, `blob_conn_params` → `blobConnParams`, `usd_m_futures` → `usdMFutures`.
+- Preserve source type names. Approved exceptions: `InstrumentsMatrix` → `InstrumentMatrix`, `SaveTarget` → `SaveTargetEnum`, `CmdReg` → `CmdRegEnum`.
+- User-specified directory names, `main`, standard CMake names and `FLAGS_INTEL` are exceptions to the naming convention.
+- Write the simplest code that meets the requirements. Add complexity only for a justified performance improvement; validate significant optimizations with measurements.
+- Write all code without comments: good code explains itself through clear names and structure. The only permitted comments are `TODO` notes identifying unfinished work. This rule also applies to build scripts and configuration code; keep explanations in project documentation instead.
+- Do not add frameworks, abstraction layers, dependencies or extra build variants without a current need.
+- Identifier casing changes must not alter transport codes, time units, protocol values or data formats.
+- Keep project documentation in English.
+- Use the repository `.clang-format` for C++ formatting: two spaces, attached opening braces for every block, one parameter per line in multiline signatures, and no fixed column limit. The user's C++ examples take precedence over Python indentation. Naming remains governed by the PascalCase/camelCase rules above; clang-format does not rename identifiers.
+
+## Threads and performance
+
+- The intended design uses threads and SRB/SPSC queues. Each SPSC queue has exactly one producer and one consumer.
+- Synchronize data visibility with atomics and appropriate memory ordering; `volatile` is not synchronization. Optimization flags do not fix data races.
+- Do not force non-temporal stores in queues without analyzing data publication and required fences. The current policy is `/Qopt-streaming-stores:never`.
+- Keep one Intel toolchain and one application executable/run configuration. Debug and Release are two build profiles of that same program. The optional `URLFactoryTest` executable is enabled with `BUILD_TESTING`. Do not add a separate “nuclear” variant.
+- When changing queues, check ordering, full/empty buffers, wraparound, dropped or duplicated records, and shutdown with pending data.
+- Do not copy secrets from Python or `.env` files into source code, documentation or logs.
+
+## After making changes
+
+Build and run the relevant variants; check both Debug and Release for CMake changes.
+For URL factory changes, enable `BUILD_TESTING` and run CTest in Debug and Release as described in `PROJECT_STATE.md`.
+Choose verification that exercises behavior; do not add tests that simply repeat declarations of plain structs.
+Update the map for structure/contracts, project state for progress/evidence, and this file for lasting rules.
+Do not present a scaffold launch as a test of a working sink or queue performance.
