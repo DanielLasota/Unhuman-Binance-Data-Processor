@@ -6,9 +6,77 @@
 #include <bit>
 #include <cctype>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <set>
 #include <stdexcept>
+
+namespace {
+std::string_view trim(
+    std::string_view value
+) {
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos)
+        return {};
+    return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
+}
+
+void loadEnvFile(
+    const std::filesystem::path &path,
+    BlobConnParams &blobConnParams
+) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+        throw std::runtime_error("Cannot open envFile");
+    std::string line;
+    std::size_t lineNumber = 0;
+    while (std::getline(file, line)) {
+        ++lineNumber;
+        std::string_view text = line;
+        if (lineNumber == 1 && text.starts_with("\xEF\xBB\xBF"))
+            text.remove_prefix(3);
+        text = trim(text);
+        if (text.empty() || text.starts_with('#'))
+            continue;
+        if (text.starts_with("export ") || text.starts_with("export\t"))
+            text = trim(text.substr(6));
+        const auto separator = text.find('=');
+        auto invalidLine = [&] {
+            throw std::invalid_argument("Invalid envFile assignment at line " + std::to_string(lineNumber));
+        };
+        if (separator == std::string_view::npos)
+            invalidLine();
+        const auto name = trim(text.substr(0, separator));
+        if (name.empty() || !(std::isalpha(static_cast<unsigned char>(name.front())) || name.front() == '_') || !std::ranges::all_of(name, [](unsigned char ch) {
+                return std::isalnum(ch) || ch == '_';
+            }))
+            invalidLine();
+        auto value = trim(text.substr(separator + 1));
+        if (!value.empty() && (value.front() == '\'' || value.front() == '"')) {
+            const auto closing = value.find(value.front(), 1);
+            if (closing == std::string_view::npos)
+                invalidLine();
+            const auto suffix = trim(value.substr(closing + 1));
+            if (!suffix.empty() && !suffix.starts_with('#'))
+                invalidLine();
+            value = value.substr(1, closing - 1);
+        } else {
+            for (std::size_t i = 0; i < value.size(); ++i) {
+                if (value[i] == '#' && (i == 0 || value[i - 1] == ' ' || value[i - 1] == '\t')) {
+                    value = trim(value.substr(0, i));
+                    break;
+                }
+            }
+        }
+        for (auto [key, field] : {std::pair{"BACKBLAZE_ACCESS_KEY_ID", &blobConnParams.backblazeAccessKeyId}, std::pair{"BACKBLAZE_SECRET_ACCESS_KEY", &blobConnParams.backblazeSecretAccessKey}, std::pair{"BACKBLAZE_ENDPOINT_URL", &blobConnParams.backblazeEndpointUrl}, std::pair{"BACKBLAZE_BUCKET_NAME", &blobConnParams.backblazeBucketName}}) {
+            if (name == key)
+                *field = std::string(value);
+        }
+    }
+    if (file.bad())
+        throw std::runtime_error("Cannot read envFile");
+}
+}
 
 
 std::string DataSinkCfg::prettyPrint() const {
@@ -103,7 +171,10 @@ void DataSinkCfg::validate() {
         blobConnParams->loadEnvironment();
         const auto &p = *blobConnParams;
         if (!p.backblazeAccessKeyId || p.backblazeAccessKeyId->empty() || !p.backblazeSecretAccessKey || p.backblazeSecretAccessKey->empty() || !p.backblazeEndpointUrl || p.backblazeEndpointUrl->empty() || !p.backblazeBucketName || p.backblazeBucketName->empty())
-            throw std::invalid_argument("Missing Backblaze configuration; supply credentials through environment variables");
+            throw std::invalid_argument("Missing Backblaze configuration; supply credentials through envFile or environment variables");
+        auto &endpoint = *blobConnParams->backblazeEndpointUrl;
+        if (endpoint.starts_with("s3.") && (endpoint.ends_with(".backblazeb2.com") || endpoint.ends_with(".backblazeb2.com/")))
+            endpoint.insert(0, "https://");
     }
     std::filesystem::create_directories(savePath);
 }
@@ -211,9 +282,16 @@ DataSinkCfg DataSinkCfg::fromFile(
                 throw std::invalid_argument("ingressCpus must contain six entries");
         }
     }
+    std::string envFile;
+    readString(document, "envFile", envFile);
+    if (!envFile.empty()) {
+        cfg.blobConnParams.emplace();
+        loadEnvFile(std::filesystem::path(path).parent_path() / std::filesystem::path(envFile), *cfg.blobConnParams);
+    }
     simdjson::dom::element blob;
     if (!document["blobConnParams"].get(blob)) {
-        cfg.blobConnParams.emplace();
+        if (!cfg.blobConnParams)
+            cfg.blobConnParams.emplace();
         std::string endpoint;
         std::string bucket;
         readString(blob, "backblazeEndpointUrl", endpoint);

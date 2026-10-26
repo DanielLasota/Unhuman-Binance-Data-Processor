@@ -69,6 +69,7 @@ endforeach()
 # -----------------------------------------------------------------------------
 add_executable(RuntimeTest
     test/RuntimeTest.cpp
+    enums/DataSinkCfg.cpp
     core/SharedRingBuffer.cpp
     core/WebSocket.cpp
     core/Network.cpp

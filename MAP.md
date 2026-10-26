@@ -57,6 +57,8 @@ The sink constructor logs the optional logo and `DataSinkCfg::prettyPrint()` bef
 
 `DataWriter` exposes `saveData`, `writeToJson`, `writeToZip`, `sendZippedJson`, `stop` and bounded-file upload. `ArchiveOutput` adds incremental output. `InstrumentMatrix` provides `getPairs`, `getMarkets`, `addPair`, `removePair`. `BlobConnParams::loadEnvironment` reads the original four variable names without logging their values.
 
+`DataSinkCfg::fromFile` optionally reads the JSON `envFile` into blob parameters, resolving relative paths against the configuration directory. File values override process variables without modifying them; explicit JSON endpoint/bucket values override the file. Missing or malformed selected files fail loading without exposing their contents. Backblaze validation adds HTTPS to bare B2 S3 hostnames. `RuntimeTest` covers file parsing, precedence, validation and secret omission; its `--check-config` mode checks a supplied configuration without network requests.
+
 Queue registries are mutex-protected. `clearInstances()` forgets registrations even while objects remain alive, matching Python; destruction removes only that object's registration. `globalQueue` optionally supplies a borrowed `std::queue<std::string>*`, exposed as `srb`. Filter operations affect only the local queue. The production ingress/SPSC ownership path remains separate. DDQ grants its test class friendship to inspect the original comparison windows without exposing the strategy publicly.
 
 ## Build

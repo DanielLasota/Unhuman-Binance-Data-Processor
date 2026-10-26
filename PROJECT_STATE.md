@@ -1,5 +1,13 @@
 # Project state
 
+## Configuration-selected environment file - 2026-10-26
+
+Added optional JSON `envFile` support to `DataSinkCfg::fromFile`. The example selects `C:/Users/daniel/Documents/env/binance1-test.env`; `saveTarget` remains `json`. Relative file paths resolve against the JSON directory. The reader loads the four original Backblaze variables directly into blob parameters without changing process environment variables or printing secrets. Explicit JSON endpoint/bucket values take precedence over file values; process variables fill missing fields. Unreadable/malformed files fail explicitly. Backblaze validation adds HTTPS to bare B2 S3 hostnames, matching the existing local credential files. Parsing details and precedence are documented in IMPLEMENTATION.md.
+
+Extended the existing RuntimeTest executable with configuration behavior checks and a network-free `--check-config` mode; its CMake source list now includes DataSinkCfg.cpp. Intel Debug and Release application/test builds succeeded, and each passed all 47 offline CTest entries. Checks cover relative/absolute paths, UTF-8 BOM, CRLF, comments, export, literal quoted credentials, duplicate assignments, JSON overrides, malformed/missing files, empty secrets, repeat validation, unchanged process environment and omission of secrets from configuration/error output. Both variants also passed with a competing parent-process access key, confirming file precedence. Formatting and `git diff --check` passed.
+
+Both actual `binance1-test.env` and `binance1-prod.env` passed configuration loading and S3 client construction in both variants, using temporary Backblaze configurations under ignored build output. No network requests or uploads were made, so bucket permissions and credential validity against Backblaze remain unverified. Neither environment file nor the Python project was modified. A concurrent user change setting `runtime.snapshots` to false in the example was preserved.
+
 ## Python-style console logging - 2026-10-26
 
 Follow-up: added a TODO at `logMessage` to move formatting/output off ingress threads, use nonblocking event handoff with an explicit overflow policy, and measure receive-path overhead so logging does not block Client reception. This is a comment-only follow-up; runtime behavior is unchanged and no rebuild was needed.

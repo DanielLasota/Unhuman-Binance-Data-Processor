@@ -8,8 +8,75 @@
 #include <cassert>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <thread>
+
+void checkEnvFile() {
+    const auto dir = std::filesystem::temp_directory_path() / ("BinanceEnvFileTest-" + std::to_string(epochNs()));
+    std::filesystem::create_directories(dir);
+    const auto configPath = dir / "Config.json";
+    const auto envPath = dir / "Credentials.env";
+    const auto writeFile = [](const std::filesystem::path &path, std::string_view text) {
+        std::ofstream file(path, std::ios::binary);
+        file.exceptions(std::ios::failbit | std::ios::badbit);
+        file << text;
+    };
+    const auto config = [&](std::string_view fields) {
+        return "{\"instruments\":{\"spot\":[\"btcusdt\"]},\"savePath\":" + jsonQuote((dir / "output").string()) + ',' + std::string(fields) + '}';
+    };
+    const auto environmentValue = [] {
+        const auto value = std::getenv("BACKBLAZE_ACCESS_KEY_ID");
+        return value ? std::optional<std::string>(value) : std::nullopt;
+    };
+    const auto originalEnvironment = environmentValue();
+    const std::string credentials = "\xEF\xBB\xBF# fixture\r\n\r\n"
+                                    "export BACKBLAZE_ACCESS_KEY_ID = 'fixture-key' # comment\r\n"
+                                    "BACKBLAZE_SECRET_ACCESS_KEY=\"fixture=secret#literal\"\r\n"
+                                    "BACKBLAZE_ENDPOINT_URL=s3.us-west-004.backblazeb2.com # comment\r\n"
+                                    "BACKBLAZE_BUCKET_NAME=old-bucket\r\n"
+                                    "BACKBLAZE_BUCKET_NAME=fixture-bucket\r\n"
+                                    "UNRELATED=value\r\n";
+    writeFile(envPath, credentials);
+    writeFile(configPath, config("\"saveTarget\":\"backblaze\",\"envFile\":\"Credentials.env\""));
+    auto cfg = DataSinkCfg::fromFile(configPath.string());
+    assert(cfg.blobConnParams->backblazeAccessKeyId == "fixture-key");
+    assert(cfg.blobConnParams->backblazeSecretAccessKey == "fixture=secret#literal");
+    assert(cfg.blobConnParams->backblazeBucketName == "fixture-bucket");
+    assert(cfg.blobConnParams->backblazeEndpointUrl == "https://s3.us-west-004.backblazeb2.com");
+    S3Client client(*cfg.blobConnParams);
+    assert(environmentValue() == originalEnvironment);
+    assert(cfg.prettyPrint().find("fixture") == std::string::npos);
+    cfg.validate();
+    assert(cfg.blobConnParams->backblazeEndpointUrl == "https://s3.us-west-004.backblazeb2.com");
+    writeFile(configPath, config("\"saveTarget\":\"backblaze\",\"envFile\":" + jsonQuote(envPath.string()) + ",\"blobConnParams\":{\"backblazeBucketName\":\"explicit-bucket\",\"backblazeEndpointUrl\":\"https://s3.us-east-005.backblazeb2.com\"}"));
+    cfg = DataSinkCfg::fromFile(configPath.string());
+    assert(cfg.blobConnParams->backblazeAccessKeyId == "fixture-key");
+    assert(cfg.blobConnParams->backblazeBucketName == "explicit-bucket");
+    assert(cfg.blobConnParams->backblazeEndpointUrl == "https://s3.us-east-005.backblazeb2.com");
+    const auto expectRejected = [&] {
+        bool rejected = false;
+        try {
+            DataSinkCfg::fromFile(configPath.string());
+        } catch (const std::exception &error) {
+            rejected = true;
+            assert(std::string_view(error.what()).find("fixture") == std::string_view::npos);
+        }
+        assert(rejected);
+    };
+    for (const auto invalid : {"BACKBLAZE_SECRET_ACCESS_KEY=\"fixture-secret", "BACKBLAZE_SECRET_ACCESS_KEY='fixture-secret' invalid", "fixture-secret-without-assignment", "1INVALID=fixture-secret"}) {
+        writeFile(envPath, invalid);
+        expectRejected();
+    }
+    writeFile(envPath, credentials + "BACKBLAZE_SECRET_ACCESS_KEY=\n");
+    expectRejected();
+    std::filesystem::remove(envPath);
+    expectRejected();
+    writeFile(configPath, config("\"saveTarget\":\"json\""));
+    cfg = DataSinkCfg::fromFile(configPath.string());
+    assert(cfg.saveTarget == SaveTargetEnum::Json && !cfg.blobConnParams);
+    std::filesystem::remove_all(dir);
+}
 
 void checkRing() {
     SpscRingBuffer<std::uint64_t> ring(4);
@@ -137,6 +204,14 @@ int main(
     char **argv
 ) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--check-config") {
+            const auto cfg = DataSinkCfg::fromFile(argv[2]);
+            if (cfg.saveTarget == SaveTargetEnum::Backblaze) {
+                S3Client client(*cfg.blobConnParams);
+            }
+            std::cout << "Configuration validated without network requests\n";
+            return 0;
+        }
         if (argc == 4 && std::string_view(argv[1]) == "--flush-spool") {
             DataSinkCfg cfg;
             cfg.saveTarget = SaveTargetEnum::Backblaze;
@@ -226,6 +301,7 @@ int main(
             second.finish();
             return 0;
         }
+        checkEnvFile();
         checkRing();
         checkSlabs();
         checkConcurrentChannel();
