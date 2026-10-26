@@ -40,6 +40,7 @@ void BinanceDataSink::run() {
         throw std::logic_error("BinanceDataSink can only be started once");
     pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
     started = true;
+
     auto guarded = [this](auto task) {
         try {
             task();
@@ -48,6 +49,7 @@ void BinanceDataSink::run() {
             stopFlag.store(true, std::memory_order_release);
         }
     };
+
     try {
         p2 = std::thread([this, guarded] {
             guarded([this] {
@@ -67,7 +69,7 @@ void BinanceDataSink::run() {
         if (emergencySender)
             p4 = std::thread([this, guarded] {
                 guarded([this] {
-                    emergencySender->start();
+                    emergencySender->run();
                 });
             });
     } catch (...) {
@@ -105,9 +107,11 @@ void BinanceDataSink::requestStop() noexcept {
 bool BinanceDataSink::isRunning() const {
     return started && !stopFlag.load(std::memory_order_acquire);
 }
+
 void BinanceDataSink::rethrowIfFailed() const {
     failure.rethrow();
 }
+
 void BinanceDataSink::updateSubscriptions(
     const std::string &action,
     Market market,
@@ -115,6 +119,7 @@ void BinanceDataSink::updateSubscriptions(
 ) {
     streamSrv->updateSubscriptions(action, market, pair);
 }
+
 std::string BinanceDataSink::status() const {
     std::uint64_t received = 0;
     std::uint64_t bytes = 0;

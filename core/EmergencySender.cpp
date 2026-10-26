@@ -14,7 +14,7 @@ EmergencySender::EmergencySender(
     std::filesystem::create_directories(std::filesystem::path(cfg.savePath) / "spool");
 }
 
-void EmergencySender::start() {
+void EmergencySender::run() {
     pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
     do {
         flushZipDirOnce();

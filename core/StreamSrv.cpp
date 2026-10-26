@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 
+
 StreamService::StreamService(
     const DataSinkCfg &cfg,
     QueueFlagsPool &queueFlagsPool,
@@ -18,42 +19,13 @@ StreamService::StreamService(
       failure(failure) {
 }
 
-void StreamService::updateSubscriptions(
-    const std::string &action,
-    Market market,
-    const std::string &pair
-) {
-    if (action != "subscribe" && action != "unsubscribe")
-        throw std::invalid_argument("Unknown subscription action");
-    if (pair.empty() || !std::ranges::all_of(pair, [](unsigned char ch) {
-            return std::isalnum(ch) || ch == '_';
-        }))
-        throw std::invalid_argument("Invalid instrument name");
-    auto normalized = pair;
-    std::ranges::transform(normalized, normalized.begin(), [](unsigned char ch) {
-        return static_cast<char>(std::tolower(ch));
-    });
-    const std::lock_guard lock(subscriptionMutex);
-    for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
-        auto i = laneIndex(market, streamType);
-        if (!channels[i])
-            throw std::invalid_argument("Market is not configured");
-        if (subscriptions[i].size() >= 64)
-            throw std::runtime_error("Subscription command queue is full");
-    }
-    for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-        subscriptions[laneIndex(market, streamType)].push_back({action, normalized});
-}
-
 void StreamService::run() {
     try {
         pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
-        for (auto market : cfg.instruments.getMarkets()) {
-            for (auto streamType : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
+        for (const auto market : cfg.instruments.getMarkets()) {
+            for (const auto streamType : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
                 AssetParams ap{market, streamType, cfg.instruments.getPairs(market), {}};
-                tasks.emplace_back([this, ap] {
-                    streamLoop(ap);
-                });
+                tasks.emplace_back([this, ap] {streamLoop(ap);});
             }
         }
     } catch (...) {
@@ -68,9 +40,7 @@ void StreamService::run() {
             channel->producerDone.store(true, std::memory_order_release);
 }
 
-void StreamService::streamLoop(
-    AssetParams ap
-) {
+void StreamService::streamLoop(AssetParams ap) {
     auto i = laneIndex(ap.market, ap.streamType);
     auto &srb = *channels[i];
     auto &qFlags = queueFlagsPool.getFlags(ap.market, ap.streamType);
@@ -203,4 +173,31 @@ void StreamService::streamLoop(
     }
     if (overlap.owns_lock())
         isWsOverlapping.store(false, std::memory_order_release);
+}
+
+void StreamService::updateSubscriptions(
+    const std::string &action,
+    Market market,
+    const std::string &pair
+) {
+    if (action != "subscribe" && action != "unsubscribe")
+        throw std::invalid_argument("Unknown subscription action");
+    if (pair.empty() || !std::ranges::all_of(pair, [](unsigned char ch) {
+            return std::isalnum(ch) || ch == '_';
+        }))
+        throw std::invalid_argument("Invalid instrument name");
+    auto normalized = pair;
+    std::ranges::transform(normalized, normalized.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    const std::lock_guard lock(subscriptionMutex);
+    for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
+        auto i = laneIndex(market, streamType);
+        if (!channels[i])
+            throw std::invalid_argument("Market is not configured");
+        if (subscriptions[i].size() >= 64)
+            throw std::runtime_error("Subscription command queue is full");
+    }
+    for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
+        subscriptions[laneIndex(market, streamType)].push_back({action, normalized});
 }

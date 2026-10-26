@@ -12,7 +12,7 @@ public:
         std::atomic<bool> &stopFlag,
         int retryIntervalSeconds = 3600
     );
-    void start();
+    void run();
     void stop();
     void flushZipDirOnce();
 
