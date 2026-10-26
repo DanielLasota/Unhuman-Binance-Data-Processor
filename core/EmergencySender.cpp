@@ -1,6 +1,5 @@
 #include "core/EmergencySender.hpp"
 #include "utils/Runtime.hpp"
-#include <fstream>
 
 EmergencySender::EmergencySender(
     const DataSinkCfg &cfg,
@@ -28,23 +27,10 @@ void EmergencySender::flushZipDirOnce() {
             break;
         if (!entry.is_regular_file() || entry.path().extension() != ".zip")
             continue;
-        auto sidecar = entry.path().parent_path() / (entry.path().stem().string() + ".manifest.json");
-        bool needsSidecar = entry.path().filename().string().find("_w") != std::string::npos;
-        if (needsSidecar && !std::filesystem::exists(sidecar))
-            continue;
-        if (client.uploadExistingFile(entry.path(), &stopFlag) && (!needsSidecar || client.uploadExistingFile(sidecar, &stopFlag))) {
-            std::ofstream manifest(std::filesystem::path(cfg.savePath) / "uploads.jsonl", std::ios::app);
-            manifest.exceptions(std::ios::failbit | std::ios::badbit);
-            manifest << "{\"object\":" << jsonQuote(entry.path().filename().string()) << ",\"state\":\"COMMITTED_OBJECT\",\"epochNs\":" << epochNs() << "}\n";
-            manifest.flush();
+        if (client.uploadExistingFile(entry.path(), &stopFlag)) {
             auto bytes = entry.file_size();
             if (std::filesystem::remove(entry.path()) && cfg.runtime.spoolBudget)
                 cfg.runtime.spoolBudget->release(bytes);
-            if (needsSidecar) {
-                bytes = std::filesystem::file_size(sidecar);
-                if (std::filesystem::remove(sidecar) && cfg.runtime.spoolBudget)
-                    cfg.runtime.spoolBudget->release(bytes);
-            }
         }
     }
 }

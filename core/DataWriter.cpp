@@ -105,8 +105,7 @@ void DataWriter::writeToZip(
 void DataWriter::sendZippedJson(
     std::string_view data,
     const std::string &dir,
-    const std::string &fName,
-    std::string_view metadata
+    const std::string &fName
 ) {
     if (!client)
         throw std::logic_error("Backblaze client is not configured");
@@ -121,26 +120,15 @@ void DataWriter::sendZippedJson(
         archive.finish();
     }
     constexpr int maxRetries = 5;
-    bool uploaded = false;
     for (int attempt = 1; attempt <= maxRetries; ++attempt) {
         try {
-            if (!uploaded) {
-                client->uploadPayload(payload, fName + ".zip");
-                uploaded = true;
-            }
-            if (!metadata.empty())
-                client->uploadPayload(metadata, fName + ".manifest.json", "application/json");
+            client->uploadPayload(payload, fName + ".zip");
             return;
         } catch (const std::exception &) {
             logMessage("Upload failed, attempt " + std::to_string(attempt) + '/' + std::to_string(maxRetries), LogLevel::Warning, "_data_writer");
             if (attempt < maxRetries)
                 std::this_thread::sleep_for(std::chrono::seconds(cfg.runtime.retryDelaySeconds));
         }
-    }
-    if (!metadata.empty()) {
-        ArchiveOutput sidecar(dir, fName + ".manifest", false, cfg.runtime.spoolBudget);
-        sidecar.write(metadata);
-        sidecar.finish();
     }
     ArchiveOutput archive(dir, fName, false, cfg.runtime.spoolBudget, ".zip");
     archive.write(payload);

@@ -313,11 +313,9 @@ def main():
                 snapshots = []
                 if target == 'backblaze':
                     run([args.runtime, '--flush-spool', output, http_url])
-                    files = [(name, content) for name, content in storage.objects.items() if name != 'Multipart.zip' and not name.endswith('.manifest.json')]
-                    remote_manifests = [json.loads(content) for name, content in storage.objects.items() if name.endswith('.manifest.json')]
-                    assert sum(item['records'] for item in remote_manifests) == 600
+                    files = [(name, content) for name, content in storage.objects.items() if name != 'Multipart.zip']
+                    assert all(name.endswith('.zip') for name, _ in files)
                     assert not list((output / 'spool').glob('*.zip'))
-                    assert (output / 'uploads.jsonl').exists()
                 else:
                     files = [(path.name, path.read_bytes()) for path in output.glob('*.' + target)]
                 for name, content in files:
@@ -335,8 +333,6 @@ def main():
                 assert all('_E' in record and isinstance(record['_E'], int) for record in records)
                 assert sum('large' in record['data'] for record in records) == 6
                 assert not list(output.rglob('*.part'))
-                manifests = [json.loads(line) for path in output.glob('manifest_*.jsonl') for line in path.read_text().splitlines()]
-                assert sum(item['records'] for item in manifests) == 600
                 print(f'{target}: 600 records, six WSS lanes, fragments, large messages, snapshots and clean shutdown verified')
             assert websocket.pongs >= 1
             assert not websocket.errors, websocket.errors

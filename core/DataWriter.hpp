@@ -52,8 +52,7 @@ public:
     void sendZippedJson(
         std::string_view data,
         const std::string &dir,
-        const std::string &fName,
-        std::string_view metadata = {}
+        const std::string &fName
     );
     bool uploadExistingFile(
         const std::filesystem::path &filePath,

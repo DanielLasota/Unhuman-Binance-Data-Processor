@@ -21,13 +21,13 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates; accepted borrowed views / `trade_queue.py`, `difference_depth_queue.py` |
 | `core/QueuedMessage.hpp` | Borrowed raw JSON plus compatible receive timestamp |
 | `core/DataCollector.*` | Bounded round-robin metadata parsing, filtering, archive dispatch and reclamation / `data_collector.py` |
-| `core/ArchiveSegmentStore.*` | Per-instrument windows, parts and manifests; Backblaze JSON buffers in RAM, sequential ZIP/upload at close; incremental local output / `archive_worker.py` |
+| `core/ArchiveSegmentStore.*` | Per-instrument buffers and timed flush; Python archive names, sequential RAM ZIP/upload, incremental local output / `archive_worker.py` |
 | `core/DataWriter.*` | Python `DataWriter` methods; exclusive files, retries, fallback and incremental `ArchiveOutput` |
 | `core/ZipWriter.*` | ZIP64, DEFLATE level 9, CRC and central directory |
-| `core/SpoolBudget.hpp` | Shared disk reservations for emergency ZIPs/manifests and release after recovery upload |
+| `core/SpoolBudget.hpp` | Shared disk reservations for emergency ZIPs and release after recovery upload |
 | `cloud_storage_clients/S3Client.*` | Backblaze endpoint, signed PUT, bounded multipart and abort |
 | `core/SnapshotSrv.*` | Periodic snapshots, midnight alignment and `_rq`/`_rc` / `snapshot_srv.py` |
-| `core/EmergencySender.*` | Spool upload/retry, commit receipts and restart recovery / `emergency_sender.py` |
+| `core/EmergencySender.*` | ZIP spool upload/retry, deletion after success and restart recovery / `emergency_sender.py` |
 | `core/URLFactory.*`, `core/Logo.hpp` | Original URLs and banner |
 | `enums/` | Original enums/configuration names plus `RuntimeCfg` and JSON loader |
 | `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
@@ -39,7 +39,7 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `test/QueueTestSupport.hpp` | Independent JSON formatting/expected-output helpers and named test runner; no added framework |
 | `test/RuntimeTest.cpp` | SPSC concurrency/lifetime, writer, spool limit and transport harness; no TQ/DDQ tests |
 | `test/IntegrationTest.py` | Local WSS/HTTP fixture, ZIP readers, signature verifier and persistence checks |
-| `test/ArchiveUploadTest.py` | Local S3 regression using RuntimeTest: RAM ZIPs, retries, disk fallback/recovery, snapshots, multipart, manifests and spool exhaustion |
+| `test/ArchiveUploadTest.py` | Local S3 regression using RuntimeTest: Python names, collisions, rotation, local output, RAM ZIPs, retries, recovery, snapshots, multipart and spool exhaustion |
 | `cmake/Dependencies.cmake` | Version/hash-pinned curl, zlib and simdjson; downloads remain in build output |
 
 ## Ownership and API
@@ -58,7 +58,9 @@ The sink constructor logs the optional logo and `DataSinkCfg::prettyPrint()` bef
 
 `DataWriter` exposes `saveData`, `writeToJson`, `writeToZip`, `sendZippedJson`, `stop` and bounded-file upload. `ArchiveOutput` adds incremental output. `InstrumentMatrix` provides `getPairs`, `getMarkets`, `addPair`, `removePair`. `BlobConnParams::loadEnvironment` reads the original four variable names without logging their values.
 
-For Backblaze, the archive worker retains per-instrument JSON in RAM until the existing time/byte/record boundary, then compresses and uploads one ZIP at a time. SnapshotSrv also uses direct RAM ZIP uploads. DataWriter compresses once and reuses the bytes through five upload attempts; only exhaustion writes the ZIP and optional stream manifest under `savePath/spool`. Successful primary uploads create no local archive/manifest files. S3Client shares single/multipart upload logic for memory and files. EmergencySender waits `retryIntervalSeconds` before each recovery pass, including startup, and removes files only after successful ZIP and required manifest uploads. No client, collector, queue ownership or thread topology changes are involved. No crash-time RAM dump is provided; primary retries occupy the archive/snapshot worker and can delay shutdown. See IMPLEMENTATION.md for memory and backpressure limits.
+For Backblaze, the archive worker retains per-instrument JSON in RAM until the existing time/byte/record boundary, then compresses and uploads one ZIP at a time. SnapshotSrv also uses direct RAM ZIP uploads. DataWriter compresses once and reuses the bytes through five upload attempts; only exhaustion writes the ZIP under `savePath/spool`. Successful primary uploads create no local files. S3Client shares single/multipart upload logic for memory and files. EmergencySender waits `retryIntervalSeconds` before each recovery pass, including startup, and removes each ZIP after a successful upload. It also recovers older ZIP names without requiring a sidecar. No client, collector, queue ownership or thread topology changes are involved. No crash-time RAM dump is provided; primary retries occupy the archive/snapshot worker and can delay shutdown. See IMPLEMENTATION.md for memory and backpressure limits.
+
+Archive names end at the Python UTC timestamp; session IDs, window/part counters, manifests and upload metadata logs are removed. Segment state retains only output/data, record/byte counts and filename. The last filename remains after closing so another archive for the same key in that second fails explicitly. Rotation schedules the next flush from completion time, as in Python.
 
 `DataSinkCfg::fromFile` optionally reads the JSON `envFile` into blob parameters, resolving relative paths against the configuration directory. File values override process variables without modifying them; explicit JSON endpoint/bucket values override the file. Missing or malformed selected files fail loading without exposing their contents. Backblaze validation adds HTTPS to bare B2 S3 hostnames. `RuntimeTest` covers file parsing, precedence, validation and secret omission; its `--check-config` mode checks a supplied configuration without network requests.
 

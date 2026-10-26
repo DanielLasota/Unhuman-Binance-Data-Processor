@@ -28,24 +28,12 @@ private:
         std::string data;
         std::size_t records = 0;
         std::size_t bytes = 0;
-        std::uint64_t firstRxNs = 0;
-        std::uint64_t lastRxNs = 0;
-        std::uint32_t firstGeneration = 0;
-        std::uint32_t lastGeneration = 0;
-        std::uint64_t windowId = 0;
-        std::size_t part = 0;
         std::string fileName;
     };
     using Key = std::tuple<Market, StreamType, std::string>;
-    void closeSegment(
-        const Key &key,
-        Segment &segment
-    );
+    void closeSegment(Segment &segment);
     DataSinkCfg cfg;
     DataWriter dataWriter;
     std::map<Key, Segment> buffers;
-    std::map<Key, std::size_t> parts;
-    std::string sessionId;
-    std::uint64_t windowId = 0;
     std::chrono::steady_clock::time_point deadline;
 };

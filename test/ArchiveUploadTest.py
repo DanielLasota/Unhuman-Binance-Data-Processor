@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ class ArchiveHandler(StorageHandler):
         self.server.requests.append((self.command, name, hashlib.sha256(payload).hexdigest(), time.monotonic()))
         if self.server.requireEmpty and any(path.is_file() for path in self.server.output.rglob('*')):
             raise RuntimeError('Archive reached disk before upload retries were exhausted')
-        if self.server.mode == 'fail' or (self.server.mode == 'manifest' and name.endswith('.manifest.json')):
+        if self.server.mode == 'fail':
             self.server.failures = 1
 
 
@@ -53,7 +54,7 @@ def main():
                     'showLogo': False,
                     'time': {'snapshotIntervalSeconds': 1},
                     'runtime': {'pinThreads': False, 'retryDelaySeconds': 0, 'retryIntervalSeconds': 1,
-                                'archiveSegmentRecords': 2, 'snapshotUrls': [endpoint, '', '']},
+                                'archiveSegmentRecords': 100000, 'snapshotUrls': [endpoint, '', '']},
                     'blobConnParams': {'backblazeAccessKeyId': 'fixture-key', 'backblazeSecretAccessKey': 'fixture-secret',
                                        'backblazeBucketName': 'fixture-bucket', 'backblazeEndpointUrl': endpoint},
                 }
@@ -82,18 +83,39 @@ def main():
             assert not list(spool.iterdir())
             assert not [path for path in server.output.rglob('*') if path.is_file()]
             archives = {name: data for name, data in server.objects.items() if name.endswith('.zip')}
-            assert len(archives) == 6
+            assert len(archives) == len(server.objects) == len(server.requests) == 2
             records = {'btcusdt': [], 'ethusdt': []}
             for name, payload in archives.items():
-                metadata = json.loads(server.objects[name.removesuffix('.zip') + '.manifest.json'])
+                match = re.fullmatch(r'binance_trade_stream_spot_(btcusdt|ethusdt)_\d{2}-\d{2}-\d{4}T\d{2}-\d{2}-\d{2}Z.zip', name)
+                assert match, name
                 values = decode(name, payload)
-                assert metadata['records'] == len(values)
-                assert metadata['firstGeneration'] == metadata['lastGeneration'] == 7
-                assert metadata['timestampSource'] == 'USER_RX'
                 assert all(value['_E'] == 1700000000123457 for value in values)
-                records[metadata['pair']].extend(value['value'] for value in values)
+                records[match[1]].extend(value['value'] for value in values)
             assert all(sorted(values) == list(range(5)) for values in records.values())
-            assert all(server.requests[i][1].endswith('.zip') and server.requests[i + 1][1].endswith('.manifest.json') for i in range(0, 12, 2))
+
+            configure('Collision', archiveSegmentRecords=1)
+            result = run('--archive-backblaze', expected=1)
+            assert 'Archive filename collision' in result.stderr
+            assert len(server.requests) == len(server.objects)
+            assert all(len(decode(name, payload)) == 1 for name, payload in server.objects.items())
+
+            configure('Rotation')
+            run('--archive-backblaze', 'rotate')
+            assert len(server.objects) == len(server.requests) == 4
+            assert sum(len(decode(name, payload)) for name, payload in server.objects.items()) == 12
+
+            for target in ('json', 'zip'):
+                configure('Local' + target)
+                cfg = json.loads(configPath.read_text())
+                cfg['saveTarget'] = target
+                configPath.write_text(json.dumps(cfg), encoding='utf-8')
+                run('--archive-backblaze')
+                files = [path for path in server.output.rglob('*') if path.is_file()]
+                assert len(files) == 2 and not server.requests
+                for path in files:
+                    assert re.fullmatch(r'binance_trade_stream_spot_(btcusdt|ethusdt)_\d{2}-\d{2}-\d{4}T\d{2}-\d{2}-\d{2}Z\.' + target, path.name)
+                    values = decode(path.name, path.read_bytes()) if target == 'zip' else json.loads(path.read_text())
+                    assert [value['value'] for value in values] == list(range(5))
 
             configure('NoDestructorDump', archiveSegmentRecords=100000)
             run('--archive-backblaze', 'without-flush')
@@ -127,23 +149,32 @@ def main():
             assert server.requests[0][3] - started >= 0.9
             assert server.objects['Snapshot.zip'] == saved
             assert not list(spool.iterdir())
-            assert json.loads((server.output / 'uploads.jsonl').read_text())['state'] == 'COMMITTED_OBJECT'
+            assert not [path for path in server.output.rglob('*') if path.is_file()]
 
-            spool = configure('ManifestFailure', archiveSegmentRecords=100000)
-            server.mode = 'manifest'
+            spool = configure('StreamFallback')
+            server.mode = 'fail'
             server.requireEmpty = False
             run('--archive-backblaze')
             assert len(list(spool.glob('*.zip'))) == 2
-            assert len(list(spool.glob('*.manifest.json'))) == 2
-            assert len(server.requests) == 12
-            for path in spool.glob('*.zip'):
-                assert path.read_bytes() == server.objects[path.name]
+            assert len(list(spool.iterdir())) == 2
+            assert len(server.requests) == 10 and not server.objects
+            savedArchives = {path.name: path.read_bytes() for path in spool.glob('*.zip')}
             server.mode = 'fail'
             run('--emergency', 1600)
             assert len(list(spool.glob('*.zip'))) == 2
-            assert not (server.output / 'uploads.jsonl').exists()
+            assert not server.objects
             server.mode = 'ok'
             run('--emergency', 1600)
+            assert not list(spool.iterdir())
+            assert server.objects == savedArchives
+
+            spool = configure('OldZip')
+            spool.mkdir(parents=True)
+            oldName = 'binance_trade_stream_spot_btcusdt_26-10-2026T15-02-07Z_0fab1a97245a8486_w0_p0.zip'
+            (spool / oldName).write_bytes(saved)
+            server.requireEmpty = False
+            run('--emergency', 1600)
+            assert server.objects == {oldName: saved}
             assert not list(spool.iterdir())
 
             spool = configure('Budget', maxSpoolBytes=64 * 1024 * 1024)
@@ -195,7 +226,7 @@ def main():
             configure('StoppedEmergency', retryIntervalSeconds=3600)
             run('--emergency', 100)
             assert not server.requests
-            print('RAM ZIP, retry, fallback, recovery, manifests, snapshots, multipart, budget and no-dump checks passed')
+            print('Plain archive names, collision, rotation, local output, RAM ZIP, retry, fallback, recovery, snapshots, multipart, budget and no-dump checks passed')
     finally:
         server.shutdown()
         server.server_close()

@@ -212,6 +212,9 @@ int main(
             cfg.runtime.spoolBudget = std::make_shared<SpoolBudget>(dir, cfg.runtime.maxSpoolBytes);
             std::atomic<bool> stopFlag{false};
             if (std::string_view(argv[1]) == "--archive-backblaze") {
+                const bool rotate = argc == 4 && std::string_view(argv[3]) == "rotate";
+                if (rotate)
+                    cfg.time.fileDurationSeconds = 1;
                 ArchiveSegmentStore store(cfg);
                 MsgRef msg{};
                 msg.rxEpochNs = 1700000000123456789;
@@ -221,7 +224,13 @@ int main(
                         store.append(Market::Spot, StreamType::TradeStream, pair, msg, "{\"value\":" + std::to_string(i) + "} \n");
                     }
                 }
-                if (argc == 3)
+                if (rotate) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+                    store.rotate();
+                    for (auto pair : {"btcusdt", "ethusdt"})
+                        store.append(Market::Spot, StreamType::TradeStream, pair, msg, "{\"value\":5}");
+                    store.flush();
+                } else if (argc == 3)
                     store.flush();
             } else if (std::string_view(argv[1]) == "--snapshot-backblaze") {
                 SnapshotSrv snapshots(cfg, stopFlag);

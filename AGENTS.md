@@ -38,6 +38,7 @@ Do not modify the Python project as part of porting unless explicitly asked.
 - Each ingress owner services both old and new sockets. Only the collector writes its recycle SPSC; archive workers return completions through separate queues. Preserve the full release/acquire ownership chain.
 - Retain explicit failure on exhausted ingress/spool budgets. Never report accepted RAM records as committed cloud objects. Keep timestamp provenance and units explicit.
 - Backblaze archives are compressed in RAM and uploaded sequentially by the existing archive worker; snapshots use the same writer. Only exhausted upload retries permit saving the completed ZIP to the emergency spool. EmergencySender retries later and removes successfully uploaded files. Preserve client threads and do not add crash-time memory dumps.
+- Archive names use the Python basename ending in the UTC timestamp. Do not add session IDs, window/part suffixes, manifest sidecars or archive/upload metadata logs. Preserve archive size/record limits and explicitly reject a same-second name collision within an archiver instead of overwriting its previous archive.
 - Python compatibility, source-specific no-op methods and C++ lifetime differences are documented in `IMPLEMENTATION.md`. Read that contract before changing queues, rotation or archive formats.
 
 ## After making changes
