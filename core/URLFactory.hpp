@@ -7,10 +7,9 @@
 
 class URLFactory {
 public:
-  static std::string
-  getDifferenceDepthSnapshotUrl(
-    const AssetParams &ap,
-    std::optional<int> limit = std::nullopt
-  );
-  static std::string getStreamUrl(const AssetParams &ap);
+    static std::string getDifferenceDepthSnapshotUrl(
+        const AssetParams &ap,
+        std::optional<int> limit = std::nullopt
+    );
+    static std::string getStreamUrl(const AssetParams &ap);
 };

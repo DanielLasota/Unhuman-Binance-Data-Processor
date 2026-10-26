@@ -1,5 +1,11 @@
 # Project state
 
+## Deterministic multiline declaration formatting - 2026-10-26
+
+Changed `.clang-format` to four-space indentation and continuation indentation, matching the Python reference's spaces rather than literal tabs. Adjusted access modifiers to remain aligned with the enclosing class. Set `ColumnLimit: 10000` instead of zero: with the bundled JetBrains clang-format 22.0.0git, zero preserved the first declaration parameter on the opening line despite `BinPackParameters: AlwaysOnePerLine` and `AlignAfterOpenBracket: BlockIndent`. The high nonzero limit produces the requested separate parameter and closing-parenthesis lines without imposing a normal line-length limit.
+
+Validation: all three supplied constructor layouts produced the exact expected four-space output for both `.hpp` and `.cpp`; a second formatting pass preserved each result. The actual `data_sink/DataSinkFacade.hpp` parsed successfully without rewriting it. `git diff --check` passed. No source files, Python files or build settings were changed; compilation was not needed for this formatter-only change.
+
 ## Exact Python queue test port - 2026-10-26
 
 Added all 18 cases from Python `test_trade_queue.py::TestTradeQueue` and all 27 cases from `test_difference_depth_queue.py::TestDifferenceDepthQueue`, including the original 1,000-run benchmark. The C++ files retain every original `test_*` name, typo, test order, assertion and scenario. CTest exposes the class-qualified names individually, with ordered dependencies; running either executable without arguments executes its whole suite in source order. No new testing framework or dependency was added.

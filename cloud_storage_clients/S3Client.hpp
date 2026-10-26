@@ -8,30 +8,38 @@
 
 class S3Client {
 public:
-  explicit S3Client(BlobConnParams blobConnParams,
-                    std::string caFile = {},
-                    const std::atomic<bool> *stopFlag = nullptr);
-  void uploadExistingFile(const std::filesystem::path &filePath);
-  void uploadZippedJsonedString(std::string_view data,
-                                const std::string &fileName,
-                                const std::string &contentType = "application/octet-stream");
-  void uploadPayload(std::string_view payload,
-                     const std::string &objectName,
-                     const std::string &contentType = "application/octet-stream");
-  void stop() {
-  }
+    explicit S3Client(
+        BlobConnParams blobConnParams,
+        std::string caFile = {},
+        const std::atomic<bool> *stopFlag = nullptr
+    );
+    void uploadExistingFile(const std::filesystem::path &filePath);
+    void uploadZippedJsonedString(
+        std::string_view data,
+        const std::string &fileName,
+        const std::string &contentType = "application/octet-stream"
+    );
+    void uploadPayload(
+        std::string_view payload,
+        const std::string &objectName,
+        const std::string &contentType = "application/octet-stream"
+    );
+    void stop() {
+    }
 
 private:
-  HttpResponse request(std::string_view method,
-                       const std::string &objectName,
-                       const std::string &query,
-                       std::string_view payload,
-                       const std::string &contentType,
-                       bool cleanup = false);
-  BlobConnParams blobConnParams;
-  std::string region;
-  std::string service = "s3";
-  std::string host;
-  std::string caFile;
-  const std::atomic<bool> *stopFlag;
+    HttpResponse request(
+        std::string_view method,
+        const std::string &objectName,
+        const std::string &query,
+        std::string_view payload,
+        const std::string &contentType,
+        bool cleanup = false
+    );
+    BlobConnParams blobConnParams;
+    std::string region;
+    std::string service = "s3";
+    std::string host;
+    std::string caFile;
+    const std::atomic<bool> *stopFlag;
 };

@@ -10,44 +10,56 @@
 
 class ArchiveOutput {
 public:
-  ArchiveOutput(const std::filesystem::path &dir,
-                const std::string &fName,
-                bool compressed,
-                std::shared_ptr<SpoolBudget> spoolBudget = {});
-  ~ArchiveOutput();
-  void write(std::string_view data);
-  std::filesystem::path finish();
+    ArchiveOutput(
+        const std::filesystem::path &dir,
+        const std::string &fName,
+        bool compressed,
+        std::shared_ptr<SpoolBudget> spoolBudget = {}
+    );
+    ~ArchiveOutput();
+    void write(std::string_view data);
+    std::filesystem::path finish();
 
 private:
-  std::filesystem::path filePath;
-  std::filesystem::path temporaryPath;
-  std::ofstream file;
-  std::unique_ptr<ZipWriter> archive;
-  bool finished = false;
-  std::shared_ptr<SpoolBudget> spoolBudget;
-  void writeBytes(std::string_view bytes);
+    std::filesystem::path filePath;
+    std::filesystem::path temporaryPath;
+    std::ofstream file;
+    std::unique_ptr<ZipWriter> archive;
+    bool finished = false;
+    std::shared_ptr<SpoolBudget> spoolBudget;
+    void writeBytes(std::string_view bytes);
 };
 
 class DataWriter {
 public:
-  explicit DataWriter(const DataSinkCfg &cfg);
-  void saveData(std::string_view data,
-                const std::string &dir,
-                const std::string &fName);
-  void writeToJson(std::string_view data,
-                   const std::string &dir,
-                   const std::string &fName);
-  void writeToZip(std::string_view data,
-                  const std::string &dir,
-                  const std::string &fName);
-  void sendZippedJson(std::string_view data,
-                      const std::string &dir,
-                      const std::string &fName);
-  bool uploadExistingFile(const std::filesystem::path &filePath,
-                          const std::atomic<bool> *stopFlag = nullptr);
-  void stop();
+    explicit DataWriter(const DataSinkCfg &cfg);
+    void saveData(
+        std::string_view data,
+        const std::string &dir,
+        const std::string &fName
+    );
+    void writeToJson(
+        std::string_view data,
+        const std::string &dir,
+        const std::string &fName
+    );
+    void writeToZip(
+        std::string_view data,
+        const std::string &dir,
+        const std::string &fName
+    );
+    void sendZippedJson(
+        std::string_view data,
+        const std::string &dir,
+        const std::string &fName
+    );
+    bool uploadExistingFile(
+        const std::filesystem::path &filePath,
+        const std::atomic<bool> *stopFlag = nullptr
+    );
+    void stop();
 
 private:
-  DataSinkCfg cfg;
-  std::unique_ptr<S3Client> client;
+    DataSinkCfg cfg;
+    std::unique_ptr<S3Client> client;
 };

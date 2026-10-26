@@ -24,7 +24,7 @@ Do not modify the Python project as part of porting unless explicitly asked.
 - Do not add frameworks, abstraction layers, dependencies or extra build variants without a current need.
 - Identifier casing changes must not alter transport codes, time units, protocol values or data formats.
 - Keep project documentation in English.
-- Use the repository `.clang-format` for C++ formatting: two spaces, attached opening braces for every block, one parameter per line in multiline signatures, and no fixed column limit. The user's C++ examples take precedence over Python indentation. Naming remains governed by the PascalCase/camelCase rules above; clang-format does not rename identifiers.
+- Use the repository `.clang-format` for C++ formatting: four spaces per indentation level, matching the Python reference (no literal tabs), attached opening braces for every block, and one parameter per line in multiline signatures with opening and closing parentheses on separate lines from the parameters. Keep `ColumnLimit: 10000` as a workaround for the bundled formatter preserving the first declaration parameter beside the opening parenthesis with `ColumnLimit: 0`. Naming remains governed by the PascalCase/camelCase rules above; clang-format does not rename identifiers.
 
 ## Threads and performance
 
