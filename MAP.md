@@ -58,6 +58,8 @@ Queue registries are mutex-protected. `clearInstances()` forgets registrations e
 
 ## Build
 
+Shared CLion profiles in `.idea/cmake.xml` explicitly enable `BUILD_TESTING=ON` in both Debug and Release. Build the test targets before invoking CTest; CTest itself does not compile executables. The native build directories are `build/clion-debug` and `build/clion-release`, independent of `build/cli`.
+
 The root `.clang-format` applies to C++ sources and `.hpp` headers. Indentation and continuation indentation use four spaces, matching the Python reference. Multiline signatures place parameters between separate opening and closing parenthesis lines. `ColumnLimit: 10000` avoids the bundled formatter's preservation of the first declaration parameter on the opening line with a zero limit, while leaving ordinary long lines unrestricted. Local CLion formatter executable settings must point to `clang-format.exe`, not the style file.
 
 One Intel C/C++ toolchain and one application target, with Debug and Release profiles. `BUILD_TESTING=ON` adds `URLFactoryTest`, `RuntimeTest`, `TradeQueueTest`, `DifferenceDepthQueueTest` and a Python integration CTest entry. The 45 queue cases are individually registered as `TestTradeQueue::test_*` and `TestDifferenceDepthQueue::test_*`; CTest dependencies preserve source order even with parallel scheduling. Each queue executable also runs its full ordered suite without arguments, or one original method name supplied as its argument. Assertions stay active in Release. The CLion application runs from `bin/` without arguments; `Main.cpp` selects the configuration path. CLI output remains `build/cli`. Linux branches were not built in this Windows session.

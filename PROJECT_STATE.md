@@ -1,5 +1,11 @@
 # Project state
 
+## Missing CLion test executables - 2026-10-26
+
+Both native CLion caches had `BUILD_TESTING=OFF` while stale CTest registrations remained. `URLFactoryTest.exe` was absent, and `build/clion-release` also had `CMAKE_BUILD_TYPE=Debug`. Added explicit `-DBUILD_TESTING=ON` to both shared profiles, reconfigured each native directory with its correct build type and built the application plus all four regression executables. No C++ or Python source changes were needed.
+
+Validation: Debug and Release builds succeeded; each native directory passed all 47 offline CTest entries, including URLFactoryTest. The existing incompatible CLI-based IntegrationTest was excluded as documented below. Verified cache values, shared-profile XML and `git diff --check`. Reload the CMake project in CLion to pick up the shared profile changes; the live GUI was not exercised.
+
 ## Deterministic multiline declaration formatting - 2026-10-26
 
 Changed `.clang-format` to four-space indentation and continuation indentation, matching the Python reference's spaces rather than literal tabs. Adjusted access modifiers to remain aligned with the enclosing class. Set `ColumnLimit: 10000` instead of zero: with the bundled JetBrains clang-format 22.0.0git, zero preserved the first declaration parameter on the opening line despite `BinPackParameters: AlwaysOnePerLine` and `AlignAfterOpenBracket: BlockIndent`. The high nonzero limit produces the requested separate parameter and closing-parenthesis lines without imposing a normal line-length limit.
@@ -97,6 +103,15 @@ Use **Settings → Build, Execution, Deployment → CMake** to inspect the enabl
 Select the **UnhumanBinanceDataProcessor** CMake run configuration and choose its build profile; the temporary **Main.cpp** entry runs a single file and does not represent this CMake target.
 
 The native CLion profiles use Ninja with separate `build/clion-debug` and `build/clion-release` directories.
+Both shared profiles explicitly enable `BUILD_TESTING=ON`. Build the test targets before running CTest; configuring alone does not produce the executables. In an initialized compiler terminal, the URL regression can be rebuilt and run with:
+
+```powershell
+cmake --build build/clion-debug --target URLFactoryTest
+ctest --test-dir build/clion-debug -R '^URLFactoryTest$' --output-on-failure --no-tests=error
+cmake --build build/clion-release --target URLFactoryTest
+ctest --test-dir build/clion-release -R '^URLFactoryTest$' --output-on-failure --no-tests=error
+```
+
 There is no project preset file to import. CLI builds use `build/cli` independently of the IDE profiles.
 Other machines need a toolchain named `Intel C++`, or an updated toolchain selection in the profiles.
 
