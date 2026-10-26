@@ -77,7 +77,7 @@ void SnapshotSrv::fetchAndSaveSnapshots() {
                 data = requestSnapshotWithTimestamps(ap);
             } catch (const std::exception &error) {
                 if (!stopFlag.load())
-                    logMessage(std::string("Snapshot download failed: ") + error.what());
+                    logMessage(std::string("Snapshot download failed: ") + error.what(), LogLevel::Error, "_snapshot_srv");
                 continue;
             }
             auto fName = getBaseOfBlobFileName(ap);

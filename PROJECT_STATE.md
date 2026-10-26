@@ -1,5 +1,15 @@
 # Project state
 
+## Python-style console logging - 2026-10-26
+
+Follow-up: added a TODO at `logMessage` to move formatting/output off ingress threads, use nonblocking event handoff with an explicit overflow policy, and measure receive-path overhead so logging does not block Client reception. This is a comment-only follow-up; runtime behavior is unchanged and no rebuild was needed.
+
+Added a dependency-free console logger matching Python's UTC `YYYY-MM-DDTHH:MM:SS.mmmZ [source         @  PID] LEVEL -- message` layout. INFO uses stdout, preserving normal CLion banner coloring; WARNING/ERROR use stderr. A shared mutex serializes complete records, including multiline logo/config output. Service labels replace Python process names while the PID identifies the actual single C++ process. This change adds no file logger or log rotation.
+
+The sink logs its optional logo and pretty-printed validated configuration, including runtime settings. Blob connection parameters remain omitted, matching Python's `repr=False`; endpoint override values are masked. Clients log market/stream Starting and Closing. Stream rotation logs `started changing ws` and `websockets switched successfully` after the existing generation acknowledgement and old-client close. Existing continuity, writer, snapshot, URL-warning and main output now uses the same logger. Queue predicates, ownership and archive formats are unchanged. The current main's signal handlers, wait loop and failure handling were preserved.
+
+Validation: Intel Debug and Release application/test builds succeeded, and each passed all 47 offline CTest entries. A temporary harness in ignored `build/logging-check/` linked each configuration's production objects and exercised six local loopback WebSocket feeds with one-second rotation. Both runs verified start/close balance, successful rotation for all six lanes, graceful sink stop, positive accepted counts (1,781 Debug / 1,759 Release), no overruns and no worker failure. Output checks verified UTC timestamps against wall time, actual PID, severity/stream routing, 160 concurrent multiline records without interleaving, logo enabled/disabled, configuration output and omission of credential sentinels/endpoint URLs. This was a local listen-only fixture, not a live Binance, archive-performance or cloud test. Formatting and `git diff --check` passed. Python source was not modified.
+
 ## Missing CLion test executables - 2026-10-26
 
 Both native CLion caches had `BUILD_TESTING=OFF` while stale CTest registrations remained. `URLFactoryTest.exe` was absent, and `build/clion-release` also had `CMAKE_BUILD_TYPE=Debug`. Added explicit `-DBUILD_TESTING=ON` to both shared profiles, reconfigured each native directory with its correct build type and built the application plus all four regression executables. No C++ or Python source changes were needed.

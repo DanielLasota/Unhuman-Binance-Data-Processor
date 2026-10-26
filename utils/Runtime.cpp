@@ -43,14 +43,6 @@ void pinThread(
 #endif
 }
 
-void logMessage(
-    std::string_view message
-) {
-    static std::mutex mutex;
-    const std::lock_guard lock(mutex);
-    std::cerr << message << '\n';
-}
-
 bool sleepWithFlagCheck(
     const std::atomic<bool> &stopFlag,
     std::chrono::milliseconds duration

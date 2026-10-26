@@ -2,7 +2,6 @@
 #include "core/Logo.hpp"
 #include "core/Network.hpp"
 #include "core/SpoolBudget.hpp"
-#include <iostream>
 
 BinanceDataSink::BinanceDataSink(
     const DataSinkCfg &cfg,
@@ -24,7 +23,8 @@ BinanceDataSink::BinanceDataSink(
     if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
         emergencySender = std::make_unique<EmergencySender>(this->cfg, uploaderStopFlag, this->cfg.runtime.retryIntervalSeconds);
     if (this->cfg.showLogo)
-        std::cout << binanceArchiverLogo << std::flush;
+        logMessage("\n" + std::string(binanceArchiverLogo));
+    logMessage("Cfg:\n" + this->cfg.prettyPrint());
 }
 
 BinanceDataSink::~BinanceDataSink() {

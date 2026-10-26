@@ -1,4 +1,6 @@
 #include "enums/DataSinkCfg.hpp"
+#include "utils/Runtime.hpp"
+#include <sstream>
 #include <simdjson.h>
 #include <algorithm>
 #include <bit>
@@ -7,6 +9,65 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+
+
+std::string DataSinkCfg::prettyPrint() const {
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << std::boolalpha << "DataSinkCfg(\n    instruments=InstrumentMatrix(\n";
+    const auto writePairs = [&](std::string_view name, const std::vector<std::string> &pairs) {
+        output << "        " << name << "=[";
+        for (std::size_t i = 0; i < pairs.size(); ++i) {
+            if (i)
+                output << ',';
+            output << "\n            " << jsonQuote(pairs[i]);
+        }
+        if (!pairs.empty())
+            output << "\n        ";
+        output << "],\n";
+    };
+    writePairs("spot", instruments.spot);
+    writePairs("usdMFutures", instruments.usdMFutures);
+    writePairs("coinMFutures", instruments.coinMFutures);
+    output << "    ),\n    time=TimeCfg(\n"
+           << "        fileDurationSeconds=" << time.fileDurationSeconds << ",\n"
+           << "        snapshotIntervalSeconds=" << time.snapshotIntervalSeconds << ",\n"
+           << "        wsLifetimeSeconds=" << time.wsLifetimeSeconds << "\n"
+           << "    ),\n    saveTarget=" << jsonQuote(toString(saveTarget)) << ",\n"
+           << "    savePath=" << jsonQuote(savePath) << ",\n"
+           << "    showLogo=" << showLogo << ",\n"
+           << "    runtime=RuntimeCfg(\n";
+    output << "        slabCount=" << runtime.slabCount << ",\n";
+    output << "        slabBytes=" << runtime.slabBytes << ",\n";
+    output << "        largeSlabCount=" << runtime.largeSlabCount << ",\n";
+    output << "        maxMessageBytes=" << runtime.maxMessageBytes << ",\n";
+    output << "        batchSize=" << runtime.batchSize << ",\n";
+    output << "        drainBytes=" << runtime.drainBytes << ",\n";
+    output << "        archiveSegmentBytes=" << runtime.archiveSegmentBytes << ",\n";
+    output << "        archiveSegmentRecords=" << runtime.archiveSegmentRecords << ",\n";
+    output << "        maxSpoolBytes=" << runtime.maxSpoolBytes << ",\n";
+    output << "        overlapTimeoutSeconds=" << runtime.overlapTimeoutSeconds << ",\n";
+    output << "        connectTimeoutSeconds=" << runtime.connectTimeoutSeconds << ",\n";
+    output << "        retryDelaySeconds=" << runtime.retryDelaySeconds << ",\n";
+    output << "        retryIntervalSeconds=" << runtime.retryIntervalSeconds << ",\n";
+    output << "        pinThreads=" << runtime.pinThreads << ",\n";
+    output << "        snapshots=" << runtime.snapshots << ",\n";
+    output << "        downstreamCpu=" << runtime.downstreamCpu << ",\n";
+    output << "        ingressCpus=[";
+    for (std::size_t i = 0; i < runtime.ingressCpus.size(); ++i)
+        output << (i ? ", " : "") << runtime.ingressCpus[i];
+    output << "],\n";
+    const auto writeUrls = [&](std::string_view name, const auto &urls) {
+        output << "        " << name << "=[";
+        for (std::size_t i = 0; i < urls.size(); ++i)
+            output << (i ? ", " : "") << (urls[i].empty() ? "\"default\"" : "\"<configured>\"");
+        output << "],\n";
+    };
+    writeUrls("streamUrls", runtime.streamUrls);
+    writeUrls("snapshotUrls", runtime.snapshotUrls);
+    output << "        caFile=" << jsonQuote(runtime.caFile) << "\n    )\n)";
+    return output.str();
+}
 
 void DataSinkCfg::validate() {
     if (instruments.getMarkets().empty())

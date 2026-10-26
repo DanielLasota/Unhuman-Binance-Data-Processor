@@ -31,6 +31,7 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `core/URLFactory.*`, `core/Logo.hpp` | Original URLs and banner |
 | `enums/` | Original enums/configuration names plus `RuntimeCfg` and JSON loader |
 | `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
+| `utils/Logger.hpp` | Serialized console records with UTC millisecond timestamps, service name, process ID and INFO/WARNING/ERROR levels |
 | `test/URLFactoryTest.cpp` | Existing nine URL assertions |
 | `core/Exceptions.hpp` | Source-compatible `ClassInstancesAmountLimitException` for both queue registries |
 | `test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
@@ -47,6 +48,8 @@ Lane indices 0–2 are Spot/USD-M/COIN-M trades; 3–5 are their depth feeds. De
 Every ingress ring has one producer and one collector consumer. Both sockets during overlap belong to that producer. Slabs pass through ingress → collector → archive → collector → ingress. Only the collector produces reclamations; archive completion uses its own SPSC. Payloads remain immutable until reclamation.
 
 `BinanceDataSink(cfg).run()` starts threads and returns. `requestStop()` signals; `stop()` joins workers and propagates the first failure. `status()` reports aggregate and lane counters. `launchDataSink` returns an owning `unique_ptr`.
+
+The sink constructor logs the optional logo and `DataSinkCfg::prettyPrint()` before worker startup. The printed effective configuration includes instruments, timing, save settings and runtime limits; blob parameters are omitted and endpoint overrides are masked. `Client::run/close` log market/stream Starting/Closing; `StreamService` logs rotation start and success only after the matching collector acknowledgement and old-client close. All production console messages use `logMessage`; INFO goes to stdout, WARNING/ERROR to stderr. The service label identifies the caller's role in this single-process implementation; the ID is the actual process ID. Multiline records share one prefix and one mutex-protected write. Continuity JSONL records retain their existing schema.
 
 `StreamService::updateSubscriptions(action, market, pair)` queues changes for both feeds of an already configured market. Ordered subscription/reconnect records apply changes outside overlap and explicitly record a reconnect gap. Snapshot subscriptions retain the startup configuration.
 

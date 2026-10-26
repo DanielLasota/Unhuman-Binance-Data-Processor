@@ -20,12 +20,16 @@ Client::Client(
     url = overrideUrl.empty() ? URLFactory::getStreamUrl(ap) : overrideUrl;
 }
 void Client::run() {
-    if (!ws)
+    if (!ws) {
+        logMessage(std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType)) + " Starting", LogLevel::Info, "_stream_srv");
         ws = std::make_unique<WebSocket>(url, runtime.maxMessageBytes, runtime.caFile, runtime.connectTimeoutSeconds);
+    }
 }
 void Client::close() {
-    if (ws)
+    if (ws) {
+        logMessage(std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType)) + " Closing", LogLevel::Info, "_stream_srv");
         ws->close();
+    }
     ws.reset();
 }
 bool Client::poll() {

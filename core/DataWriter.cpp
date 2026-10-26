@@ -112,7 +112,7 @@ void DataWriter::sendZippedJson(
             client->uploadZippedJsonedString(data, fName);
             break;
         } catch (const std::exception &) {
-            logMessage("Upload failed, attempt " + std::to_string(attempt) + '/' + std::to_string(maxRetries));
+            logMessage("Upload failed, attempt " + std::to_string(attempt) + '/' + std::to_string(maxRetries), LogLevel::Warning, "_data_writer");
             if (attempt < maxRetries)
                 std::this_thread::sleep_for(std::chrono::seconds(cfg.runtime.retryDelaySeconds));
             else
@@ -132,7 +132,7 @@ bool DataWriter::uploadExistingFile(
             uploadClient.uploadExistingFile(filePath);
             return true;
         } catch (const std::exception &) {
-            logMessage("Archive upload failed, attempt " + std::to_string(attempt) + "/5; local ZIP retained");
+            logMessage("Archive upload failed, attempt " + std::to_string(attempt) + "/5; local ZIP retained", LogLevel::Warning, "_data_writer");
             if (attempt < 5) {
                 if (stopFlag)
                     sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.runtime.retryDelaySeconds));

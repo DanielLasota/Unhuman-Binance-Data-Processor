@@ -25,7 +25,9 @@ void StreamService::run() {
         for (const auto market : cfg.instruments.getMarkets()) {
             for (const auto streamType : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
                 AssetParams ap{market, streamType, cfg.instruments.getPairs(market), {}};
-                tasks.emplace_back([this, ap] {streamLoop(ap);});
+                tasks.emplace_back([this, ap] {
+                    streamLoop(ap);
+                });
             }
         }
     } catch (...) {
@@ -40,7 +42,9 @@ void StreamService::run() {
             channel->producerDone.store(true, std::memory_order_release);
 }
 
-void StreamService::streamLoop(AssetParams ap) {
+void StreamService::streamLoop(
+    AssetParams ap
+) {
     auto i = laneIndex(ap.market, ap.streamType);
     auto &srb = *channels[i];
     auto &qFlags = queueFlagsPool.getFlags(ap.market, ap.streamType);
@@ -53,8 +57,9 @@ void StreamService::streamLoop(AssetParams ap) {
         if (!srb.putControl(kind, value, id))
             throw BufferOverrun("Cannot publish ordered control record");
     };
-    auto event = [&](std::string_view reason) {
-        logMessage("Lane " + std::to_string(i) + ": " + std::string(reason));
+    const auto source = std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType));
+    auto event = [&](std::string_view reason, LogLevel level = LogLevel::Warning) {
+        logMessage(source + " Lane " + std::to_string(i) + ": " + std::string(reason), level, "_stream_srv");
         std::ofstream out(std::filesystem::path(cfg.savePath) / ("continuity_lane_" + std::to_string(i) + ".jsonl"), std::ios::app);
         out.exceptions(std::ios::failbit | std::ios::badbit);
         out << "{\"rxEpochNs\":" << epochNs() << ",\"generation\":" << generation << ",\"event\":" << jsonQuote(reason) << "}\n";
@@ -117,7 +122,8 @@ void StreamService::streamLoop(AssetParams ap) {
                     isWsOverlapping.store(false, std::memory_order_release);
                     overlap.unlock();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-                    event("rotation_committed");
+                    event("rotation_committed", LogLevel::Info);
+                    logMessage(source + " websockets switched successfully", LogLevel::Info, "_stream_srv");
                 }
                 bool progress = oldClient->poll();
                 if (newClient)
@@ -126,6 +132,7 @@ void StreamService::streamLoop(AssetParams ap) {
                 if (newClient && now >= overlapDeadline)
                     throw BufferOverrun("Overlap deadline reached without Python state equality");
                 if (!newClient && oldClient->isOpen() && now >= nextRotation && overlap.try_lock()) {
+                    logMessage(source + " started changing ws", LogLevel::Info, "_stream_srv");
                     isWsOverlapping.store(true, std::memory_order_release);
                     if (++generation == 0)
                         throw BufferOverrun("Connection generation exhausted");
@@ -165,7 +172,7 @@ void StreamService::streamLoop(AssetParams ap) {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
         try {
-            event("stream_failed_gap_or_uncommitted_backlog");
+            event("stream_failed_gap_or_uncommitted_backlog", LogLevel::Error);
             srb.close();
         } catch (...) {
         }

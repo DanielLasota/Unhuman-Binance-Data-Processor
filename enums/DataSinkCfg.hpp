@@ -19,5 +19,6 @@ struct DataSinkCfg {
     RuntimeCfg runtime{};
 
     void validate();
+    std::string prettyPrint() const;
     static DataSinkCfg fromFile(const std::string &path);
 };

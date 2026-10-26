@@ -1,5 +1,7 @@
 #pragma once
 
+#include "utils/Logger.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -13,7 +15,6 @@ void pinThread(
     int cpu,
     bool enabled
 );
-void logMessage(std::string_view message);
 bool sleepWithFlagCheck(
     const std::atomic<bool> &stopFlag,
     std::chrono::milliseconds duration

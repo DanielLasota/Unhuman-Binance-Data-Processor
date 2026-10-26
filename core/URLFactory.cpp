@@ -1,7 +1,7 @@
 #include "core/URLFactory.hpp"
 
 #include <cctype>
-#include <iostream>
+#include "utils/Logger.hpp"
 #include <stdexcept>
 #include <string_view>
 
@@ -37,7 +37,7 @@ std::string URLFactory::getDifferenceDepthSnapshotUrl(
         throw std::invalid_argument("Depth snapshot limit must be positive");
     }
     if (actualLimit > maxLimit) {
-        std::cerr << "Warning: Limit " << actualLimit << " exceeds maximum allowed limit " << maxLimit << " for " << baseUrl << ". This may cause a 400 response\n";
+        logMessage("Limit " + std::to_string(actualLimit) + " exceeds maximum allowed limit " + std::to_string(maxLimit) + " for " + std::string(baseUrl) + ". This may cause a 400 response", LogLevel::Warning, "URLFactory");
     }
 
     return std::string(baseUrl) + ap.pairs.front() + "&limit=" + std::to_string(actualLimit);
