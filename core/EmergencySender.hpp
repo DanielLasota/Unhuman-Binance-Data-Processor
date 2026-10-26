@@ -2,8 +2,6 @@
 
 #include "core/DataWriter.hpp"
 #include <atomic>
-#include <chrono>
-#include <map>
 
 class EmergencySender {
 public:
@@ -21,5 +19,4 @@ private:
     std::atomic<bool> &stopFlag;
     DataWriter client;
     int retryIntervalSeconds;
-    std::map<std::filesystem::path, std::chrono::steady_clock::time_point> retries;
 };

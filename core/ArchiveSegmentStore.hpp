@@ -25,6 +25,7 @@ public:
 private:
     struct Segment {
         std::unique_ptr<ArchiveOutput> output;
+        std::string data;
         std::size_t records = 0;
         std::size_t bytes = 0;
         std::uint64_t firstRxNs = 0;
@@ -41,6 +42,7 @@ private:
         Segment &segment
     );
     DataSinkCfg cfg;
+    DataWriter dataWriter;
     std::map<Key, Segment> buffers;
     std::map<Key, std::size_t> parts;
     std::string sessionId;

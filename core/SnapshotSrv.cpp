@@ -63,7 +63,6 @@ std::string SnapshotSrv::requestSnapshotWithTimestamps(
 void SnapshotSrv::fetchAndSaveSnapshots() {
     DataSinkCfg writerCfg = cfg;
     if (writerCfg.saveTarget == SaveTargetEnum::Backblaze) {
-        writerCfg.saveTarget = SaveTargetEnum::Zip;
         writerCfg.savePath = (std::filesystem::path(cfg.savePath) / "spool").string();
     }
     DataWriter dataWriter(writerCfg);

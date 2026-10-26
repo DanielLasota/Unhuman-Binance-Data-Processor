@@ -14,7 +14,8 @@ public:
         const std::filesystem::path &dir,
         const std::string &fName,
         bool compressed,
-        std::shared_ptr<SpoolBudget> spoolBudget = {}
+        std::shared_ptr<SpoolBudget> spoolBudget = {},
+        std::string extension = {}
     );
     ~ArchiveOutput();
     void write(std::string_view data);
@@ -51,7 +52,8 @@ public:
     void sendZippedJson(
         std::string_view data,
         const std::string &dir,
-        const std::string &fName
+        const std::string &fName,
+        std::string_view metadata = {}
     );
     bool uploadExistingFile(
         const std::filesystem::path &filePath,

@@ -3,6 +3,7 @@
 #include "enums/BlobConnParams.hpp"
 #include "core/Network.hpp"
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -28,6 +29,12 @@ public:
     }
 
 private:
+    void uploadParts(
+        std::uintmax_t size,
+        const std::string &objectName,
+        const std::string &contentType,
+        const std::function<std::string_view(std::size_t)> &read
+    );
     HttpResponse request(
         std::string_view method,
         const std::string &objectName,

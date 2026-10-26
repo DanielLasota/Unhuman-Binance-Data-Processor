@@ -76,7 +76,11 @@ add_executable(RuntimeTest
     core/ZipWriter.cpp
     core/DataWriter.cpp
     core/EmergencySender.cpp
+    core/ArchiveSegmentStore.cpp
+    core/SnapshotSrv.cpp
+    core/URLFactory.cpp
     cloud_storage_clients/S3Client.cpp
+    utils/FileUtils.cpp
     utils/Runtime.cpp
 )
 target_link_libraries(RuntimeTest PRIVATE
@@ -90,6 +94,11 @@ set_tests_properties(RuntimeTest PROPERTIES TIMEOUT 90)
 # Integration
 # -----------------------------------------------------------------------------
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME ArchiveUploadTest
+    COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/ArchiveUploadTest.py"
+        "$<TARGET_FILE:RuntimeTest>"
+)
+set_tests_properties(ArchiveUploadTest PROPERTIES TIMEOUT 120)
 find_program(UBDP_OPENSSL_EXECUTABLE
     NAMES openssl
     HINTS "C:/Program Files/Git/usr/bin"

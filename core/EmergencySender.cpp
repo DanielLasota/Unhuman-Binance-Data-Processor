@@ -16,15 +16,13 @@ EmergencySender::EmergencySender(
 
 void EmergencySender::run() {
     pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
-    do {
+    while (sleepWithFlagCheck(stopFlag, std::chrono::seconds(retryIntervalSeconds))) {
         flushZipDirOnce();
-    } while (sleepWithFlagCheck(stopFlag, std::chrono::milliseconds(200)));
-    flushZipDirOnce();
+    }
     client.stop();
 }
 
 void EmergencySender::flushZipDirOnce() {
-    auto now = std::chrono::steady_clock::now();
     for (const auto &entry : std::filesystem::directory_iterator(std::filesystem::path(cfg.savePath) / "spool")) {
         if (stopFlag.load(std::memory_order_acquire))
             break;
@@ -33,9 +31,6 @@ void EmergencySender::flushZipDirOnce() {
         auto sidecar = entry.path().parent_path() / (entry.path().stem().string() + ".manifest.json");
         bool needsSidecar = entry.path().filename().string().find("_w") != std::string::npos;
         if (needsSidecar && !std::filesystem::exists(sidecar))
-            continue;
-        auto retry = retries.find(entry.path());
-        if (retry != retries.end() && now < retry->second)
             continue;
         if (client.uploadExistingFile(entry.path(), &stopFlag) && (!needsSidecar || client.uploadExistingFile(sidecar, &stopFlag))) {
             std::ofstream manifest(std::filesystem::path(cfg.savePath) / "uploads.jsonl", std::ios::app);
@@ -50,9 +45,7 @@ void EmergencySender::flushZipDirOnce() {
                 if (std::filesystem::remove(sidecar) && cfg.runtime.spoolBudget)
                     cfg.runtime.spoolBudget->release(bytes);
             }
-            retries.erase(entry.path());
-        } else
-            retries[entry.path()] = now + std::chrono::seconds(retryIntervalSeconds);
+        }
     }
 }
 

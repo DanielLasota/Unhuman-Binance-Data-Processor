@@ -90,28 +90,44 @@ void S3Client::uploadPayload(
     const std::string &objectName,
     const std::string &contentType
 ) {
-    request("PUT", objectName, "", payload, contentType);
+    uploadParts(payload.size(), objectName, contentType, [&](std::size_t count) {
+        auto part = payload.substr(0, count);
+        payload.remove_prefix(count);
+        return part;
+    });
 }
 
 void S3Client::uploadExistingFile(
     const std::filesystem::path &filePath
 ) {
-    constexpr std::size_t partBytes = 8 * 1024 * 1024;
     auto size = std::filesystem::file_size(filePath);
     auto objectName = filePath.filename().string();
     std::ifstream file(filePath, std::ios::binary);
     if (!file)
         throw std::runtime_error("Cannot open archive for upload");
-    std::string payload(static_cast<std::size_t>(std::min<std::uintmax_t>(size, partBytes)), '\0');
-    if (size <= partBytes) {
-        if (!file.read(payload.data(), static_cast<std::streamsize>(payload.size())))
+    std::string payload;
+    uploadParts(size, objectName, "application/octet-stream", [&](std::size_t count) -> std::string_view {
+        payload.resize(count);
+        if (!file.read(payload.data(), static_cast<std::streamsize>(count)))
             throw std::runtime_error("Cannot read archive for upload");
-        uploadPayload(payload, objectName);
+        return payload;
+    });
+}
+
+void S3Client::uploadParts(
+    std::uintmax_t size,
+    const std::string &objectName,
+    const std::string &contentType,
+    const std::function<std::string_view(std::size_t)> &read
+) {
+    constexpr std::size_t partBytes = 8 * 1024 * 1024;
+    if (size <= partBytes) {
+        request("PUT", objectName, "", read(static_cast<std::size_t>(size)), contentType);
         return;
     }
     if ((size + partBytes - 1) / partBytes > 10000)
         throw std::runtime_error("Archive exceeds multipart part limit");
-    auto response = request("POST", objectName, "?uploads=", {}, "application/octet-stream");
+    auto response = request("POST", objectName, "?uploads=", {}, contentType);
     auto uploadId = xmlValue(response.body, "UploadId");
     auto query = "uploadId=" + urlEncode(uploadId);
     try {
@@ -119,10 +135,8 @@ void S3Client::uploadExistingFile(
         std::uintmax_t remaining = size;
         int partNumber = 1;
         while (remaining) {
-            payload.resize(static_cast<std::size_t>(std::min<std::uintmax_t>(remaining, partBytes)));
-            if (!file.read(payload.data(), static_cast<std::streamsize>(payload.size())))
-                throw std::runtime_error("Cannot read multipart archive");
-            auto part = request("PUT", objectName, "?partNumber=" + std::to_string(partNumber) + '&' + query, payload, "application/octet-stream");
+            auto payload = read(static_cast<std::size_t>(std::min<std::uintmax_t>(remaining, partBytes)));
+            auto part = request("PUT", objectName, "?partNumber=" + std::to_string(partNumber) + '&' + query, payload, contentType);
             if (part.etag.empty())
                 throw std::runtime_error("Missing multipart ETag");
             parts += "<Part><PartNumber>" + std::to_string(partNumber++) + "</PartNumber><ETag>" + xmlEscape(part.etag) + "</ETag></Part>";

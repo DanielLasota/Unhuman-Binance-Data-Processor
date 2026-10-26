@@ -6,9 +6,10 @@ ArchiveOutput::ArchiveOutput(
     const std::filesystem::path &dir,
     const std::string &fName,
     bool compressed,
-    std::shared_ptr<SpoolBudget> spoolBudget
+    std::shared_ptr<SpoolBudget> spoolBudget,
+    std::string extension
 )
-    : filePath(dir / (fName + (compressed ? ".zip" : ".json"))),
+    : filePath(dir / (fName + (extension.empty() ? (compressed ? ".zip" : ".json") : extension))),
       temporaryPath(filePath.string() + ".part"),
       spoolBudget(std::move(spoolBudget)) {
     if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
@@ -104,21 +105,47 @@ void DataWriter::writeToZip(
 void DataWriter::sendZippedJson(
     std::string_view data,
     const std::string &dir,
-    const std::string &fName
+    const std::string &fName,
+    std::string_view metadata
 ) {
+    if (!client)
+        throw std::logic_error("Backblaze client is not configured");
+    if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
+        throw std::invalid_argument("Invalid archive filename");
+    std::string payload;
+    {
+        ZipWriter archive(fName + ".json", [&](std::string_view bytes) {
+            payload.append(bytes);
+        });
+        archive.write(data);
+        archive.finish();
+    }
     constexpr int maxRetries = 5;
+    bool uploaded = false;
     for (int attempt = 1; attempt <= maxRetries; ++attempt) {
         try {
-            client->uploadZippedJsonedString(data, fName);
-            break;
+            if (!uploaded) {
+                client->uploadPayload(payload, fName + ".zip");
+                uploaded = true;
+            }
+            if (!metadata.empty())
+                client->uploadPayload(metadata, fName + ".manifest.json", "application/json");
+            return;
         } catch (const std::exception &) {
             logMessage("Upload failed, attempt " + std::to_string(attempt) + '/' + std::to_string(maxRetries), LogLevel::Warning, "_data_writer");
             if (attempt < maxRetries)
                 std::this_thread::sleep_for(std::chrono::seconds(cfg.runtime.retryDelaySeconds));
-            else
-                writeToZip(data, dir, fName);
         }
     }
+    if (!metadata.empty()) {
+        ArchiveOutput sidecar(dir, fName + ".manifest", false, cfg.runtime.spoolBudget);
+        sidecar.write(metadata);
+        sidecar.finish();
+    }
+    ArchiveOutput archive(dir, fName, false, cfg.runtime.spoolBudget, ".zip");
+    archive.write(payload);
+    archive.finish();
+    logMessage("Upload retries exhausted; ZIP saved for EmergencySender", LogLevel::Warning, "_data_writer");
 }
 bool DataWriter::uploadExistingFile(
     const std::filesystem::path &filePath,

@@ -10,7 +10,7 @@
     "wsLifetimeSeconds": 180
   },
   "envFile": "C:/Users/daniel/Documents/env/binance1-test.env",
-  "saveTarget": "json",
+  "saveTarget": "backblaze",
   "savePath": "../dump/",
   "showLogo": true,
   "runtime": {

@@ -2,6 +2,8 @@
 #include "core/WebSocket.hpp"
 #include "core/DataWriter.hpp"
 #include "core/EmergencySender.hpp"
+#include "core/ArchiveSegmentStore.hpp"
+#include "core/SnapshotSrv.hpp"
 #include "utils/Runtime.hpp"
 #include <algorithm>
 #include <array>
@@ -204,6 +206,49 @@ int main(
     char **argv
 ) {
     try {
+        if (argc >= 3 && (std::string_view(argv[1]) == "--archive-backblaze" || std::string_view(argv[1]) == "--snapshot-backblaze" || std::string_view(argv[1]) == "--send-zipped" || std::string_view(argv[1]) == "--emergency")) {
+            auto cfg = DataSinkCfg::fromFile(argv[2]);
+            auto dir = std::filesystem::path(cfg.savePath) / "spool";
+            cfg.runtime.spoolBudget = std::make_shared<SpoolBudget>(dir, cfg.runtime.maxSpoolBytes);
+            std::atomic<bool> stopFlag{false};
+            if (std::string_view(argv[1]) == "--archive-backblaze") {
+                ArchiveSegmentStore store(cfg);
+                MsgRef msg{};
+                msg.rxEpochNs = 1700000000123456789;
+                msg.connectionGeneration = 7;
+                for (auto pair : {"btcusdt", "ethusdt"}) {
+                    for (int i = 0; i < 5; ++i) {
+                        store.append(Market::Spot, StreamType::TradeStream, pair, msg, "{\"value\":" + std::to_string(i) + "} \n");
+                    }
+                }
+                if (argc == 3)
+                    store.flush();
+            } else if (std::string_view(argv[1]) == "--snapshot-backblaze") {
+                SnapshotSrv snapshots(cfg, stopFlag);
+                std::jthread stopper([&] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1600));
+                    stopFlag.store(true, std::memory_order_release);
+                });
+                snapshots.run();
+            } else if (std::string_view(argv[1]) == "--send-zipped" && argc == 4) {
+                std::ifstream file(argv[3], std::ios::binary);
+                file.exceptions(std::ios::badbit);
+                if (!file)
+                    throw std::runtime_error("Cannot open test input");
+                std::string data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+                DataWriter writer(cfg);
+                writer.sendZippedJson(data, dir.string(), std::filesystem::path(argv[3]).stem().string());
+            } else if (std::string_view(argv[1]) == "--emergency" && argc == 4) {
+                EmergencySender sender(cfg, stopFlag, cfg.runtime.retryIntervalSeconds);
+                std::jthread stopper([&] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(argv[3])));
+                    stopFlag.store(true, std::memory_order_release);
+                });
+                sender.run();
+            } else
+                throw std::invalid_argument("Invalid archive test arguments");
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--check-config") {
             const auto cfg = DataSinkCfg::fromFile(argv[2]);
             if (cfg.saveTarget == SaveTargetEnum::Backblaze) {
