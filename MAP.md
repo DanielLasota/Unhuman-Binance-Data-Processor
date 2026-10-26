@@ -32,6 +32,10 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `enums/` | Original enums/configuration names plus `RuntimeCfg` and JSON loader |
 | `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
 | `test/URLFactoryTest.cpp` | Existing nine URL assertions |
+| `core/Exceptions.hpp` | Source-compatible `ClassInstancesAmountLimitException` for both queue registries |
+| `test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
+| `test/DifferenceDepthQueueTest.cpp` | All 27 Python `TestDifferenceDepthQueue` cases in source order, including the 129-message fixture and 1,000-run benchmark |
+| `test/QueueTestSupport.hpp` | Independent JSON formatting/expected-output helpers and named test runner; no added framework |
 | `test/RuntimeTest.cpp` | SPSC concurrency/lifetime, writer, spool limit and transport harness; no TQ/DDQ tests |
 | `test/IntegrationTest.py` | Local WSS/HTTP fixture, ZIP readers, signature verifier and persistence checks |
 | `cmake/Dependencies.cmake` | Version/hash-pinned curl, zlib and simdjson; downloads remain in build output |
@@ -50,8 +54,10 @@ Every ingress ring has one producer and one collector consumer. Both sockets dur
 
 `DataWriter` exposes `saveData`, `writeToJson`, `writeToZip`, `sendZippedJson`, `stop` and bounded-file upload. `ArchiveOutput` adds incremental output. `InstrumentMatrix` provides `getPairs`, `getMarkets`, `addPair`, `removePair`. `BlobConnParams::loadEnvironment` reads the original four variable names without logging their values.
 
+Queue registries are mutex-protected. `clearInstances()` forgets registrations even while objects remain alive, matching Python; destruction removes only that object's registration. `globalQueue` optionally supplies a borrowed `std::queue<std::string>*`, exposed as `srb`. Filter operations affect only the local queue. The production ingress/SPSC ownership path remains separate. DDQ grants its test class friendship to inspect the original comparison windows without exposing the strategy publicly.
+
 ## Build
 
 The root `.clang-format` applies to C++ sources and `.hpp` headers. Local CLion formatter executable settings must point to `clang-format.exe`, not the style file.
 
-One Intel C/C++ toolchain and one application target, with Debug and Release profiles. `BUILD_TESTING=ON` adds `URLFactoryTest`, `RuntimeTest` and a Python integration CTest entry. Assertions stay active in Release. The CLion application runs from `bin/` without arguments; `Main.cpp` selects the configuration path. CLI output remains `build/cli`. Linux branches were not built in this Windows session.
+One Intel C/C++ toolchain and one application target, with Debug and Release profiles. `BUILD_TESTING=ON` adds `URLFactoryTest`, `RuntimeTest`, `TradeQueueTest`, `DifferenceDepthQueueTest` and a Python integration CTest entry. The 45 queue cases are individually registered as `TestTradeQueue::test_*` and `TestDifferenceDepthQueue::test_*`; CTest dependencies preserve source order even with parallel scheduling. Each queue executable also runs its full ordered suite without arguments, or one original method name supplied as its argument. Assertions stay active in Release. The CLion application runs from `bin/` without arguments; `Main.cpp` selects the configuration path. CLI output remains `build/cli`. Linux branches were not built in this Windows session.

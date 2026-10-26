@@ -2,7 +2,6 @@
 #include "core/Logo.hpp"
 #include "core/Network.hpp"
 #include "core/SpoolBudget.hpp"
-#include <sstream>
 #include <iostream>
 
 BinanceDataSink::BinanceDataSink(

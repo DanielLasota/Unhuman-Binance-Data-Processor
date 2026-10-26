@@ -1,10 +1,13 @@
 #pragma once
 
 #include "core/QueuedMessage.hpp"
+#include "core/Exceptions.hpp"
 #include "enums/Market.hpp"
-#include <atomic>
+#include <mutex>
+#include <set>
 #include <deque>
 #include <memory>
+#include <queue>
 #include <string>
 
 class TradeQueue {
@@ -47,7 +50,8 @@ public:
   };
 
   TradeQueue(Market market,
-             int pairsN);
+             int pairsN,
+             std::queue<std::string> *globalQueue = nullptr);
   ~TradeQueue();
   TradeQueue(const TradeQueue &) = delete;
   TradeQueue &operator=(const TradeQueue &) = delete;
@@ -78,6 +82,7 @@ public:
   }
 
   std::deque<QueuedMessage> queue;
+  std::queue<std::string> *srb;
   bool acceptedCid = false;
   bool notAcceptedCid = true;
   int pairsAmount;
@@ -85,7 +90,8 @@ public:
   std::string lastMsgSigns;
 
 private:
-  inline static std::atomic<int> instances{0};
+  inline static std::mutex instancesMutex;
+  inline static std::set<const TradeQueue *> instances;
   Market marketValue;
   std::shared_ptr<QueueStrategy> strategy;
 };

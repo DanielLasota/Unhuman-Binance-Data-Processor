@@ -1,5 +1,37 @@
 # Project state
 
+## Exact Python queue test port - 2026-10-26
+
+Added all 18 cases from Python `test_trade_queue.py::TestTradeQueue` and all 27 cases from `test_difference_depth_queue.py::TestDifferenceDepthQueue`, including the original 1,000-run benchmark. The C++ files retain every original `test_*` name, typo, test order, assertion and scenario. CTest exposes the class-qualified names individually, with ordered dependencies; running either executable without arguments executes its whole suite in source order. No new testing framework or dependency was added.
+
+Input data was extracted directly from the source syntax tree. An independent comparison of the resulting C++ literals verified 64 TQ JSON strings (23,266 bytes) and 271 DDQ JSON strings (217,251 bytes), byte for byte, including original indentation and trailing whitespace. This includes all 129 event-timestamp samples. All 102 source assertions and six expected-exception checks are present. The audit also checked method declaration order, executable registration order and CTest names/order against Python. Source quirks, such as repeatedly compacting the same message in the DDQ full-window test, are retained.
+
+Reference files under `C:/Users/daniel/PycharmProjects/Binance-Data-Processor/binance_data_processor/test`:
+
+- `test_trade_queue.py`: SHA-256 `6044c9f3e0310e4bb944945747d897dd7a4bf80235fc00199d391a96d8f77708`.
+- `test_difference_depth_queue.py`: SHA-256 `73867e0e601ccaf8b8df7df1c80bc27196789a659c1ada1b072c6542a8ceaa5e`.
+
+The first C++ run exposed the existing `clearInstances()` incompatibility: 39 cases failed because the C++ implementation rejected clearing registrations with live objects. Both queues now keep mutex-protected address registries, allow the Python reset operation and unregister only their own address on destruction. Added the source exception type and optional borrowed `globalQueue`/`srb` identity used by the custom-transport tests. The data filtering and switching predicates needed no changes. C++ ownership differences and test-helper adaptations are documented in IMPLEMENTATION.md.
+
+Validation on the existing Intel oneAPI toolchain:
+
+- The original Python tests passed: 45/45, using the reference virtual environment with bytecode and pytest cache writes disabled. The Python project was not edited.
+- Debug and Release application/test builds succeeded without compiler warnings; queue tests compile with `/WX`, and `/UNDEBUG` follows `/DNDEBUG` in Release.
+- Debug and Release each passed 47/47 selected CTest entries: all 45 queue cases plus URLFactoryTest and RuntimeTest. The latter exercises full/empty/wraparound, concurrent payload ownership and partial final batches.
+- Both queue executables also passed their entire suites in one process in each configuration, exercising registry cleanup between cases. Parallel CTest (`-j 4`) preserved the exact 45-case start order in both configurations.
+- Formatting and `git diff --check` passed. Changes to `core/Logo.hpp` and `data_sink/DataSinkFacade.cpp` appeared independently during the work and were preserved.
+
+The existing IntegrationTest was excluded because it requires the removed command-line configuration/timed-run interface. No live network, cloud, production soak or new throughput claim is part of this validation. The source benchmark checks the same six messages and assertions over 1,000 iterations; its timing is not an end-to-end sink benchmark.
+
+From the initialized compiler terminal, configure and build as documented below, then run just these 45 cases:
+
+```powershell
+ctest --test-dir build/cli -C Debug -L 'TradeQueue|DifferenceDepthQueue' --output-on-failure --no-tests=error
+ctest --test-dir build/cli -C Release -L 'TradeQueue|DifferenceDepthQueue' --output-on-failure --no-tests=error
+```
+
+To include the existing offline regression executables, use `-E '^IntegrationTest$'` instead of the label filter. Tests are self-contained: neither the reference Python checkout nor generated files in `build/queue-port` are required to compile or run them.
+
 ## Header formatting fix — 2026-10-26
 
 Corrected the local formatter executable path in both `.idea/editor.xml` and `.idea/codeStyles/Project.xml`; both pointed to the `.clang-format` style file instead of CLion's bundled `clang-format.exe`. The existing C++ style also covers `.hpp` headers without additional extension rules. Both local settings files remain ignored by Git.

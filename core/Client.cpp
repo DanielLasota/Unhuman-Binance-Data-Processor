@@ -42,6 +42,7 @@ bool Client::poll() {
         throw std::runtime_error("WebSocket server rejected the request");
       return;
     }
+    // std::cout << msg << std::endl;
     if (!clientToCollectorSrb.putNowait(msg, ns, cid, generation))
       throw BufferOverrun("Ingress payload budget exhausted; stream stopped with explicit gap");
   });

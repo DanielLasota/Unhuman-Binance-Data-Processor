@@ -18,6 +18,7 @@ Do not modify the Python project as part of porting unless explicitly asked.
 - Ported variable names must match Python 1:1 except for the conversion to camelCase/PascalCase. Do not introduce synonyms or new abbreviations: `stream_type` → `streamType`, `blob_conn_params` → `blobConnParams`, `usd_m_futures` → `usdMFutures`.
 - Preserve source type names. Approved exceptions: `InstrumentsMatrix` → `InstrumentMatrix`, `SaveTarget` → `SaveTargetEnum`, `CmdReg` → `CmdRegEnum`.
 - User-specified directory names, `main`, standard CMake names and `FLAGS_INTEL` are exceptions to the naming convention.
+- Queue regression test methods retain the exact Python `test_*` names, including existing typos. Preserve the source test count, declaration/execution order, input strings, operations and assertions; do not normalize or repair the reference scenarios while porting. Other test identifiers use the normal casing rules.
 - Write the simplest code that meets the requirements. Add complexity only for a justified performance improvement; validate significant optimizations with measurements.
 - Write all code without comments: good code explains itself through clear names and structure. The only permitted comments are `TODO` notes identifying unfinished work. This rule also applies to build scripts and configuration code; keep explanations in project documentation instead.
 - Do not add frameworks, abstraction layers, dependencies or extra build variants without a current need.
@@ -30,7 +31,7 @@ Do not modify the Python project as part of porting unless explicitly asked.
 - The intended design uses threads and SRB/SPSC queues. Each SPSC queue has exactly one producer and one consumer.
 - Synchronize data visibility with atomics and appropriate memory ordering; `volatile` is not synchronization. Optimization flags do not fix data races.
 - Do not force non-temporal stores in queues without analyzing data publication and required fences. The current policy is `/Qopt-streaming-stores:never`.
-- Keep one Intel C/C++ toolchain and one application executable/run configuration. Debug and Release are two build profiles of that same program. Optional `URLFactoryTest` and `RuntimeTest` executables are enabled with `BUILD_TESTING`. Do not add a separate “nuclear” variant.
+- Keep one Intel C/C++ toolchain and one application executable/run configuration. Debug and Release are two build profiles of that same program. Optional `URLFactoryTest`, `RuntimeTest`, `TradeQueueTest` and `DifferenceDepthQueueTest` executables are enabled with `BUILD_TESTING`. Do not add a separate “nuclear” variant.
 - When changing queues, check ordering, full/empty buffers, wraparound, dropped or duplicated records, and shutdown with pending data.
 - Do not copy secrets from Python or `.env` files into source code, documentation or logs.
 - Architecture reference: `binance_architecture_v0_2/DECISIONS.md`. The user's explicit Python TQ/DDQ equality requirement overrides its proposed replacement predicates. Do not replace those predicates or raw `@trade` feeds without a new user instruction.

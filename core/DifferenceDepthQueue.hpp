@@ -1,11 +1,14 @@
 #pragma once
 
 #include "core/QueuedMessage.hpp"
+#include "core/Exceptions.hpp"
 #include "enums/Market.hpp"
-#include <atomic>
+#include <mutex>
+#include <set>
 #include <deque>
 #include <map>
 #include <memory>
+#include <queue>
 #include <string>
 
 class DifferenceDepthQueue {
@@ -58,7 +61,8 @@ public:
   };
 
   DifferenceDepthQueue(Market market,
-                       int pairsN);
+                       int pairsN,
+                       std::queue<std::string> *globalQueue = nullptr);
   ~DifferenceDepthQueue();
   DifferenceDepthQueue(const DifferenceDepthQueue &) = delete;
   DifferenceDepthQueue &operator=(const DifferenceDepthQueue &) = delete;
@@ -86,13 +90,16 @@ public:
   }
 
   std::deque<QueuedMessage> queue;
+  std::queue<std::string> *srb;
   bool acceptedCid = false;
   bool notAcceptedCid = true;
   int pairsAmount;
   bool didWsSwitch = false;
 
 private:
-  inline static std::atomic<int> instances{0};
+  friend class TestDifferenceDepthQueue;
+  inline static std::mutex instancesMutex;
+  inline static std::set<const DifferenceDepthQueue *> instances;
   Market marketValue;
   std::shared_ptr<QueueStrategy> strategy;
 };

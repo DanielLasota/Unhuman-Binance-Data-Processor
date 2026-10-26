@@ -90,27 +90,32 @@ void DifferenceDepthQueue::SwitchingWsStrategy::updatePairsAmount(
 
 DifferenceDepthQueue::DifferenceDepthQueue(
   Market market,
-  int pairsN
+  int pairsN,
+  std::queue<std::string> *globalQueue
 )
-    : pairsAmount(pairsN),
+    : srb(globalQueue),
+      pairsAmount(pairsN),
       marketValue(market),
       strategy(std::make_shared<ContinuousListeningStrategy>(*this)) {
   if (pairsN < 0)
     throw std::invalid_argument("Negative deque length");
-  if (instances.fetch_add(1) >= 3) {
-    instances.fetch_sub(1);
-    throw std::runtime_error("Cannot create more than 3 instances of DifferenceDepthQueue");
+  const std::lock_guard lock(instancesMutex);
+  if (instances.size() >= 3) {
+    throw ClassInstancesAmountLimitException("Cannot create more than 3 instances of DifferenceDepthQueue");
   }
+  instances.insert(this);
 }
 DifferenceDepthQueue::~DifferenceDepthQueue() {
-  instances.fetch_sub(1);
+  const std::lock_guard lock(instancesMutex);
+  instances.erase(this);
 }
 int DifferenceDepthQueue::getInstanceCount() {
-  return instances.load();
+  const std::lock_guard lock(instancesMutex);
+  return static_cast<int>(instances.size());
 }
 void DifferenceDepthQueue::clearInstances() {
-  if (instances.load() != 0)
-    throw std::logic_error("Destroy live DifferenceDepthQueue instances before clearing instances");
+  const std::lock_guard lock(instancesMutex);
+  instances.clear();
 }
 void DifferenceDepthQueue::updatePairsN(
   int n
