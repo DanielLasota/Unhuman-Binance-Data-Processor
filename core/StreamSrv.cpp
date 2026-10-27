@@ -45,7 +45,7 @@ void StreamService::run() {
 void StreamService::streamLoop(
     AssetParams ap
 ) {
-    auto i = laneIndex(ap.market, ap.streamType);
+    auto i = apChannelIdx(ap.market, ap.streamType);
     auto &srb = *channels[i];
     auto &qFlags = queueFlagsPool.getFlags(ap.market, ap.streamType);
     std::unique_ptr<Client> oldClient;
@@ -199,12 +199,12 @@ void StreamService::updateSubscriptions(
     });
     const std::lock_guard lock(subscriptionMutex);
     for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
-        auto i = laneIndex(market, streamType);
+        auto i = apChannelIdx(market, streamType);
         if (!channels[i])
             throw std::invalid_argument("Market is not configured");
         if (subscriptions[i].size() >= 64)
             throw std::runtime_error("Subscription command queue is full");
     }
     for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-        subscriptions[laneIndex(market, streamType)].push_back({action, normalized});
+        subscriptions[apChannelIdx(market, streamType)].push_back({action, normalized});
 }

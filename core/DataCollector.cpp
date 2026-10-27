@@ -20,7 +20,7 @@ DataCollector::DataCollector(
       observer(std::move(observer)) {
     for (auto market : cfg.instruments.getMarkets()) {
         for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
-            auto i = laneIndex(market, streamType);
+            auto i = apChannelIdx(market, streamType);
             auto &lane = lanes[i];
             lane.ap = AssetParams{market, streamType, cfg.instruments.getPairs(market), {}};
             auto pairsN = static_cast<int>(lane.ap.pairs.size());

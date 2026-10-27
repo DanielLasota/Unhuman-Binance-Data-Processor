@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
-inline std::size_t laneIndex(
+inline std::size_t apChannelIdx(
     Market market,
     StreamType streamType
 ) {
@@ -31,7 +31,7 @@ public:
         Market market,
         StreamType streamType
     ) {
-        return flags[laneIndex(market, streamType)];
+        return flags[apChannelIdx(market, streamType)];
     }
 
 private:

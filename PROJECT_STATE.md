@@ -1,5 +1,11 @@
 # Project state
 
+## Channel index helper rename - 2026-10-27
+
+Renamed the channel index helper to `apChannelIdx` at the user's request, including all callers in QueueFlagsPool, Client, StreamService, DataCollector and BinanceDataSink. Index mapping and runtime behavior remain unchanged. Consulted the Python queue flags module without modifying it.
+
+Validation: Intel Debug and Release builds and RuntimeTest passed in both profiles; `git diff --check` passed.
+
 ## Plain Python archive names and removal of manifests - 2026-10-26
 
 Removed random archive session IDs, numbered windows/parts and all archive manifest generation/upload/recovery code. Stream archives now use the original Python basename ending at the UTC second timestamp; their ZIP entries use that same basename plus `.json`. Removed manifest-only receive/generation fields, the part map, metadata serialization, the writer's metadata argument/upload state, local `manifest_*.jsonl` files and EmergencySender's `uploads.jsonl` receipts. EmergencySender now uploads and removes standalone ZIPs, including existing old-format ZIP names without sidecars. Existing bucket objects and local files were not deleted or renamed.

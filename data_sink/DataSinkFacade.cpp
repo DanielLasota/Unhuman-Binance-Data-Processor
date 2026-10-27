@@ -15,7 +15,7 @@ BinanceDataSink::BinanceDataSink(
     initializeNetwork();
     for (auto market : cfg.instruments.getMarkets()) {
         for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-            channels[laneIndex(market, streamType)] = std::make_unique<SharedRingBuffer>(this->cfg.runtime);
+            channels[apChannelIdx(market, streamType)] = std::make_unique<SharedRingBuffer>(this->cfg.runtime);
     }
     dataCollector = std::make_unique<DataCollector>(this->cfg, qfp, stopFlag, channels, failure, observer);
     streamSrv = std::make_unique<StreamService>(this->cfg, qfp, stopFlag, channels, failure);

@@ -17,7 +17,7 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `core/Network.*` | curl TCP/TLS connect-only adapter, HTTP, crypto and SigV4 transport |
 | `core/SpscRingBuffer.hpp` | Bounded descriptor ring, separate cache lines, cached remote cursors, release/acquire publication |
 | `core/SharedRingBuffer.*` | Preallocated normal/large slabs, `MsgRef`, `BatchRef`, ready/recycle rings, partial batches |
-| `core/QueueFlagsPool.hpp` | Per-lane atomic generation requests/acknowledgements / `queue_flags_pool.py` |
+| `core/QueueFlagsPool.hpp` | Per-lane atomic generation requests/acknowledgements; `apChannelIdx(market, streamType)` maps market/stream pairs to channel indices 0–5 / `queue_flags_pool.py` |
 | `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates; accepted borrowed views / `trade_queue.py`, `difference_depth_queue.py` |
 | `core/QueuedMessage.hpp` | Borrowed raw JSON plus compatible receive timestamp |
 | `core/DataCollector.*` | Bounded round-robin metadata parsing, filtering, archive dispatch and reclamation / `data_collector.py` |
