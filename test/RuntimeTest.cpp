@@ -1,4 +1,5 @@
 #include "core/SharedRingBuffer.hpp"
+#include "data_sink/DataSinkFacade.hpp"
 #include "core/WebSocket.hpp"
 #include "core/DataWriter.hpp"
 #include "core/EmergencySender.hpp"
@@ -13,6 +14,9 @@
 #include <fstream>
 #include <iostream>
 #include <thread>
+#ifdef _WIN32
+#include <crtdbg.h>
+#endif
 
 void checkEnvFile() {
     const auto dir = std::filesystem::temp_directory_path() / ("BinanceEnvFileTest-" + std::to_string(epochNs()));
@@ -77,135 +81,52 @@ void checkEnvFile() {
     writeFile(configPath, config("\"saveTarget\":\"json\""));
     cfg = DataSinkCfg::fromFile(configPath.string());
     assert(cfg.saveTarget == SaveTargetEnum::Json && !cfg.blobConnParams);
+    assert(cfg.runtime.srbCapacityBytes == 16 * 1024 * 1024);
+    for (const auto key : {"slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"}) {
+        writeFile(configPath, config("\"runtime\":{" + jsonQuote(key) + ":1}"));
+        expectRejected();
+    }
+    for (const auto capacity : {0, 3, 4194304}) {
+        writeFile(configPath, config("\"runtime\":{\"srbCapacityBytes\":" + std::to_string(capacity) + "}"));
+        expectRejected();
+    }
+    writeFile(configPath, config("\"runtime\":{\"srbCapacityBytes\":128,\"maxMessageBytes\":32}"));
+    cfg = DataSinkCfg::fromFile(configPath.string());
+    assert(cfg.runtime.srbCapacityBytes == 128 && cfg.runtime.maxMessageBytes == 32);
+    assert(cfg.prettyPrint().find("srbCapacityBytes=128") != std::string::npos);
+    assert(cfg.prettyPrint().find("slabCount") == std::string::npos);
     std::filesystem::remove_all(dir);
 }
 
-void checkRing() {
-    SpscRingBuffer<std::uint64_t> ring(4);
-    std::uint64_t value = 0;
-    assert(!ring.getNowait(value));
-    for (std::uint64_t i = 0; i < 4; ++i)
-        assert(ring.putNowait(i));
-    assert(!ring.putNowait(9));
-    for (std::uint64_t i = 0; i < 4; ++i) {
-        assert(ring.getNowait(value));
-        assert(value == i);
-    }
-    for (std::uint64_t i = 0; i < 10000; ++i) {
-        assert(ring.putNowait(i));
-        assert(ring.getNowait(value));
-        assert(value == i);
-    }
-}
-
-void checkSlabs() {
-    RuntimeCfg cfg;
-    cfg.slabCount = 2;
-    cfg.largeSlabCount = 2;
-    cfg.slabBytes = 4096;
-    cfg.maxMessageBytes = 8192;
-    cfg.batchSize = 2;
-    SharedRingBuffer srb(cfg);
-    const std::string original(6000, 'x');
-    assert(srb.putNowait(original, 7, false, 1));
-    assert(srb.flush());
-    BatchRef first;
-    assert(srb.getNowait(first));
-    assert(srb.putNowait(original, 8, true, 2));
-    assert(srb.flush());
-    assert(!srb.putNowait(original, 9, false, 3));
-    const auto &msg = srb.getSlab(first.slabId).messages[0];
-    assert(srb.view(msg) == original && msg.rxEpochNs == 7 && msg.connectionGeneration == 1);
-    srb.reclaim(first.slabId);
-    assert(srb.putNowait(original, 9, false, 3));
-    srb.close();
-    BatchRef batch;
-    assert(srb.getNowait(batch));
-    assert(srb.getSlab(batch.slabId).messages[0].rxEpochNs == 8);
-    srb.reclaim(batch.slabId);
-    assert(srb.getNowait(batch));
-    assert(srb.getSlab(batch.slabId).messages[0].rxEpochNs == 9);
-    srb.reclaim(batch.slabId);
-    assert(srb.empty() && srb.producerDone.load());
-}
-
-void checkConcurrentChannel(
-    bool pin = false
-) {
-    RuntimeCfg cfg;
-    cfg.slabCount = 16;
-    cfg.largeSlabCount = 2;
-    cfg.slabBytes = 65536;
-    cfg.maxMessageBytes = 65536;
-    cfg.batchSize = 32;
-    SharedRingBuffer srb(cfg);
-    constexpr std::uint64_t count = 400000;
-    std::atomic<bool> failed{false};
-    std::vector<std::uint64_t> latencies;
-    std::uint64_t payloadBytes = 0;
-    auto begin = std::chrono::steady_clock::now();
-    std::thread producer([&] {
-        pinThread(1, pin);
-        std::array<char, 1024> payload;
-        for (std::uint64_t i = 0; i < count; ++i) {
-            auto length = static_cast<std::size_t>(64 + i % 960);
-            std::fill_n(payload.data(), length, static_cast<char>(i % 251));
-            std::memcpy(payload.data(), &i, sizeof(i));
-            auto ts = epochNs();
-            while (!srb.putNowait({payload.data(), length}, ts, false, 1))
-                std::this_thread::yield();
-            if (i % 32 == 31)
-                while (!srb.flush())
-                    std::this_thread::yield();
-        }
-        srb.close();
-    });
-    std::thread consumer([&] {
-        pinThread(2, pin);
-        std::uint64_t expected = 0;
-        for (;;) {
-            BatchRef batch;
-            if (!srb.getNowait(batch)) {
-                if (srb.producerDone.load(std::memory_order_acquire) && srb.empty())
-                    break;
-                std::this_thread::yield();
-                continue;
-            }
-            for (std::size_t j = 0; j < batch.count; ++j) {
-                const auto &msg = srb.getSlab(batch.slabId).messages[j];
-                auto payload = srb.view(msg);
-                std::uint64_t actual = 0;
-                std::memcpy(&actual, payload.data(), sizeof(actual));
-                if (actual != expected || payload.size() != 64 + expected % 960)
-                    failed = true;
-                for (std::size_t k = sizeof(actual); k < payload.size(); ++k)
-                    if (payload[k] != static_cast<char>(expected % 251))
-                        failed = true;
-                if (expected % 1024 == 0)
-                    latencies.push_back(epochNs() - msg.rxEpochNs);
-                payloadBytes += payload.size();
-                ++expected;
-            }
-            srb.reclaim(batch.slabId);
-            if (expected % 32768 == 0)
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        if (expected != count)
-            failed = true;
-    });
-    producer.join();
-    consumer.join();
-    assert(!failed);
-    auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
-    std::ranges::sort(latencies);
-    std::cout << "{\"scope\":\"SPSC_with_payload_copy_read_and_consumer_pauses\",\"pinned\":" << (pin ? "true" : "false") << ",\"records\":" << count << ",\"bytes\":" << payloadBytes << ",\"seconds\":" << seconds << ",\"msgPerSecond\":" << count / seconds << ",\"bytesPerSecond\":" << payloadBytes / seconds << ",\"p50Ns\":" << latencies[latencies.size() / 2] << ",\"p99Ns\":" << latencies[latencies.size() * 99 / 100] << "}\n";
-}
+void checkRing();
+void checkPutAllocations();
+void checkConcurrentChannel(bool pin = false);
+void checkCollector();
 
 int main(
     int argc,
     char **argv
 ) {
+#ifdef _WIN32
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _set_error_mode(_OUT_TO_STDERR);
+#ifdef _DEBUG
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
+#endif
     try {
+        if (argc == 5 && std::string_view(argv[1]) == "--config" && std::string_view(argv[3]) == "--run-for") {
+            auto cfg = DataSinkCfg::fromFile(argv[2]);
+            BinanceDataSink sink(cfg);
+            sink.run();
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(std::stoi(argv[4]));
+            while (sink.isRunning() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            sink.stop();
+            std::cout << sink.status() << '\n';
+            return 0;
+        }
         if (argc >= 3 && (std::string_view(argv[1]) == "--archive-backblaze" || std::string_view(argv[1]) == "--snapshot-backblaze" || std::string_view(argv[1]) == "--send-zipped" || std::string_view(argv[1]) == "--emergency")) {
             auto cfg = DataSinkCfg::fromFile(argv[2]);
             auto dir = std::filesystem::path(cfg.savePath) / "spool";
@@ -216,19 +137,18 @@ int main(
                 if (rotate)
                     cfg.time.fileDurationSeconds = 1;
                 ArchiveSegmentStore store(cfg);
-                MsgRef msg{};
-                msg.rxEpochNs = 1700000000123456789;
-                msg.connectionGeneration = 7;
+                const auto ts = roundEpochNsToUs(1700000000123456789);
                 for (auto pair : {"btcusdt", "ethusdt"}) {
                     for (int i = 0; i < 5; ++i) {
-                        store.append(Market::Spot, StreamType::TradeStream, pair, msg, "{\"value\":" + std::to_string(i) + "} \n");
+                        const auto payload = "{\"value\":" + std::to_string(i) + "} \n";
+                        store.append(Market::Spot, StreamType::TradeStream, pair, withReceiveTimestamp(payload, ts), payload.size() + 32);
                     }
                 }
                 if (rotate) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
                     store.rotate();
                     for (auto pair : {"btcusdt", "ethusdt"})
-                        store.append(Market::Spot, StreamType::TradeStream, pair, msg, "{\"value\":5}");
+                        store.append(Market::Spot, StreamType::TradeStream, pair, withReceiveTimestamp("{\"value\":5}", ts), std::string_view("{\"value\":5}").size() + 32);
                     store.flush();
                 } else if (argc == 3)
                     store.flush();
@@ -357,7 +277,8 @@ int main(
         }
         checkEnvFile();
         checkRing();
-        checkSlabs();
+        checkPutAllocations();
+        checkCollector();
         checkConcurrentChannel();
         WebSocket::validateUpgrade("HTTP/1.1 101 Switching Protocols\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: abc\r\n\r\n", "abc");
         bool rejected = false;

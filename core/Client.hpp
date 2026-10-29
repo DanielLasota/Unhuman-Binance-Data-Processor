@@ -3,6 +3,7 @@
 #include "core/SharedRingBuffer.hpp"
 #include "core/WebSocket.hpp"
 #include "enums/AssetParams.hpp"
+#include "enums/RuntimeCfg.hpp"
 #include <memory>
 
 class BufferOverrun : public std::runtime_error {
@@ -22,6 +23,12 @@ public:
     void run();
     void close();
     bool poll();
+    bool putNowait(
+        std::string_view msg,
+        std::uint64_t ts
+    ) noexcept {
+        return clientToCollectorSrb.putNowait(msg, ts, cid, generation);
+    }
     bool isOpen() const {
         return ws && ws->isOpen();
     }

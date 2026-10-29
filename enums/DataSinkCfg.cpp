@@ -1,3 +1,5 @@
+#include "core/SharedRingBuffer.hpp"
+#include <bit>
 #include "enums/DataSinkCfg.hpp"
 #include "utils/Runtime.hpp"
 #include <sstream>
@@ -105,12 +107,8 @@ std::string DataSinkCfg::prettyPrint() const {
            << "    savePath=" << jsonQuote(savePath) << ",\n"
            << "    showLogo=" << showLogo << ",\n"
            << "    runtime=RuntimeCfg(\n";
-    output << "        slabCount=" << runtime.slabCount << ",\n";
-    output << "        slabBytes=" << runtime.slabBytes << ",\n";
-    output << "        largeSlabCount=" << runtime.largeSlabCount << ",\n";
+    output << "        srbCapacityBytes=" << runtime.srbCapacityBytes << ",\n";
     output << "        maxMessageBytes=" << runtime.maxMessageBytes << ",\n";
-    output << "        batchSize=" << runtime.batchSize << ",\n";
-    output << "        drainBytes=" << runtime.drainBytes << ",\n";
     output << "        archiveSegmentBytes=" << runtime.archiveSegmentBytes << ",\n";
     output << "        archiveSegmentRecords=" << runtime.archiveSegmentRecords << ",\n";
     output << "        maxSpoolBytes=" << runtime.maxSpoolBytes << ",\n";
@@ -161,8 +159,8 @@ void DataSinkCfg::validate() {
         throw std::invalid_argument("Time intervals must be positive");
     if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtime.overlapTimeoutSeconds + runtime.connectTimeoutSeconds >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
-    if (runtime.slabCount < 2 || runtime.slabCount > 65536 || runtime.largeSlabCount < 2 || runtime.largeSlabCount > 1024 || runtime.slabBytes < 4096 || runtime.slabBytes > runtime.maxMessageBytes || runtime.maxMessageBytes > 64 * 1024 * 1024 || runtime.batchSize < 1 || runtime.batchSize > 64 || runtime.drainBytes < runtime.maxMessageBytes || runtime.archiveSegmentBytes < runtime.maxMessageBytes || runtime.archiveSegmentRecords == 0 || runtime.maxSpoolBytes < runtime.archiveSegmentBytes || runtime.overlapTimeoutSeconds <= 0 || runtime.connectTimeoutSeconds <= 0 || runtime.retryDelaySeconds < 0 || runtime.retryIntervalSeconds <= 0)
-        throw std::invalid_argument("Invalid runtime memory, batch or timeout limits");
+    if (!std::has_single_bit(runtime.srbCapacityBytes) || runtime.srbCapacityBytes <= sizeof(MessageHeader) || runtime.maxMessageBytes == 0 || runtime.maxMessageBytes > 64 * 1024 * 1024 || runtime.maxMessageBytes > runtime.srbCapacityBytes - sizeof(MessageHeader) || runtime.archiveSegmentBytes < runtime.maxMessageBytes || runtime.archiveSegmentRecords == 0 || runtime.maxSpoolBytes < runtime.archiveSegmentBytes || runtime.overlapTimeoutSeconds <= 0 || runtime.connectTimeoutSeconds <= 0 || runtime.retryDelaySeconds < 0 || runtime.retryIntervalSeconds <= 0)
+        throw std::invalid_argument("Invalid runtime memory or timeout limits");
     if (savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
     if (saveTarget == SaveTargetEnum::Backblaze) {
@@ -236,13 +234,14 @@ DataSinkCfg DataSinkCfg::fromFile(
     readBool(document, "showLogo", cfg.showLogo);
     simdjson::dom::element runtime;
     if (!document["runtime"].get(runtime)) {
+        for (const auto key : {"slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"}) {
+            simdjson::dom::element obsolete;
+            if (!runtime[key].get(obsolete))
+                throw std::invalid_argument(std::string("Removed runtime setting: ") + key + "; use srbCapacityBytes");
+        }
         auto &r = cfg.runtime;
-        readInt(runtime, "slabCount", r.slabCount);
-        readInt(runtime, "slabBytes", r.slabBytes);
-        readInt(runtime, "largeSlabCount", r.largeSlabCount);
+        readInt(runtime, "srbCapacityBytes", r.srbCapacityBytes);
         readInt(runtime, "maxMessageBytes", r.maxMessageBytes);
-        readInt(runtime, "batchSize", r.batchSize);
-        readInt(runtime, "drainBytes", r.drainBytes);
         readInt(runtime, "archiveSegmentBytes", r.archiveSegmentBytes);
         readInt(runtime, "archiveSegmentRecords", r.archiveSegmentRecords);
         readInt(runtime, "maxSpoolBytes", r.maxSpoolBytes);

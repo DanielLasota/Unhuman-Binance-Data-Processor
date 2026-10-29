@@ -61,6 +61,20 @@ class WebSocketHandler(socketserver.BaseRequestHandler):
             response = f'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n'.encode()
             connection.sendall(response[:13])
             connection.sendall(response[13:])
+            if path.startswith('/notify/'):
+                lane = int(path.rsplit('/', 1)[1])
+                with self.server.connectionLock:
+                    attempt = self.server.connections.get(lane, 0) + 1
+                    self.server.connections[lane] = attempt
+                suffix = '@trade' if lane == 0 else '@depth@100ms'
+                payload = json.dumps({'stream': 'btcusdt' + suffix, 'data': {'s': 'BTCUSDT', 't': attempt}}, separators=(',', ':'))
+                connection.sendall(frame('{"result":null,"id":1}') + frame(payload))
+                if attempt == 1:
+                    notification = '{"e":"serverShutdown"}' if lane == 0 else '{"code":2,"msg":"fixture rejection"}'
+                    connection.sendall(frame(notification))
+                while connection.recv(4096):
+                    pass
+                return
             if path.startswith('/lane/'):
                 lane = int(path.rsplit('/', 1)[1])
                 pair = 'btcusd_perp' if lane % 3 == 2 else 'btcusdt'
@@ -131,6 +145,8 @@ class WebSocketServer(socketserver.ThreadingTCPServer):
         self.context = context
         self.errors = []
         self.pongs = 0
+        self.connections = {}
+        self.connectionLock = threading.Lock()
         super().__init__(('127.0.0.1', 0), WebSocketHandler)
 
     def get_request(self):
@@ -297,7 +313,7 @@ def main():
                     'saveTarget': target,
                     'savePath': str(output),
                     'showLogo': False,
-                    'runtime': {'pinThreads': False, 'slabCount': 16, 'largeSlabCount': 4, 'retryDelaySeconds': 0, 'retryIntervalSeconds': 1, 'caFile': str(cert), 'archiveSegmentRecords': 25, 'streamUrls': [ws_url + f'/lane/{i}' for i in range(6)], 'snapshotUrls': [http_url + '/snapshot'] * 3},
+                    'runtime': {'pinThreads': False, 'srbCapacityBytes': 16 * 1024 * 1024, 'retryDelaySeconds': 0, 'retryIntervalSeconds': 1, 'caFile': str(cert), 'archiveSegmentRecords': 100000, 'streamUrls': [ws_url + f'/lane/{i}' for i in range(6)], 'snapshotUrls': [http_url + '/snapshot'] * 3},
                 }
                 environment = os.environ.copy()
                 if target == 'backblaze':
@@ -334,6 +350,21 @@ def main():
                 assert sum('large' in record['data'] for record in records) == 6
                 assert not list(output.rglob('*.part'))
                 print(f'{target}: 600 records, six WSS lanes, fragments, large messages, snapshots and clean shutdown verified')
+            cfg = {
+                'instruments': {'spot': ['btcusdt']},
+                'saveTarget': 'json', 'savePath': str(root / 'Reconnect'), 'showLogo': False,
+                'runtime': {'pinThreads': False, 'snapshots': False, 'retryDelaySeconds': 0, 'caFile': str(cert),
+                            'streamUrls': [ws_url + '/notify/0', '', '', ws_url + '/notify/3', '', '']},
+            }
+            config = root / 'Reconnect.json'
+            config.write_text(json.dumps(cfg))
+            result = run([args.application, '--config', config, '--run-for', '3'])
+            status = json.loads(result.stdout.strip().splitlines()[-1])
+            assert websocket.connections == {0: 2, 3: 2}, websocket.connections
+            assert status['received'] == status['accepted'] == 4 and status['overruns'] == 0, status
+            records = [item for path in (root / 'Reconnect').glob('*.json') for item in json.loads(path.read_text())]
+            assert len(records) == 4 and sorted(item['data']['t'] for item in records) == [1, 1, 2, 2]
+            print('Subscription replies ignored; serverShutdown and rejection trigger generation-specific reconnects through the collector')
             assert websocket.pongs >= 1
             assert not websocket.errors, websocket.errors
             assert not storage.errors, storage.errors

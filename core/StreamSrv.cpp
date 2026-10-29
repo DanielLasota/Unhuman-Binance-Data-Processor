@@ -114,6 +114,9 @@ void StreamService::streamLoop(
                     oldClient->run();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
+                auto reconnectGeneration = qFlags.reconnectGeneration.load(std::memory_order_acquire);
+                if ((oldClient && reconnectGeneration == oldClient->generation) || (newClient && reconnectGeneration == newClient->generation))
+                    throw std::runtime_error("WebSocket server requested reconnect or rejected a request");
                 if (newClient && qFlags.didWsSwitch.load(std::memory_order_acquire) == newClient->generation) {
                     oldClient->close();
                     oldClient = std::move(newClient);
@@ -145,6 +148,7 @@ void StreamService::streamLoop(
                 if (!progress)
                     std::this_thread::sleep_for(std::chrono::microseconds(100));
             } catch (const BufferOverrun &) {
+                overruns[i].fetch_add(1, std::memory_order_relaxed);
                 throw;
             } catch (const std::exception &error) {
                 event(std::string("connection_gap: ") + error.what());

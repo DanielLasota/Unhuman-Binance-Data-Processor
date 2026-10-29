@@ -14,15 +14,15 @@ void ArchiveSegmentStore::append(
     Market market,
     StreamType streamType,
     std::string_view pair,
-    const MsgRef &msg,
-    std::string_view payload
+    std::string_view payload,
+    std::size_t bytes
 ) {
     if (cfg.saveTarget == SaveTargetEnum::ListenOnlyForTestPurposes)
         return;
     rotate();
     Key key{market, streamType, std::string(pair)};
     auto &segment = buffers[key];
-    if (segment.records && (segment.bytes + payload.size() + 32 > cfg.runtime.archiveSegmentBytes || segment.records >= cfg.runtime.archiveSegmentRecords))
+    if (segment.records && (segment.bytes + bytes > cfg.runtime.archiveSegmentBytes || segment.records >= cfg.runtime.archiveSegmentRecords))
         closeSegment(segment);
     if (!segment.records) {
         auto fileName = getBaseOfBlobFileName(AssetParams{market, streamType, {std::get<2>(key)}, {}});
@@ -47,12 +47,9 @@ void ArchiveSegmentStore::append(
     auto end = payload.find_last_not_of(" \t\r\n");
     if (end == std::string_view::npos || payload[end] != '}')
         throw std::runtime_error("Invalid archive JSON object");
-    write(payload.substr(0, end));
-    auto ts = market == Market::Spot ? roundEpochNsToUs(msg.rxEpochNs) : roundEpochNsToMs(msg.rxEpochNs);
-    write(",\"_E\":" + std::to_string(ts) + "}");
-    write(payload.substr(end + 1));
+    write(payload);
     ++segment.records;
-    segment.bytes += payload.size() + 32;
+    segment.bytes += bytes;
 }
 
 void ArchiveSegmentStore::closeSegment(

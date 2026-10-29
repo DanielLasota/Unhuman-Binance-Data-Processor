@@ -2,7 +2,6 @@
 #include "core/QueueFlagsPool.hpp"
 #include "core/URLFactory.hpp"
 #include "utils/Runtime.hpp"
-#include <simdjson.h>
 
 Client::Client(
     const AssetParams &ap,
@@ -36,22 +35,9 @@ bool Client::poll() {
     if (!ws)
         throw std::logic_error("Client is not started");
     bool progress = ws->poll([&](std::string_view msg, std::uint64_t ns) {
-        if (msg.find("\"stream\"") == std::string_view::npos) {
-            if (msg.find("serverShutdown") != std::string_view::npos)
-                throw std::runtime_error("Server shutdown notification");
-            thread_local simdjson::dom::parser parser;
-            auto document = parser.parse(msg.data(), msg.size()).value();
-            simdjson::dom::element code;
-            if (!document["code"].get(code))
-                throw std::runtime_error("WebSocket server rejected the request");
-            return;
-        }
-        // std::cout << msg << std::endl;
-        if (!clientToCollectorSrb.putNowait(msg, ns, cid, generation))
-            throw BufferOverrun("Ingress payload budget exhausted; stream stopped with explicit gap");
+        if (!putNowait(msg, ns))
+            throw BufferOverrun("Ingress byte ring exhausted; stream stopped with explicit gap");
     });
-    if (!clientToCollectorSrb.flush())
-        throw BufferOverrun("Ingress descriptor budget exhausted");
     if (ws->isClosed())
         throw std::runtime_error("WebSocket closed by peer");
     return progress;

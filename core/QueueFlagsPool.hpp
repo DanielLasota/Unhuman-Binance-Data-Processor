@@ -17,6 +17,7 @@ inline std::size_t apChannelIdx(
 }
 
 struct QueueFlags {
+    std::atomic<std::uint32_t> reconnectGeneration{0};
     std::atomic<std::uint32_t> didWsSwitch{0};
     std::atomic<std::uint32_t> setSwitchingWsMode{0};
 };

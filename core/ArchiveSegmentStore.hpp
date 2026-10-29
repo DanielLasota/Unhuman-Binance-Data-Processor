@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/DataWriter.hpp"
-#include "core/SharedRingBuffer.hpp"
 #include "enums/AssetParams.hpp"
 #include <chrono>
 #include <map>
@@ -16,8 +15,8 @@ public:
         Market market,
         StreamType streamType,
         std::string_view pair,
-        const MsgRef &msg,
-        std::string_view payload
+        std::string_view payload,
+        std::size_t bytes
     );
     void flush();
     void rotate();

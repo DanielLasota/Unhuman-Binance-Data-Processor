@@ -15,7 +15,7 @@ BinanceDataSink::BinanceDataSink(
     initializeNetwork();
     for (auto market : cfg.instruments.getMarkets()) {
         for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-            channels[apChannelIdx(market, streamType)] = std::make_unique<SharedRingBuffer>(this->cfg.runtime);
+            channels[apChannelIdx(market, streamType)] = std::make_unique<SharedRingBuffer>(this->cfg.runtime.srbCapacityBytes, this->cfg.runtime.maxMessageBytes);
     }
     dataCollector = std::make_unique<DataCollector>(this->cfg, qfp, stopFlag, channels, failure, observer);
     streamSrv = std::make_unique<StreamService>(this->cfg, qfp, stopFlag, channels, failure);
@@ -124,20 +124,18 @@ std::string BinanceDataSink::status() const {
     std::uint64_t received = 0;
     std::uint64_t bytes = 0;
     std::uint64_t overruns = 0;
-    std::size_t highWater = 0;
     std::string laneStats = "[";
     for (std::size_t i = 0; i < channels.size(); ++i)
         if (const auto &channel = channels[i]) {
-            received += channel->received.load(std::memory_order_relaxed);
-            bytes += channel->receivedBytes.load(std::memory_order_relaxed);
-            overruns += channel->overruns.load(std::memory_order_relaxed);
-            highWater += channel->highWaterSlabs.load(std::memory_order_relaxed);
+            received += dataCollector->received[i].load(std::memory_order_relaxed);
+            bytes += dataCollector->receivedBytes[i].load(std::memory_order_relaxed);
+            overruns += streamSrv->overruns[i].load(std::memory_order_relaxed);
             if (laneStats.size() > 1)
                 laneStats += ',';
-            laneStats += "{\"lane\":" + std::to_string(i) + ",\"received\":" + std::to_string(channel->received.load(std::memory_order_relaxed)) + ",\"bytes\":" + std::to_string(channel->receivedBytes.load(std::memory_order_relaxed)) + "}";
+            laneStats += "{\"lane\":" + std::to_string(i) + ",\"received\":" + std::to_string(dataCollector->received[i].load(std::memory_order_relaxed)) + ",\"bytes\":" + std::to_string(dataCollector->receivedBytes[i].load(std::memory_order_relaxed)) + "}";
         }
     laneStats += ']';
-    return "{\"received\":" + std::to_string(received) + ",\"bytes\":" + std::to_string(bytes) + ",\"accepted\":" + std::to_string(dataCollector->accepted.load()) + ",\"overruns\":" + std::to_string(overruns) + ",\"sumLaneHighWaterSlabs\":" + std::to_string(highWater) + ",\"failed\":" + (failure.failed() ? "true" : "false") + ",\"lanes\":" + laneStats + "}";
+    return "{\"received\":" + std::to_string(received) + ",\"bytes\":" + std::to_string(bytes) + ",\"accepted\":" + std::to_string(dataCollector->accepted.load()) + ",\"overruns\":" + std::to_string(overruns) + ",\"failed\":" + (failure.failed() ? "true" : "false") + ",\"lanes\":" + laneStats + "}";
 }
 
 std::unique_ptr<BinanceDataSink> launchDataSink(

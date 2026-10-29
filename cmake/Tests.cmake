@@ -69,6 +69,14 @@ endforeach()
 # -----------------------------------------------------------------------------
 add_executable(RuntimeTest
     test/RuntimeTest.cpp
+    test/SrbTest.cpp
+    test/CollectorTest.cpp
+    core/Client.cpp
+    core/DataCollector.cpp
+    core/TradeQueue.cpp
+    core/DifferenceDepthQueue.cpp
+    core/StreamSrv.cpp
+    data_sink/DataSinkFacade.cpp
     enums/DataSinkCfg.cpp
     core/SharedRingBuffer.cpp
     core/WebSocket.cpp
@@ -105,10 +113,10 @@ find_program(UBDP_OPENSSL_EXECUTABLE
     REQUIRED
 )
 
-#add_test(NAME IntegrationTest
-#    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/test/IntegrationTest.py"
-#        --application "$<TARGET_FILE:UnhumanBinanceDataProcessor>"
-#        --runtime "$<TARGET_FILE:RuntimeTest>"
-#        --openssl "${UBDP_OPENSSL_EXECUTABLE}"
-#)
-#set_tests_properties(IntegrationTest PROPERTIES TIMEOUT 180)
+add_test(NAME IntegrationTest
+    COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/IntegrationTest.py"
+        --application "$<TARGET_FILE:RuntimeTest>"
+        --runtime "$<TARGET_FILE:RuntimeTest>"
+        --openssl "${UBDP_OPENSSL_EXECUTABLE}"
+)
+set_tests_properties(IntegrationTest PROPERTIES TIMEOUT 180)

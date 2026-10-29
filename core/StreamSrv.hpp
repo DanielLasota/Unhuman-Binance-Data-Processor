@@ -17,6 +17,7 @@ public:
         FailureState &failure
     );
     void run();
+    std::array<std::atomic<std::uint64_t>, 6> overruns{};
     void updateSubscriptions(
         const std::string &action,
         Market market,

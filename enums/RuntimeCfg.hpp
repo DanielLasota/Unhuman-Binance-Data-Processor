@@ -8,12 +8,8 @@
 class SpoolBudget;
 
 struct RuntimeCfg {
-    std::size_t slabCount = 128;
-    std::size_t slabBytes = 256 * 1024;
-    std::size_t largeSlabCount = 4;
+    std::size_t srbCapacityBytes = 16 * 1024 * 1024;
     std::size_t maxMessageBytes = 4 * 1024 * 1024;
-    std::size_t batchSize = 32;
-    std::size_t drainBytes = 4 * 1024 * 1024;
     std::size_t archiveSegmentBytes = 64 * 1024 * 1024;
     std::size_t archiveSegmentRecords = 100000;
     std::size_t maxSpoolBytes = 4ULL * 1024 * 1024 * 1024;
