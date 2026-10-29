@@ -38,6 +38,7 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `test/QueueTestSupport.hpp` | Independent JSON formatting/expected-output helpers and named test runner; no added framework |
 | `test/RuntimeTest.cpp` | Configuration, writer/spool and transport harness; timed sink runner for IntegrationTest |
 | `test/SrbTest.cpp`, `test/CollectorTest.cpp` | Byte-ring ownership/concurrency/allocation checks, latency measurement and collector/filter/writer tests, linked into RuntimeTest |
+| `test/ClientBenchmark.cpp` | C++ loopback WebSocket benchmark in `RuntimeTest --benchmark-client`: 10 million prepared trade messages into an undrained SRB; verification after timing |
 | `test/IntegrationTest.py` | Local WSS/HTTP fixture, ZIP readers, signature verifier and persistence checks |
 | `test/ArchiveUploadTest.py` | Local S3 regression using RuntimeTest: Python names, collisions, rotation, local output, RAM ZIPs, retries, recovery, snapshots, multipart and spool exhaustion |
 | `cmake/Dependencies.cmake` | Version/hash-pinned curl, zlib and simdjson; downloads remain in build output |
@@ -70,8 +71,12 @@ Queue registries are mutex-protected. `clearInstances()` forgets registrations e
 
 Shared CLion profiles in `.idea/cmake.xml` explicitly enable `BUILD_TESTING=ON` in both Debug and Release. Build the test targets before invoking CTest; CTest itself does not compile executables. The native build directories are `build/clion-debug` and `build/clion-release`, independent of `build/cli`.
 
+The shared `.run/ClientBenchmark.run.xml` configuration runs the existing `RuntimeTest` target with `--benchmark-client`, selects Release and builds the target before launch. Select `ClientBenchmark` in the CLion run menu and use Run for timing.
+
 The root `.clang-format` applies to C++ sources and `.hpp` headers. Indentation and continuation indentation use four spaces, matching the Python reference. Multiline signatures place parameters between separate opening and closing parenthesis lines. `ColumnLimit: 10000` avoids the bundled formatter's preservation of the first declaration parameter on the opening line with a zero limit, while leaving ordinary long lines unrestricted. Local CLion formatter executable settings must point to `clang-format.exe`, not the style file.
 
 One Intel C/C++ toolchain and one application target, with Debug and Release profiles. `BUILD_TESTING=ON` adds `URLFactoryTest`, `RuntimeTest`, `TradeQueueTest`, `DifferenceDepthQueueTest` and two Python CTest entries (ArchiveUploadTest and IntegrationTest). IntegrationTest invokes the timed sink runner in RuntimeTest, not the no-argument application. The 45 queue cases are individually registered as `TestTradeQueue::test_*` and `TestDifferenceDepthQueue::test_*`; CTest dependencies preserve source order even with parallel scheduling. Each queue executable also runs its full ordered suite without arguments, or one original method name supplied as its argument. Assertions stay active in Release. The CLion application runs from `bin/` without arguments; `Main.cpp` selects the configuration path. CLI output remains `build/cli`. Linux branches were not built in this Windows session.
 
 The transport configuration uses `runtime.srbCapacityBytes` (default 16 MiB per lane) and `maxMessageBytes`. Removed slab/batch/drain settings fail loading. Receive/byte counters now report consumed stream messages from the collector; accepted counts archive-deque admission, and no slab high-water field is reported.
+
+`RuntimeTest --benchmark-client` is an opt-in C++ benchmark outside CTest. It prepares 10 million unique 224-byte JSON trade payloads and their WebSocket frames, performs a 100,000-message warmup, then measures three runs with a 4 GiB SRB and no concurrent consumer. The test-only `ClientBenchmark` friend reads SRB publication position once per poll to detect the final successful put without instrumenting production message handling. Full payload/order/header/count verification happens after timing. See IMPLEMENTATION.md for scope, memory requirements and invocation.

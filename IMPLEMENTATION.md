@@ -93,6 +93,27 @@ Use a separate `savePath` for test and production runs because recovery uploads 
 
 ## Verification
 
+### Client receive benchmark
+
+Build the existing RuntimeTest target with `BUILD_TESTING=ON` and run Release without a debugger:
+
+```powershell
+cmake --build build/clion-release --target RuntimeTest
+./build/clion-release/RuntimeTest.exe --benchmark-client
+```
+
+The benchmark and its loopback WebSocket server are entirely C++; execution needs no Python, OpenSSL executable, external endpoint or new library. It is opt-in rather than a CTest entry and uses normal application compiler options and the actual Client/WebSocket/SRB implementations.
+
+Before timing, the fixture prepares all 10 million unfragmented text frames in RAM. Each contains synthetic BTCUSDT trade JSON with a unique consecutive eight-digit trade ID, fixed prices/timestamps and trailing JSON whitespace to reach 224 payload bytes (228 bytes including the WebSocket header). This is one explicit workload, not a representative depth distribution. A 100,000-message warmup precedes three 10-million-message runs; output reports every run and the median/minimum/maximum elapsed time.
+
+Each measured run allocates and zero-initializes a 4 GiB SRB before connecting. Prepared frames occupy another 2.12 GiB; allow approximately 6.2 GiB plus process/OS overhead and avoid paging. There is no consumer during timing. Every message must be successfully copied and published; normal fatal-overrun behavior remains enabled. Allowing full-ring failures would benchmark rejection without copying. The application's 16 MiB default is unchanged.
+
+After the HTTP upgrade, a monotonic timer starts immediately before releasing the sender. It writes prepared frames continuously in at most 64 KiB TCP writes, respecting short writes. Timing stops when the poll containing the final successful SRB put returns. A test-only friend observes the publication byte position once per poll; there is no per-message benchmark clock/counter/callback or production-path instrumentation. Production receive timestamps remain included. Preparation, allocation, thread creation, handshake, closure and verification are excluded. After timing, the benchmark drains and compares every full payload, sequence and header, checks nonzero timestamps, exact count and final emptiness. Failure aborts the benchmark rather than reporting successful throughput for incomplete transfers.
+
+This is wall-clock throughput from local TCP/WebSocket delivery through Client::poll into SRB. TCP cannot buffer the entire stream at once; sender capacity, OS scheduling and memory bandwidth can limit the result. Threads use OS scheduling without affinity. Run with background workloads idle. There is no TLS, remote Binance traffic, TQ/DDQ, collector, archive worker or concurrent-reader cache contention. Report the 224-byte workload and scope with results; this is neither isolated Client CPU cost nor production end-to-end throughput. Debug runs verify behavior only.
+
+### Regression coverage
+
 `ArchiveUploadTest` runs a loopback S3 fixture against the existing RuntimeTest executable. It independently verifies SigV4, ZIP CRC/JSON and timestamps; checks plain Python filenames, same-second collision rejection, timed rotation, local JSON/ZIP output, primary RAM uploads, identical retry/fallback bytes, five attempts, delayed recovery/removal, old ZIP recovery without sidecars, snapshot success/fallback, spool exhaustion, multipart completion/abort and file recovery; and checks that destroying an unflushed store does not dump RAM to disk. It uses dummy fixture credentials and no real cloud account.
 
 The original three Debug/Release CTest entries covered URL construction; full/empty/wraparound; 400,000 concurrent variable-sized payloads with consumer pauses and reclamation; final partial batches; exclusive files; spool limits; trusted/untrusted TLS; malformed WS frames; ping/pong/close; ZIP64/CRC; six local WSS lanes; large messages; snapshots; actual JSON/ZIP files; independent SigV4 verification; multipart completion/abort; retry; manifests and shutdown. These were the historical pipeline checks. IntegrationTest now uses a timed sink runner inside RuntimeTest, leaving the no-argument application CLI unchanged. Its fixture uses the new capacity setting and avoids same-second archive collisions by retaining all 100 per-lane records in each segment. It exercises actual JSON/ZIP/Backblaze outputs using loopback WSS/S3 and verifies collector-triggered reconnects from serverShutdown/rejection while server sockets stay open.

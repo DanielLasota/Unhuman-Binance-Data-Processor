@@ -101,6 +101,7 @@ void checkEnvFile() {
 void checkRing();
 void checkPutAllocations();
 void checkConcurrentChannel(bool pin = false);
+void benchmarkClient();
 void checkCollector();
 
 int main(
@@ -204,6 +205,10 @@ int main(
         }
         if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
             checkConcurrentChannel(true);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--benchmark-client") {
+            benchmarkClient();
             return 0;
         }
         if (argc >= 3 && std::string_view(argv[1]) == "--websocket") {

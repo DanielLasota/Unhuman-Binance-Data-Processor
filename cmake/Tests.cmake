@@ -71,6 +71,7 @@ add_executable(RuntimeTest
     test/RuntimeTest.cpp
     test/SrbTest.cpp
     test/CollectorTest.cpp
+    test/ClientBenchmark.cpp
     core/Client.cpp
     core/DataCollector.cpp
     core/TradeQueue.cpp

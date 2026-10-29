@@ -59,6 +59,7 @@ public:
     std::atomic<bool> producerDone{false};
 
 private:
+    friend class ClientBenchmark;
     void copyIn(
         std::size_t position,
         const char *source,
