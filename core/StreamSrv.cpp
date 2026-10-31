@@ -26,6 +26,7 @@ void StreamService::run() {
                 tasks.emplace_back([this, ap] {
                     streamLoop(ap);
                 });
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
     } catch (...) {
@@ -58,14 +59,22 @@ void StreamService::streamLoop(const AssetParams &ap) {
         return !stopFlag.load(std::memory_order_acquire);
     };
 
+    auto closeClient = [](Client *cli) {
+        if (cli) {
+            try {
+                cli->close();
+            } catch (...) {
+            }
+        }
+    };
+
     const auto apStr = std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType));
 
     try {
         bool cid = false;
         pinThread(cfg.runtimeCfg.clientsCpus[i], cfg.runtimeCfg.pinThreads);
 
-        auto nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-        auto overlapDeadline = nextRotation;
+        std::chrono::steady_clock::time_point deadline{};
 
         while (!stopFlag.load(std::memory_order_acquire)) {
             try {
@@ -74,7 +83,7 @@ void StreamService::streamLoop(const AssetParams &ap) {
                         break;
                     oldCli = std::make_unique<Client>(ap, cid, srb, cfg.runtimeCfg);
                     oldCli->run();
-                    nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
+                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
 
                 if (qFlags.reconnect.load(std::memory_order_acquire))
@@ -84,9 +93,8 @@ void StreamService::streamLoop(const AssetParams &ap) {
                     oldCli->close();
                     oldCli = std::move(newCli);
                     cid = oldCli->cid;
-                    isWsOverlapping.store(false, std::memory_order_release);
                     overlap.unlock();
-                    nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
+                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                     std::cout << apStr << " websockets switched successfully\n";
                 }
 
@@ -97,19 +105,18 @@ void StreamService::streamLoop(const AssetParams &ap) {
 
                 auto now = std::chrono::steady_clock::now();
 
-                if (newCli && now >= overlapDeadline)
-                    throw BufferOverrun("Overlap deadline reached without Python state equality");
-
-                if (!newCli && oldCli->isOpen() && now >= nextRotation && overlap.try_lock()) {
+                if (newCli) {
+                    if (now >= deadline)
+                        throw BufferOverrun("Overlap deadline reached without Python state equality");
+                } else if (oldCli->isOpen() && now >= deadline && overlap.try_lock()) {
                     std::cout << apStr << " started changing ws\n";
-                    isWsOverlapping.store(true, std::memory_order_release);
                     if (!waitForCollector(qFlags.setSwitchingWsMode))
                         break;
                     if (qFlags.reconnect.load(std::memory_order_acquire))
                         throw std::runtime_error("WebSocket server error before overlap");
                     newCli = std::make_unique<Client>(ap, !oldCli->cid, srb, cfg.runtimeCfg);
                     newCli->run();
-                    overlapDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
+                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
                 }
 
                 if (!progress)
@@ -121,25 +128,15 @@ void StreamService::streamLoop(const AssetParams &ap) {
             } catch (const std::exception &) {
                 if (overlap.owns_lock())
                     throw std::runtime_error("Connection failed during overlap; stopped without an unverified cutover");
-                if (oldCli) {
-                    try {
-                        oldCli->close();
-                    } catch (...) {
-                    }
-                    oldCli.reset();
-                }
+                closeClient(oldCli.get());
+                oldCli.reset();
 
                 sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
             }
         }
 
         for (auto *cli : {oldCli.get(), newCli.get()})
-            if (cli) {
-                try {
-                    cli->close();
-                } catch (...) {
-                }
-            }
+            closeClient(cli);
         srb.close();
 
     } catch (...) {
@@ -148,6 +145,4 @@ void StreamService::streamLoop(const AssetParams &ap) {
         srb.close();
         srb.producerDone.store(true, std::memory_order_release);
     }
-    if (overlap.owns_lock())
-        isWsOverlapping.store(false, std::memory_order_release);
 }

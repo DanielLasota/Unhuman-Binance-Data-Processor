@@ -1,5 +1,11 @@
 # Project state
 
+## Stream loop simplification - 2026-10-31
+
+Removed the write-only isWsOverlapping flag from StreamService; overlapLock continues to serialize rotations. Replaced nextRotation and overlapDeadline with one deadline selected by the presence of newCli. Extracted the repeated best-effort client close into a local closeClient helper for reconnect cleanup and normal shutdown. Cutover still propagates old-client close failures, and collector acknowledgements, CID preservation, handshake checks and fatal overrun/overlap handling remain unchanged. Updated MAP.md and IMPLEMENTATION.md. The reference Python project was read but not modified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. RuntimeTest and IntegrationTest passed in both profiles (2/2 each), covering collector reset/rotation, stop while waiting for acknowledgement, local WSS reconnects and repeated trade/depth rotations with ordered, duplicate-free archives. Modified C++ files passed clang-format validation; git diff --check passed. No live Binance/cloud traffic or performance benchmark was run.
+
 ## Formatter spacing and single-parameter signatures - 2026-10-31
 
 Set MaxEmptyLinesToKeep to 1 and disabled forced parameter breaks in function definitions. Single-parameter functions and constructors stay compact, while AlwaysOnePerLine retains vertical signatures with multiple parameters. Updated MAP.md and AGENTS.md. Existing source edits were preserved.

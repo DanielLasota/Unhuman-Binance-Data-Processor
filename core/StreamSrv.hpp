@@ -26,6 +26,5 @@ private:
     Srbs &srbs;
     FailureState &failure;
     std::mutex overlapLock;
-    std::atomic<bool> isWsOverlapping{false};
     std::vector<std::thread> tasks;
 };

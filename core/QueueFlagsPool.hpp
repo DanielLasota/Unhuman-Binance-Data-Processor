@@ -26,8 +26,8 @@ public:
     explicit QueueFlagsPool(const DataSinkCfg &) {
     }
     QueueFlags &getFlags(
-        Market market,
-        StreamType streamType
+        const Market market,
+        const StreamType streamType
     ) {
         return flags[apSrbIdx(market, streamType)];
     }

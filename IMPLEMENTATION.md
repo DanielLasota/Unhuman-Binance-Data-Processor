@@ -39,6 +39,8 @@ For reconnect, ingress stops the previous client, publishes reset with release o
 
 Client forwards application messages without parsing JSON. The collector ignores successful subscription replies and sets the boolean reconnect request for server shutdown/rejection or malformed non-stream replies. Replies from the no-longer-accepted CID are ignored after cutover. Server errors during switching fail explicitly. Ordinary disconnects reconnect after the drain/reset acknowledgement. Failure during overlap or expiration of overlapTimeoutSeconds stops the stream with an explicit error instead of making an unverified cutover. The overlap deadline starts after switching-mode preparation. Configuration leaves overlap/handshake time before the documented 24-hour connection lifetime.
 
+The overlapLock mutex serializes rotations across lanes; no separate isWsOverlapping flag is needed. Each lane reuses one steady-clock deadline for the next rotation when newCli is absent and for the overlap timeout when newCli exists. Successful cutover and reconnect restore the connection-lifetime deadline. Cleanup suppresses client close errors during reconnect and normal shutdown, while an old-client close failure at cutover still stops the stream.
+
 StreamService, Client and BinanceDataSink expose no runtime subscription update API. Instruments for both feeds and snapshots come from the startup configuration and remain fixed for the lifetime of the sink. Subscription command processing, pending queues and the subscription-only WebSocket text sender are removed. The source command enum remains without an executor. Continuity file output and its event helper are removed. Console messages use direct `std::cout` without the Python logger format.
 
 ## Persistence and recovery
