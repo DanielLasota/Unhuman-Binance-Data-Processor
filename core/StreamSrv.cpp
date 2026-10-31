@@ -1,6 +1,6 @@
 #include "core/StreamSrv.hpp"
 #include "utils/Runtime.hpp"
-#include <fstream>
+#include <iostream>
 #include <utility>
 
 
@@ -41,9 +41,7 @@ void StreamService::run() {
             srb->producerDone.store(true, std::memory_order_release);
 }
 
-void StreamService::streamLoop(
-    AssetParams ap
-) {
+void StreamService::streamLoop(const AssetParams& ap) {
     auto i = apSrbIdx(ap.market, ap.streamType);
     auto &srb = *srbs[i];
     auto &qFlags = qfp.getFlags(ap.market, ap.streamType);
@@ -58,28 +56,26 @@ void StreamService::streamLoop(
         return !stopFlag.load(std::memory_order_acquire);
     };
     const auto source = std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType));
-    auto event = [&](std::string_view reason, LogLevel level = LogLevel::Warning) {
-        logMessage(source + " Lane " + std::to_string(i) + ": " + std::string(reason), level, "_stream_srv");
-        std::ofstream out(std::filesystem::path(cfg.savePath) / ("continuity_lane_" + std::to_string(i) + ".jsonl"), std::ios::app);
-        out.exceptions(std::ios::failbit | std::ios::badbit);
-        out << "{\"rxEpochNs\":" << epochNs() << ",\"event\":" << jsonQuote(reason) << "}\n";
-    };
+
     try {
         pinThread(cfg.runtimeCfg.clientsCpus[i], cfg.runtimeCfg.pinThreads);
+
         auto nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
         auto overlapDeadline = nextRotation;
+
         while (!stopFlag.load(std::memory_order_acquire)) {
             try {
                 if (!oldClient) {
-                    qFlags.cid = cid;
                     if (!waitForCollector(qFlags.reset))
                         break;
                     oldClient = std::make_unique<Client>(ap, cid, srb, cfg.runtimeCfg);
                     oldClient->run();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
+
                 if (qFlags.reconnect.load(std::memory_order_acquire))
                     throw std::runtime_error("WebSocket server requested reconnect or rejected a request");
+
                 if (newClient && qFlags.didWsSwitch.load(std::memory_order_acquire)) {
                     oldClient->close();
                     oldClient = std::move(newClient);
@@ -87,8 +83,7 @@ void StreamService::streamLoop(
                     isWsOverlapping.store(false, std::memory_order_release);
                     overlap.unlock();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-                    event("rotation_committed", LogLevel::Info);
-                    logMessage(source + " websockets switched successfully", LogLevel::Info, "_stream_srv");
+                    std::cout << source << " websockets switched successfully\n";
                 }
                 bool progress = oldClient->poll();
                 if (newClient)
@@ -97,7 +92,7 @@ void StreamService::streamLoop(
                 if (newClient && now >= overlapDeadline)
                     throw BufferOverrun("Overlap deadline reached without Python state equality");
                 if (!newClient && oldClient->isOpen() && now >= nextRotation && overlap.try_lock()) {
-                    logMessage(source + " started changing ws", LogLevel::Info, "_stream_srv");
+                    std::cout << source << " started changing ws\n";
                     isWsOverlapping.store(true, std::memory_order_release);
                     if (!waitForCollector(qFlags.setSwitchingWsMode))
                         break;
@@ -112,8 +107,7 @@ void StreamService::streamLoop(
             } catch (const BufferOverrun &) {
                 overruns[i].fetch_add(1, std::memory_order_relaxed);
                 throw;
-            } catch (const std::exception &error) {
-                event(std::string("connection_gap: ") + error.what());
+            } catch (const std::exception &) {
                 if (overlap.owns_lock())
                     throw std::runtime_error("Connection failed during overlap; stopped without an unverified cutover");
                 if (oldClient) {
@@ -137,11 +131,7 @@ void StreamService::streamLoop(
     } catch (...) {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
-        try {
-            event("stream_failed_gap_or_uncommitted_backlog", LogLevel::Error);
-            srb.close();
-        } catch (...) {
-        }
+        srb.close();
         srb.producerDone.store(true, std::memory_order_release);
     }
     if (overlap.owns_lock())

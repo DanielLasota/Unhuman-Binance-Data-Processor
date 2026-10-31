@@ -19,7 +19,6 @@ struct QueueFlags {
     std::atomic<bool> didWsSwitch{false};
     std::atomic<bool> setSwitchingWsMode{false};
     std::atomic<bool> reset{false};
-    bool cid = false;
 };
 
 class QueueFlagsPool {

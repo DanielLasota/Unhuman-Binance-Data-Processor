@@ -1,7 +1,6 @@
 #include "core/DataCollector.hpp"
 #include "core/StreamSrv.hpp"
 #include <simdjson.h>
-#include <algorithm>
 #include <cassert>
 #include <condition_variable>
 #include <filesystem>
@@ -90,6 +89,7 @@ void checkFiltering() {
             if (accept)
                 expected[i].push_back(withReceiveTimestamp(msg, i % 3 == 0 ? roundEpochNsToUs(ns) : roundEpochNsToMs(ns)));
         };
+        request(qFlags.reset);
         emit(1, false, true);
         emit(1, false, true);
         emit(2, true, false);
@@ -107,6 +107,11 @@ void checkFiltering() {
             emit(5 + rotation * 10, cid, false);
             assert(ring.putNowait("{\"event\":\"serverShutdown\"}", 0, cid));
             cid = !cid;
+            assert(ring.putNowait("{\"event\":\"serverShutdown\"}", 0, cid));
+            request(qFlags.reset);
+            assert(!qFlags.reconnect && !qFlags.didWsSwitch);
+            emit(6 + rotation * 10, cid, true);
+            emit(7 + rotation * 10, !cid, false);
         }
         assert(ring.putNowait("{\"result\":null,\"id\":1}", 0, cid));
         assert(ring.putNowait("{\"code\":2}", 0, cid));
@@ -115,15 +120,13 @@ void checkFiltering() {
         }));
         emit(50, cid, true);
         assert(ring.putNowait("{\"event\":\"serverShutdown\"}", 0, cid));
-        qFlags.cid = cid;
         request(qFlags.reset);
         assert(!qFlags.reconnect && !qFlags.didWsSwitch);
         emit(51, cid, true);
         emit(52, !cid, false);
-        qFlags.cid = !cid;
         request(qFlags.reset);
-        emit(53, !cid, true);
-        emit(54, cid, false);
+        emit(53, cid, true);
+        emit(54, !cid, false);
         ring.close();
     }
     task.join();

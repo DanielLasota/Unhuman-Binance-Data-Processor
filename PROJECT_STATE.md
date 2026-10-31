@@ -1,5 +1,17 @@
 # Project state
 
+## QueueFlags CID removed - 2026-10-31
+
+Removed QueueFlags::cid and its StreamService assignment. Collector reset now preserves the queue's acceptedCid/notAcceptedCid instead of overwriting them from shared flags. Clients and filters start with accepted CID false, completed rotations synchronize the change through didWsSwitch, and reconnect retains the current CID. The drained-ring reset request/acknowledgement and release/acquire ordering remain unchanged. Extended CollectorTest to reset at startup and after each of four rotations on all six lanes, checking accepted/rejected messages for both CID values and draining pending server replies. Replaced the test-only CID change through reset with a repeated reset preserving the active CID. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md; preserved existing working-tree edits and left the reference Python project unchanged.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both profiles passed RuntimeTest, IntegrationTest and all 45 original queue cases (47/47 each). Modified C++ ranges passed clang-format; git diff --check passed. No live Binance/cloud traffic or standalone performance benchmark was run.
+
+## Direct console output and removal of continuity files - 2026-10-31
+
+Replaced all remaining console logger calls with direct `std::cout` and removed Logger.hpp, its level enum, formatting and output mutex. Removed StreamService's event lambda, all its calls and the continuity JSONL file stream. Simplified the resulting failure cleanup around the noexcept SRB close. Rotation, reconnect acknowledgements, failure propagation and archive writing remain unchanged. The integration regression now checks that rotation creates no JSONL files while retaining connection-count and ordered, duplicate-free archive checks. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md. The reference Python project remains unmodified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. URLFactoryTest, RuntimeTest, ArchiveUploadTest and IntegrationTest passed in both profiles (4/4 each), exercising local WSS rotations/reconnects, snapshots, archives, upload retries and recovery. Changed-range clang-format and git diff --check passed. No benchmark or live Binance/cloud traffic was run.
+
 ## Runtime subscription updates removed - 2026-10-31
 
 Removed runtime subscription updates at the user's request. BinanceDataSink, StreamService and Client no longer expose subscription update methods. Removed the pending command queues, their mutex and validation, the subscription-change reconnect path, empty-lane waiting and the WebSocket text sender used only by Client subscription commands. Stream and snapshot instruments now remain fixed at startup; InstrumentMatrix still supports preparing configuration before construction. Preserved the concurrently restored original command enum and TQ/DDQ compatibility methods; they have no runtime subscription-change caller.

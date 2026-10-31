@@ -2,6 +2,7 @@
 #include "core/Network.hpp"
 #include "core/URLFactory.hpp"
 #include "utils/FileUtils.hpp"
+#include <iostream>
 #include <simdjson.h>
 
 SnapshotSrv::SnapshotSrv(
@@ -76,7 +77,7 @@ void SnapshotSrv::fetchAndSaveSnapshots() {
                 data = requestSnapshotWithTimestamps(ap);
             } catch (const std::exception &error) {
                 if (!stopFlag.load())
-                    logMessage(std::string("Snapshot download failed: ") + error.what(), LogLevel::Error, "_snapshot_srv");
+                    std::cout << "Snapshot download failed: " << error.what() << '\n';
                 continue;
             }
             auto fName = getBaseOfBlobFileName(ap);

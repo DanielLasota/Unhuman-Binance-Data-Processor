@@ -1,7 +1,5 @@
 #pragma once
 
-#include "utils/Logger.hpp"
-
 #include <atomic>
 #include <chrono>
 #include <cstdint>

@@ -1,5 +1,6 @@
 #include "core/DataWriter.hpp"
 #include "utils/Runtime.hpp"
+#include <iostream>
 #include <thread>
 
 ArchiveOutput::ArchiveOutput(
@@ -125,7 +126,7 @@ void DataWriter::sendZippedJson(
             s3Client->uploadPayload(payload, fName + ".zip");
             return;
         } catch (const std::exception &) {
-            logMessage("Upload failed, attempt " + std::to_string(attempt) + '/' + std::to_string(maxRetries), LogLevel::Warning, "_data_writer");
+            std::cout << "Upload failed, attempt " << attempt << '/' << maxRetries << '\n';
             if (attempt < maxRetries)
                 std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
         }
@@ -133,7 +134,7 @@ void DataWriter::sendZippedJson(
     ArchiveOutput archive(dir, fName, false, cfg.runtimeCfg.spoolBudget, ".zip");
     archive.write(payload);
     archive.finish();
-    logMessage("Upload retries exhausted; ZIP saved for EmergencySender", LogLevel::Warning, "_data_writer");
+    std::cout << "Upload retries exhausted; ZIP saved for EmergencySender\n";
 }
 bool DataWriter::uploadExistingFile(
     const std::filesystem::path &filePath,
@@ -147,7 +148,7 @@ bool DataWriter::uploadExistingFile(
             uploadClient.uploadExistingFile(filePath);
             return true;
         } catch (const std::exception &) {
-            logMessage("Archive upload failed, attempt " + std::to_string(attempt) + "/5; local ZIP retained", LogLevel::Warning, "_data_writer");
+            std::cout << "Archive upload failed, attempt " << attempt << "/5; local ZIP retained\n";
             if (attempt < 5) {
                 if (stopFlag)
                     sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));

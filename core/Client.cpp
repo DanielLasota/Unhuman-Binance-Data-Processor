@@ -2,6 +2,7 @@
 #include "core/QueueFlagsPool.hpp"
 #include "core/URLFactory.hpp"
 #include "utils/Runtime.hpp"
+#include <iostream>
 
 Client::Client(
     const AssetParams &ap,
@@ -18,13 +19,13 @@ Client::Client(
 }
 void Client::run() {
     if (!ws) {
-        logMessage(std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType)) + " Starting", LogLevel::Info, "_stream_srv");
+        std::cout << toString(ap.market) << ' ' << toString(ap.streamType) << " Starting\n";
         ws = std::make_unique<WebSocket>(url, runtime.maxMessageBytes, runtime.caFile, runtime.connectTimeoutSeconds);
     }
 }
 void Client::close() {
     if (ws) {
-        logMessage(std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType)) + " Closing", LogLevel::Info, "_stream_srv");
+        std::cout << toString(ap.market) << ' ' << toString(ap.streamType) << " Closing\n";
         ws->close();
     }
     ws.reset();

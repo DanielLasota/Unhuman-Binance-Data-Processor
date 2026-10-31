@@ -19,7 +19,7 @@ public:
     std::array<std::atomic<std::uint64_t>, 6> overruns{};
 
 private:
-    void streamLoop(AssetParams ap);
+    void streamLoop(const AssetParams& ap);
     DataSinkCfg cfg;
     QueueFlagsPool &qfp;
     std::atomic<bool> &stopFlag;

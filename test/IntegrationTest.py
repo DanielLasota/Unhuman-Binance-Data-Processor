@@ -388,13 +388,11 @@ def main():
             status = json.loads(result.stdout.strip().splitlines()[-1])
             assert status['accepted'] > 0 and status['overruns'] == 0, status
             output = root / 'Rotation'
+            assert not list(output.glob('*.jsonl'))
             records = [item for path in output.glob('*.json') for item in json.loads(path.read_text())]
             assert len(records) == status['accepted']
             for lane, suffix in ((0, '@trade'), (3, '@depth@100ms')):
                 assert websocket.rotationConnections.get(lane, 0) >= 3, websocket.rotationConnections
-                events = [json.loads(line) for line in (output / f'continuity_lane_{lane}.jsonl').read_text().splitlines()]
-                assert sum(event['event'] == 'rotation_committed' for event in events) >= 2, events
-                assert all(event['event'] == 'rotation_committed' for event in events), events
                 ids = [item['data']['t'] for item in records if item['stream'] == 'btcusdt' + suffix]
                 assert len(ids) > 20 and ids == sorted(set(ids)), ids
             print('Repeated trade/depth rotations reuse boolean CID and archive ordered records without duplicates')

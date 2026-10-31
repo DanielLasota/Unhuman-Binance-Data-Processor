@@ -1,6 +1,7 @@
 #include "data_sink/DataSinkFacade.hpp"
 #include "core/Logo.hpp"
 #include "core/Network.hpp"
+#include <iostream>
 
 BinanceDataSink::BinanceDataSink(
     const DataSinkCfg &cfg,
@@ -25,8 +26,8 @@ BinanceDataSink::BinanceDataSink(
     snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag, observer);
 
     if (this->cfg.showLogo)
-        logMessage("\n" + std::string(binanceArchiverLogo));
-    logMessage("Cfg:\n" + this->cfg.prettyPrint());
+        std::cout << '\n' << binanceArchiverLogo << '\n';
+    std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
 }
 
 BinanceDataSink::~BinanceDataSink() {

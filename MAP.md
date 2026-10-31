@@ -16,7 +16,7 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `core/WebSocket.*` | Custom HTTP upgrade and RFC 6455 parser, fragmentation, UTF-8, ping/pong, masking, close |
 | `core/Network.*` | curl TCP/TLS connect-only adapter, HTTP, crypto and SigV4 transport |
 | `core/SharedRingBuffer.*` | One SPSC byte ring, msg/ts/cid API, 13-byte framing, masked indices, release/acquire publication and owned receive string |
-| `core/QueueFlagsPool.hpp` | Per-lane boolean requests/acknowledgements and reset CID; `apSrbIdx(market, streamType)` maps market/stream pairs to SRB indices 0–5 / `queue_flags_pool.py` |
+| `core/QueueFlagsPool.hpp` | Per-lane boolean requests/acknowledgements without CID storage; `apSrbIdx(market, streamType)` maps market/stream pairs to SRB indices 0–5 / `queue_flags_pool.py` |
 | `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates; accepted borrowed views / `trade_queue.py`, `difference_depth_queue.py` |
 | `core/QueuedMessage.hpp` | Borrowed raw JSON plus compatible receive timestamp |
 | `core/DataCollector.*` | One-record round-robin polling, existing TQ/DDQ APIs, owning archive deque and separate writer / `data_collector.py` |
@@ -30,7 +30,6 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `core/URLFactory.*`, `core/Logo.hpp` | Original URLs and banner |
 | `enums/` | Original enums/configuration names plus `RuntimeCfg` and JSON loader |
 | `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
-| `utils/Logger.hpp` | Serialized console records with UTC millisecond timestamps, service name, process ID and INFO/WARNING/ERROR levels |
 | `test/URLFactoryTest.cpp` | Existing nine URL assertions |
 | `core/Exceptions.hpp` | Source-compatible `ClassInstancesAmountLimitException` for both queue registries |
 | `test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
@@ -53,9 +52,9 @@ Every ingress byte ring has one producer and one collector consumer. Old/new soc
 
 For Backblaze, the sink constructs EmergencySender before the collector and snapshot service. EmergencySender accepts a mutable configuration, creates its shared spool budget when absent and stores the same pointer in its own configuration copy. Later writers copy that initialized configuration, so fallback reservations and recovery releases use one counter. An existing budget is retained.
 
-The sink constructor logs the optional logo and `DataSinkCfg::prettyPrint()` before worker startup. The printed effective configuration includes instruments, timing, save settings and runtime limits; blob parameters are omitted and endpoint overrides are masked. `Client::run/close` log market/stream Starting/Closing; `StreamService` logs rotation start and success only after the matching collector acknowledgement and old-client close. All production console messages use `logMessage`; INFO goes to stdout, WARNING/ERROR to stderr. The service label identifies the caller's role in this single-process implementation; the ID is the actual process ID. Multiline records share one prefix and one mutex-protected write. Continuity JSONL records contain rxEpochNs and event; the connection counter field is removed.
+The sink constructor prints the optional logo and `DataSinkCfg::prettyPrint()` before worker startup. The printed effective configuration includes instruments, timing, save settings and runtime limits; blob parameters are omitted and endpoint overrides are masked. `Client::run/close` print market/stream Starting/Closing; `StreamService` prints rotation start and success only after the matching collector acknowledgement and old-client close. Production console messages use direct `std::cout` with a newline, without a logger, prefixes, levels or application-level output locking. StreamService writes no continuity JSONL files.
 
-Stream and snapshot instruments remain fixed for the lifetime of the sink. The service/client subscription update APIs and command queues are removed; the original queue compatibility methods and command enum remain without a runtime subscription-change caller. With socket polling paused during reconnect, StreamService publishes the reset CID through QueueFlagsPool and waits for the collector to drain the ring and acknowledge the reset before receiving from the next connection. The collector retains its startup pair list and count. Rotation similarly waits for the drained-ring switching-mode acknowledgement before polling the candidate; didWsSwitch confirms Python state equality using a bool.
+Stream and snapshot instruments remain fixed for the lifetime of the sink. The service/client subscription update APIs and command queues are removed; the original queue compatibility methods and command enum remain without a runtime subscription-change caller. With socket polling paused during reconnect, StreamService publishes the reset request through QueueFlagsPool and waits for the collector to drain the ring and acknowledge the reset before receiving from the next connection. Reconnect preserves the client's CID and the collector's acceptedCid/notAcceptedCid, startup pair list and count; QueueFlags stores no CID. Rotation similarly waits for the drained-ring switching-mode acknowledgement before polling the candidate; didWsSwitch confirms Python state equality using a bool.
 
 `BinanceDataListener` exposes `attach`, `detach`, `notify`, `run`, `shutdown` and shared observers. Callbacks are serialized and views are callback-scoped. Shutdown inside a callback only signals; external shutdown/destruction completes joins.
 
