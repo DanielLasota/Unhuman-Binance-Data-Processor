@@ -2,7 +2,6 @@
 
 #include "core/Client.hpp"
 #include "core/DataCollector.hpp"
-#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -31,7 +30,7 @@ private:
     };
     void streamLoop(AssetParams ap);
     DataSinkCfg cfg;
-    QueueFlagsPool &queueFlagsPool;
+    QueueFlagsPool &qfp;
     std::atomic<bool> &stopFlag;
     Srbs &srbs;
     FailureState &failure;

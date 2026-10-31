@@ -14,7 +14,7 @@ StreamService::StreamService(
     FailureState &failure
 )
     : cfg(std::move(cfg)),
-      queueFlagsPool(queueFlagsPool),
+      qfp(queueFlagsPool),
       stopFlag(stopFlag),
       srbs(srbs),
       failure(failure) {
@@ -48,10 +48,10 @@ void StreamService::streamLoop(
 ) {
     auto i = apSrbIdx(ap.market, ap.streamType);
     auto &srb = *srbs[i];
-    auto &qFlags = queueFlagsPool.getFlags(ap.market, ap.streamType);
+    auto &qFlags = qfp.getFlags(ap.market, ap.streamType);
     std::unique_ptr<Client> oldClient;
     std::unique_ptr<Client> newClient;
-    std::unique_lock<std::mutex> overlap(overlapLock, std::defer_lock);
+    std::unique_lock overlap(overlapLock, std::defer_lock);
     bool cid = false;
     auto waitForCollector = [&](std::atomic<bool> &request) {
         request.store(true, std::memory_order_release);
@@ -180,7 +180,7 @@ void StreamService::streamLoop(
 
 void StreamService::updateSubscriptions(
     const std::string &action,
-    Market market,
+    const Market market,
     const std::string &pair
 ) {
     if (action != "subscribe" && action != "unsubscribe")

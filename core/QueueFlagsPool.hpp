@@ -4,7 +4,6 @@
 #include "enums/StreamType.hpp"
 #include <array>
 #include <atomic>
-#include <cstddef>
 #include <string>
 #include <vector>
 

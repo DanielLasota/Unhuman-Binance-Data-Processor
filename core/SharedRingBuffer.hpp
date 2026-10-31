@@ -1,7 +1,6 @@
 #pragma once
 
 #include <atomic>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -12,7 +11,7 @@ public:
     static constexpr std::size_t metaSize = sizeof(std::uint8_t) + sizeof(std::uint64_t) + sizeof(std::uint32_t);
     SharedRingBuffer(
         std::size_t capacity,
-        std::size_t maxMessageBytes
+        std::size_t maxMsgBytes
     );
     bool putNowait(
         std::string_view msg,
@@ -33,22 +32,28 @@ public:
     std::atomic<bool> producerDone{false};
 
 private:
+
     friend class ClientBenchmark;
+
     void copyIn(
-        std::size_t position,
-        const char *source,
-        std::size_t length
-    ) noexcept;
-    void copyOut(
-        std::size_t position,
-        char *destination,
-        std::size_t length
+        std::size_t pos,
+        const char *src,
+        std::size_t ln
     ) const noexcept;
+
+    void copyOut(
+        std::size_t pos,
+        char *destination,
+        std::size_t ln
+    ) const noexcept;
+
     const std::size_t capacity;
     const std::size_t mask;
-    const std::size_t maxMessageBytes;
+    const std::size_t maxMsgBytes;
     std::unique_ptr<char[]> data;
+
     alignas(64) std::atomic<std::size_t> write{0};
     alignas(64) std::atomic<std::size_t> read{0};
+
     static_assert(std::atomic<std::size_t>::is_always_lock_free);
 };
