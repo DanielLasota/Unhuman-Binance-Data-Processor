@@ -6,7 +6,7 @@
 class EmergencySender {
 public:
     EmergencySender(
-        const DataSinkCfg &cfg,
+        DataSinkCfg &cfg,
         std::atomic<bool> &stopFlag,
         int retryIntervalSeconds = 3600
     );

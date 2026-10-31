@@ -1,27 +1,29 @@
 #include "data_sink/DataSinkFacade.hpp"
 #include "core/Logo.hpp"
 #include "core/Network.hpp"
-#include "core/SpoolBudget.hpp"
 
 BinanceDataSink::BinanceDataSink(
     const DataSinkCfg &cfg,
-    std::function<void(std::string_view)> observer
+    const std::function<void(std::string_view)> &observer
 )
     : cfg(cfg),
       qfp(cfg) {
     this->cfg.validate();
-    if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
-        this->cfg.runtime.spoolBudget = std::make_shared<SpoolBudget>(std::filesystem::path(this->cfg.savePath) / "spool", this->cfg.runtime.maxSpoolBytes);
+
     initializeNetwork();
-    for (auto market : cfg.instruments.getMarkets()) {
-        for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-            channels[apChannelIdx(market, streamType)] = std::make_unique<SharedRingBuffer>(this->cfg.runtime.srbCapacityBytes, this->cfg.runtime.maxMessageBytes);
-    }
-    dataCollector = std::make_unique<DataCollector>(this->cfg, qfp, stopFlag, channels, failure, observer);
-    streamSrv = std::make_unique<StreamService>(this->cfg, qfp, stopFlag, channels, failure);
-    snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag, observer);
+
     if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
-        emergencySender = std::make_unique<EmergencySender>(this->cfg, uploaderStopFlag, this->cfg.runtime.retryIntervalSeconds);
+        emergencySender = std::make_unique<EmergencySender>(this->cfg, uploaderStopFlag, this->cfg.runtimeCfg.retryIntervalSeconds);
+
+    for (const auto m : cfg.instruments.getMarkets()) {
+        for (const auto st : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
+            srbs[apSrbIdx(m, st)] = std::make_unique<SharedRingBuffer>(this->cfg.runtimeCfg.srbCapacityBytes, this->cfg.runtimeCfg.maxMessageBytes);
+    }
+
+    dataCollector = std::make_unique<DataCollector>(this->cfg, qfp, stopFlag, srbs, failure, observer);
+    streamSrv = std::make_unique<StreamService>(this->cfg, qfp, stopFlag, srbs, failure);
+    snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag, observer);
+
     if (this->cfg.showLogo)
         logMessage("\n" + std::string(binanceArchiverLogo));
     logMessage("Cfg:\n" + this->cfg.prettyPrint());
@@ -38,7 +40,7 @@ void BinanceDataSink::run() {
     const std::lock_guard lock(lifecycle);
     if (started)
         throw std::logic_error("BinanceDataSink can only be started once");
-    pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
+    pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
     started = true;
 
     auto guarded = [this](auto task) {
@@ -51,23 +53,23 @@ void BinanceDataSink::run() {
     };
 
     try {
-        p2 = std::thread([this, guarded] {
+        t2 = std::thread([this, guarded] {
             guarded([this] {
                 dataCollector->run();
             });
         });
-        p1 = std::thread([this, guarded] {
+        t1 = std::thread([this, guarded] {
             guarded([this] {
                 streamSrv->run();
             });
         });
-        p3 = std::thread([this, guarded] {
+        t3 = std::thread([this, guarded] {
             guarded([this] {
                 snapshotSrv->run();
             });
         });
         if (emergencySender)
-            p4 = std::thread([this, guarded] {
+            t4 = std::thread([this, guarded] {
                 guarded([this] {
                     emergencySender->run();
                 });
@@ -75,8 +77,8 @@ void BinanceDataSink::run() {
     } catch (...) {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
-        if (!p1.joinable())
-            for (auto &channel : channels)
+        if (!t1.joinable())
+            for (auto &channel : srbs)
                 if (channel)
                     channel->producerDone.store(true, std::memory_order_release);
         throw;
@@ -88,15 +90,15 @@ void BinanceDataSink::stop() {
     if (!started)
         return;
     stopFlag.store(true, std::memory_order_release);
-    if (p1.joinable())
-        p1.join();
-    if (p3.joinable())
-        p3.join();
-    if (p2.joinable())
-        p2.join();
+    if (t1.joinable())
+        t1.join();
+    if (t3.joinable())
+        t3.join();
+    if (t2.joinable())
+        t2.join();
     uploaderStopFlag.store(true, std::memory_order_release);
-    if (p4.joinable())
-        p4.join();
+    if (t4.joinable())
+        t4.join();
     failure.rethrow();
 }
 
@@ -114,7 +116,7 @@ void BinanceDataSink::rethrowIfFailed() const {
 
 void BinanceDataSink::updateSubscriptions(
     const std::string &action,
-    Market market,
+    const Market market,
     const std::string &pair
 ) {
     streamSrv->updateSubscriptions(action, market, pair);
@@ -125,8 +127,8 @@ std::string BinanceDataSink::status() const {
     std::uint64_t bytes = 0;
     std::uint64_t overruns = 0;
     std::string laneStats = "[";
-    for (std::size_t i = 0; i < channels.size(); ++i)
-        if (const auto &channel = channels[i]) {
+    for (std::size_t i = 0; i < srbs.size(); ++i)
+        if (const auto &channel = srbs[i]) {
             received += dataCollector->received[i].load(std::memory_order_relaxed);
             bytes += dataCollector->receivedBytes[i].load(std::memory_order_relaxed);
             overruns += streamSrv->overruns[i].load(std::memory_order_relaxed);

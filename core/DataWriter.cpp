@@ -63,7 +63,7 @@ DataWriter::DataWriter(
 )
     : cfg(cfg) {
     if (cfg.saveTarget == SaveTargetEnum::Backblaze)
-        client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtime.caFile);
+        s3Client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile);
 }
 void DataWriter::saveData(
     std::string_view data,
@@ -89,7 +89,7 @@ void DataWriter::writeToJson(
     const std::string &dir,
     const std::string &fName
 ) {
-    ArchiveOutput file(dir, fName, false, cfg.runtime.spoolBudget);
+    ArchiveOutput file(dir, fName, false, cfg.runtimeCfg.spoolBudget);
     file.write(data);
     file.finish();
 }
@@ -98,7 +98,7 @@ void DataWriter::writeToZip(
     const std::string &dir,
     const std::string &fName
 ) {
-    ArchiveOutput archive(dir, fName, true, cfg.runtime.spoolBudget);
+    ArchiveOutput archive(dir, fName, true, cfg.runtimeCfg.spoolBudget);
     archive.write(data);
     archive.finish();
 }
@@ -107,7 +107,7 @@ void DataWriter::sendZippedJson(
     const std::string &dir,
     const std::string &fName
 ) {
-    if (!client)
+    if (!s3Client)
         throw std::logic_error("Backblaze client is not configured");
     if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
         throw std::invalid_argument("Invalid archive filename");
@@ -122,15 +122,15 @@ void DataWriter::sendZippedJson(
     constexpr int maxRetries = 5;
     for (int attempt = 1; attempt <= maxRetries; ++attempt) {
         try {
-            client->uploadPayload(payload, fName + ".zip");
+            s3Client->uploadPayload(payload, fName + ".zip");
             return;
         } catch (const std::exception &) {
             logMessage("Upload failed, attempt " + std::to_string(attempt) + '/' + std::to_string(maxRetries), LogLevel::Warning, "_data_writer");
             if (attempt < maxRetries)
-                std::this_thread::sleep_for(std::chrono::seconds(cfg.runtime.retryDelaySeconds));
+                std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
         }
     }
-    ArchiveOutput archive(dir, fName, false, cfg.runtime.spoolBudget, ".zip");
+    ArchiveOutput archive(dir, fName, false, cfg.runtimeCfg.spoolBudget, ".zip");
     archive.write(payload);
     archive.finish();
     logMessage("Upload retries exhausted; ZIP saved for EmergencySender", LogLevel::Warning, "_data_writer");
@@ -139,7 +139,7 @@ bool DataWriter::uploadExistingFile(
     const std::filesystem::path &filePath,
     const std::atomic<bool> *stopFlag
 ) {
-    S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtime.caFile, stopFlag);
+    S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile, stopFlag);
     for (int attempt = 1; attempt <= 5; ++attempt) {
         if (stopFlag && stopFlag->load(std::memory_order_acquire))
             return false;
@@ -150,15 +150,15 @@ bool DataWriter::uploadExistingFile(
             logMessage("Archive upload failed, attempt " + std::to_string(attempt) + "/5; local ZIP retained", LogLevel::Warning, "_data_writer");
             if (attempt < 5) {
                 if (stopFlag)
-                    sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.runtime.retryDelaySeconds));
+                    sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
                 else
-                    std::this_thread::sleep_for(std::chrono::seconds(cfg.runtime.retryDelaySeconds));
+                    std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
             }
         }
     }
     return false;
 }
 void DataWriter::stop() {
-    if (client)
-        client->stop();
+    if (s3Client)
+        s3Client->stop();
 }

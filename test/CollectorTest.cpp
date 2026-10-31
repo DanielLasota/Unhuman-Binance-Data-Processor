@@ -13,20 +13,20 @@ DataSinkCfg collectorConfig() {
     cfg.instruments.usdMFutures = {"btcusdt"};
     cfg.instruments.coinMFutures = {"btcusd_perp"};
     cfg.saveTarget = SaveTargetEnum::ListenOnlyForTestPurposes;
-    cfg.runtime.pinThreads = false;
-    cfg.runtime.maxMessageBytes = 2048;
-    cfg.runtime.srbCapacityBytes = 65536;
+    cfg.runtimeCfg.pinThreads = false;
+    cfg.runtimeCfg.maxMessageBytes = 2048;
+    cfg.runtimeCfg.srbCapacityBytes = 65536;
     return cfg;
 }
 
-Channels makeChannels(
+Srbs makeChannels(
     const DataSinkCfg &cfg
 ) {
-    Channels channels;
-    for (auto market : cfg.instruments.getMarkets())
-        for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-            channels[apChannelIdx(market, streamType)] = std::make_unique<SharedRingBuffer>(cfg.runtime.srbCapacityBytes, cfg.runtime.maxMessageBytes);
-    return channels;
+    Srbs srbs;
+    for (const auto m : cfg.instruments.getMarkets())
+        for (const auto st : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
+            srbs[apSrbIdx(m, st)] = std::make_unique<SharedRingBuffer>(cfg.runtimeCfg.srbCapacityBytes, cfg.runtimeCfg.maxMessageBytes);
+    return srbs;
 }
 
 std::string payload(

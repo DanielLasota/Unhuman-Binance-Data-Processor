@@ -6,19 +6,19 @@ DataCollector::DataCollector(
     const DataSinkCfg &cfg,
     QueueFlagsPool &queueFlagsPool,
     std::atomic<bool> &stopFlag,
-    Channels &channels,
+    Srbs &srbs,
     FailureState &failure,
     std::function<void(std::string_view)> observer
 )
     : cfg(cfg),
       queueFlagsPool(queueFlagsPool),
       stopFlag(stopFlag),
-      channels(channels),
+      channels(srbs),
       failure(failure),
       observer(std::move(observer)) {
     for (auto market : cfg.instruments.getMarkets()) {
-        for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
-            auto &lane = lanes[apChannelIdx(market, streamType)];
+        for (const auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
+            auto &lane = lanes[apSrbIdx(market, streamType)];
             lane.ap = AssetParams{market, streamType, cfg.instruments.getPairs(market), {}};
             auto pairsN = static_cast<int>(lane.ap.pairs.size());
             if (streamType == StreamType::TradeStream)
@@ -100,7 +100,7 @@ void DataCollector::process(
     receivedBytes[i].fetch_add(message.msg.size(), std::memory_order_relaxed);
     if (header.generation < lane.minimumGeneration)
         return;
-    auto document = parser.parse(message.msg).value();
+    const auto document = parser.parse(message.msg).value();
     std::string_view stream = document["stream"].get_string();
     auto separator = stream.find('@');
     if (separator == std::string_view::npos)
@@ -140,7 +140,7 @@ void DataCollector::process(
 
 void DataCollector::archiveLoop() {
     try {
-        pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
+        pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
         ArchiveSegmentStore store(cfg);
         for (;;) {
             ArchiveMessage message;
@@ -175,9 +175,9 @@ void DataCollector::archiveLoop() {
 void DataCollector::run() {
     std::thread archThread;
     try {
-        pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
+        pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
         Message message;
-        message.msg.reserve(cfg.runtime.maxMessageBytes);
+        message.msg.reserve(cfg.runtimeCfg.maxMessageBytes);
         archThread = std::thread([this] {
             archiveLoop();
         });

@@ -15,7 +15,7 @@ Client::Client(
       generation(generation),
       clientToCollectorSrb(clientToCollectorSrb),
       runtime(runtime) {
-    auto &overrideUrl = runtime.streamUrls[apChannelIdx(ap.market, ap.streamType)];
+    auto &overrideUrl = runtime.streamUrls[apSrbIdx(ap.market, ap.streamType)];
     url = overrideUrl.empty() ? URLFactory::getStreamUrl(ap) : overrideUrl;
 }
 void Client::run() {

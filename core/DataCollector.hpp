@@ -13,7 +13,7 @@
 #include <mutex>
 #include <thread>
 
-using Channels = std::array<std::unique_ptr<SharedRingBuffer>, 6>;
+using Srbs = std::array<std::unique_ptr<SharedRingBuffer>, 6>;
 
 class DataCollector {
 public:
@@ -21,7 +21,7 @@ public:
         const DataSinkCfg &cfg,
         QueueFlagsPool &queueFlagsPool,
         std::atomic<bool> &stopFlag,
-        Channels &channels,
+        Srbs &srbs,
         FailureState &failure,
         std::function<void(std::string_view)> observer = {}
     );
@@ -53,7 +53,7 @@ private:
     DataSinkCfg cfg;
     QueueFlagsPool &queueFlagsPool;
     std::atomic<bool> &stopFlag;
-    Channels &channels;
+    Srbs &channels;
     FailureState &failure;
     std::array<Lane, 6> lanes;
     std::deque<ArchiveMessage> archive;

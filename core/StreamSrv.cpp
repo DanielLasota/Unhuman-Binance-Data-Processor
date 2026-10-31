@@ -3,28 +3,29 @@
 #include <fstream>
 #include <algorithm>
 #include <cctype>
+#include <utility>
 
 
 StreamService::StreamService(
-    const DataSinkCfg &cfg,
+    DataSinkCfg cfg,
     QueueFlagsPool &queueFlagsPool,
     std::atomic<bool> &stopFlag,
-    Channels &channels,
+    Srbs &srbs,
     FailureState &failure
 )
-    : cfg(cfg),
+    : cfg(std::move(cfg)),
       queueFlagsPool(queueFlagsPool),
       stopFlag(stopFlag),
-      channels(channels),
+      srbs(srbs),
       failure(failure) {
 }
 
 void StreamService::run() {
     try {
-        pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
-        for (const auto market : cfg.instruments.getMarkets()) {
-            for (const auto streamType : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
-                AssetParams ap{market, streamType, cfg.instruments.getPairs(market), {}};
+        pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
+        for (const auto m : cfg.instruments.getMarkets()) {
+            for (const auto st : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
+                AssetParams ap{m, st, cfg.instruments.getPairs(m), {}};
                 tasks.emplace_back([this, ap] {
                     streamLoop(ap);
                 });
@@ -37,16 +38,16 @@ void StreamService::run() {
     for (auto &task : tasks)
         if (task.joinable())
             task.join();
-    for (auto &channel : channels)
-        if (channel)
-            channel->producerDone.store(true, std::memory_order_release);
+    for (auto &srb : srbs)
+        if (srb)
+            srb->producerDone.store(true, std::memory_order_release);
 }
 
 void StreamService::streamLoop(
     AssetParams ap
 ) {
-    auto i = apChannelIdx(ap.market, ap.streamType);
-    auto &srb = *channels[i];
+    auto i = apSrbIdx(ap.market, ap.streamType);
+    auto &srb = *srbs[i];
     auto &qFlags = queueFlagsPool.getFlags(ap.market, ap.streamType);
     std::unique_ptr<Client> oldClient;
     std::unique_ptr<Client> newClient;
@@ -65,7 +66,7 @@ void StreamService::streamLoop(
         out << "{\"rxEpochNs\":" << epochNs() << ",\"generation\":" << generation << ",\"event\":" << jsonQuote(reason) << "}\n";
     };
     try {
-        pinThread(cfg.runtime.ingressCpus[i], cfg.runtime.pinThreads);
+        pinThread(cfg.runtimeCfg.clientsCpus[i], cfg.runtimeCfg.pinThreads);
         auto nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
         auto overlapDeadline = nextRotation;
         while (!stopFlag.load(std::memory_order_acquire)) {
@@ -110,7 +111,7 @@ void StreamService::streamLoop(
                     if (++generation == 0)
                         throw BufferOverrun("Connection generation exhausted");
                     control(RecordKind::Reconnect, generation, cid);
-                    oldClient = std::make_unique<Client>(ap, cid, srb, generation, cfg.runtime);
+                    oldClient = std::make_unique<Client>(ap, cid, srb, generation, cfg.runtimeCfg);
                     oldClient->run();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
@@ -139,11 +140,11 @@ void StreamService::streamLoop(
                     isWsOverlapping.store(true, std::memory_order_release);
                     if (++generation == 0)
                         throw BufferOverrun("Connection generation exhausted");
-                    newClient = std::make_unique<Client>(ap, !oldClient->cid, srb, generation, cfg.runtime);
+                    newClient = std::make_unique<Client>(ap, !oldClient->cid, srb, generation, cfg.runtimeCfg);
                     newClient->run();
                     control(RecordKind::BeginOverlap, generation, newClient->cid);
                     qFlags.setSwitchingWsMode.store(generation, std::memory_order_release);
-                    overlapDeadline = now + std::chrono::seconds(cfg.runtime.overlapTimeoutSeconds);
+                    overlapDeadline = now + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
                 }
                 if (!progress)
                     std::this_thread::sleep_for(std::chrono::microseconds(100));
@@ -161,7 +162,7 @@ void StreamService::streamLoop(
                     }
                     oldClient.reset();
                 }
-                sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.runtime.retryDelaySeconds));
+                sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
             }
         }
         for (auto *client : {oldClient.get(), newClient.get()})
@@ -203,12 +204,12 @@ void StreamService::updateSubscriptions(
     });
     const std::lock_guard lock(subscriptionMutex);
     for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
-        auto i = apChannelIdx(market, streamType);
-        if (!channels[i])
+        auto i = apSrbIdx(market, streamType);
+        if (!srbs[i])
             throw std::invalid_argument("Market is not configured");
         if (subscriptions[i].size() >= 64)
             throw std::runtime_error("Subscription command queue is full");
     }
     for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-        subscriptions[apChannelIdx(market, streamType)].push_back({action, normalized});
+        subscriptions[apSrbIdx(market, streamType)].push_back({action, normalized});
 }

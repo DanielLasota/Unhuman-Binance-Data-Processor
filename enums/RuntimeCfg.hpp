@@ -20,7 +20,7 @@ struct RuntimeCfg {
     bool pinThreads = true;
     bool snapshots = true;
     int downstreamCpu = 0;
-    std::array<int, 6> ingressCpus{1, 2, 3, 4, 5, 6};
+    std::array<int, 6> clientsCpus{2, 4, 6, 8, 10, 12};
     std::array<std::string, 6> streamUrls{};
     std::array<std::string, 3> snapshotUrls{};
     std::string caFile;

@@ -1,5 +1,23 @@
 # Project state
 
+## Map synchronized with current identifiers and CPU defaults - 2026-10-31
+
+Updated MAP.md for `apSrbIdx`, `Srbs`, `DataSinkCfg::runtimeCfg` and `RuntimeCfg::clientsCpus`, including the unchanged JSON keys and current default logical CPU IDs 2, 4, 6, 8, 10 and 12. Documented the available-CPU requirement when pinning is enabled. This documentation update does not change runtime behavior.
+
+Validation: checked the map against the current source and ran `git diff --check`. The preceding review passed all 50 CTest entries in both native Debug and Release profiles; no tests were rerun for this documentation-only update.
+
+## Spool budget initialized by EmergencySender - 2026-10-30
+
+Moved shared spool-budget creation from BinanceDataSink into EmergencySender. Its constructor now accepts a mutable DataSinkCfg, initializes a missing budget and shares it with its own configuration copy while retaining an existing budget. The sink constructs EmergencySender before the collector and snapshot service so their configuration copies use the same counter. Archive/recovery test runners now initialize their budgets through EmergencySender too. Preserved the user's runtimeCfg, thread-name and other in-progress changes; Python was read but not modified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. RuntimeTest, ArchiveUploadTest and IntegrationTest passed in both profiles, covering fallback ZIPs, startup spool accounting, budget exhaustion, recovery, snapshots and the complete local sink. EmergencySender formatting and `git diff --check` passed. No live cloud traffic or benchmark run was needed for this ownership change.
+
+## ClientBenchmark included in All CTest - 2026-10-30
+
+Registered `ClientBenchmark` in CTest using the existing `RuntimeTest --benchmark-client` command. CLion's existing `All CTest` suite now includes it. The test has a 600-second timeout and `RUN_SERIAL` enabled to avoid concurrent CTest workloads during its approximately 6.2 GiB allocation and timing. No benchmark implementation or Python changes were needed.
+
+Validation: native Intel Debug and Release builds succeeded; both generated CTest suites contain 50 entries with the expected benchmark command, timeout and serial property. The new CTest entry passed in Debug (22.57 seconds) and Release (22.98 seconds). These are complete test durations, not measured message throughput. An initial Release configure encountered a transient Ninja recompaction permission error; rerunning succeeded. Other test entries were not rerun for this registration-only change. `git diff --check` passed; the live CLion GUI was not exercised.
+
 ## CLion ClientBenchmark run configuration - 2026-10-29
 
 Added a shared `ClientBenchmark` CMake application run configuration alongside the existing application configuration. It selects Release, builds RuntimeTest before launch and passes `--benchmark-client`. Validated XML, target/profile/argument mapping and git diff --check. No CMake or C++ changes were required for this configuration addition; the benchmark was already validated in both profiles as recorded below. The live CLion GUI was not exercised.

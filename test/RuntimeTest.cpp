@@ -81,7 +81,7 @@ void checkEnvFile() {
     writeFile(configPath, config("\"saveTarget\":\"json\""));
     cfg = DataSinkCfg::fromFile(configPath.string());
     assert(cfg.saveTarget == SaveTargetEnum::Json && !cfg.blobConnParams);
-    assert(cfg.runtime.srbCapacityBytes == 16 * 1024 * 1024);
+    assert(cfg.runtimeCfg.srbCapacityBytes == 16 * 1024 * 1024);
     for (const auto key : {"slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"}) {
         writeFile(configPath, config("\"runtime\":{" + jsonQuote(key) + ":1}"));
         expectRejected();
@@ -92,7 +92,7 @@ void checkEnvFile() {
     }
     writeFile(configPath, config("\"runtime\":{\"srbCapacityBytes\":128,\"maxMessageBytes\":32}"));
     cfg = DataSinkCfg::fromFile(configPath.string());
-    assert(cfg.runtime.srbCapacityBytes == 128 && cfg.runtime.maxMessageBytes == 32);
+    assert(cfg.runtimeCfg.srbCapacityBytes == 128 && cfg.runtimeCfg.maxMessageBytes == 32);
     assert(cfg.prettyPrint().find("srbCapacityBytes=128") != std::string::npos);
     assert(cfg.prettyPrint().find("slabCount") == std::string::npos);
     std::filesystem::remove_all(dir);
@@ -131,8 +131,8 @@ int main(
         if (argc >= 3 && (std::string_view(argv[1]) == "--archive-backblaze" || std::string_view(argv[1]) == "--snapshot-backblaze" || std::string_view(argv[1]) == "--send-zipped" || std::string_view(argv[1]) == "--emergency")) {
             auto cfg = DataSinkCfg::fromFile(argv[2]);
             auto dir = std::filesystem::path(cfg.savePath) / "spool";
-            cfg.runtime.spoolBudget = std::make_shared<SpoolBudget>(dir, cfg.runtime.maxSpoolBytes);
             std::atomic<bool> stopFlag{false};
+            EmergencySender sender(cfg, stopFlag, cfg.runtimeCfg.retryIntervalSeconds);
             if (std::string_view(argv[1]) == "--archive-backblaze") {
                 const bool rotate = argc == 4 && std::string_view(argv[3]) == "rotate";
                 if (rotate)
@@ -169,7 +169,6 @@ int main(
                 DataWriter writer(cfg);
                 writer.sendZippedJson(data, dir.string(), std::filesystem::path(argv[3]).stem().string());
             } else if (std::string_view(argv[1]) == "--emergency" && argc == 4) {
-                EmergencySender sender(cfg, stopFlag, cfg.runtime.retryIntervalSeconds);
                 std::jthread stopper([&] {
                     std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(argv[3])));
                     stopFlag.store(true, std::memory_order_release);
@@ -191,8 +190,7 @@ int main(
             DataSinkCfg cfg;
             cfg.saveTarget = SaveTargetEnum::Backblaze;
             cfg.savePath = argv[2];
-            cfg.runtime.retryDelaySeconds = 0;
-            cfg.runtime.spoolBudget = std::make_shared<SpoolBudget>(std::filesystem::path(cfg.savePath) / "spool", cfg.runtime.maxSpoolBytes);
+            cfg.runtimeCfg.retryDelaySeconds = 0;
             cfg.blobConnParams.emplace();
             cfg.blobConnParams->backblazeAccessKeyId = "fixture-key";
             cfg.blobConnParams->backblazeSecretAccessKey = "fixture-secret";

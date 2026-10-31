@@ -10,10 +10,10 @@
 class StreamService {
 public:
     StreamService(
-        const DataSinkCfg &cfg,
+        DataSinkCfg cfg,
         QueueFlagsPool &queueFlagsPool,
         std::atomic<bool> &stopFlag,
-        Channels &channels,
+        Srbs &srbs,
         FailureState &failure
     );
     void run();
@@ -33,7 +33,7 @@ private:
     DataSinkCfg cfg;
     QueueFlagsPool &queueFlagsPool;
     std::atomic<bool> &stopFlag;
-    Channels &channels;
+    Srbs &srbs;
     FailureState &failure;
     std::mutex overlapLock;
     std::atomic<bool> isWsOverlapping{false};

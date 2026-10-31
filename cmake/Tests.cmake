@@ -99,6 +99,9 @@ target_link_libraries(RuntimeTest PRIVATE
 add_test(NAME RuntimeTest COMMAND RuntimeTest)
 set_tests_properties(RuntimeTest PROPERTIES TIMEOUT 90)
 
+add_test(NAME ClientBenchmark COMMAND RuntimeTest --benchmark-client)
+set_tests_properties(ClientBenchmark PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
+
 # -----------------------------------------------------------------------------
 # Integration
 # -----------------------------------------------------------------------------

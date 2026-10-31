@@ -22,8 +22,8 @@ std::uint64_t SnapshotSrv::calcNextSnapshotTime() const {
 }
 
 void SnapshotSrv::run() {
-    pinThread(cfg.runtime.downstreamCpu, cfg.runtime.pinThreads);
-    if (!cfg.runtime.snapshots || (cfg.saveTarget == SaveTargetEnum::ListenOnlyForTestPurposes && !globalQueue))
+    pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
+    if (!cfg.runtimeCfg.snapshots || (cfg.saveTarget == SaveTargetEnum::ListenOnlyForTestPurposes && !globalQueue))
         return;
     auto nextSnapshotTime = calcNextSnapshotTime();
     while (!stopFlag.load(std::memory_order_acquire)) {
@@ -41,13 +41,13 @@ void SnapshotSrv::run() {
 std::string SnapshotSrv::requestSnapshotWithTimestamps(
     const AssetParams &ap
 ) {
-    auto url = cfg.runtime.snapshotUrls[static_cast<std::size_t>(ap.market) - 1];
+    auto url = cfg.runtimeCfg.snapshotUrls[static_cast<std::size_t>(ap.market) - 1];
     if (url.empty())
         url = URLFactory::getDifferenceDepthSnapshotUrl(ap);
     else
         url += (url.find('?') == std::string::npos ? "?symbol=" : "&symbol=") + urlEncode(ap.pairs.at(0));
     auto requestTs = roundEpochNsToMs(epochNs());
-    auto resp = httpRequest(url, "GET", {}, {}, cfg.runtime.caFile, 10, {}, {}, &stopFlag);
+    auto resp = httpRequest(url, "GET", {}, {}, cfg.runtimeCfg.caFile, 10, {}, {}, &stopFlag);
     auto recvTs = roundEpochNsToMs(epochNs());
     simdjson::dom::parser parser;
     auto document = parser.parse(resp.body).value();

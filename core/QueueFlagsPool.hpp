@@ -7,9 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 
-inline std::size_t apChannelIdx(
+inline std::size_t apSrbIdx(
     Market market,
-    StreamType streamType
+    const StreamType streamType
 ) {
     if (market < Market::Spot || market > Market::CoinMFutures || (streamType != StreamType::TradeStream && streamType != StreamType::DifferenceDepthStream))
         throw std::invalid_argument("Invalid stream lane");
@@ -32,7 +32,7 @@ public:
         Market market,
         StreamType streamType
     ) {
-        return flags[apChannelIdx(market, streamType)];
+        return flags[apSrbIdx(market, streamType)];
     }
 
 private:

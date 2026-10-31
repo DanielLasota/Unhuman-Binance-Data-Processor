@@ -16,9 +16,9 @@ struct DataSinkCfg {
     std::optional<BlobConnParams> blobConnParams{};
     std::string savePath = "../dump/";
     bool showLogo = true;
-    RuntimeCfg runtime{};
+    RuntimeCfg runtimeCfg{};
 
     void validate();
-    std::string prettyPrint() const;
+    [[nodiscard]] std::string prettyPrint() const;
     static DataSinkCfg fromFile(const std::string &path);
 };

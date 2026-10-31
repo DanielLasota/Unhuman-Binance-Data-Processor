@@ -22,7 +22,7 @@ void ArchiveSegmentStore::append(
     rotate();
     Key key{market, streamType, std::string(pair)};
     auto &segment = buffers[key];
-    if (segment.records && (segment.bytes + bytes > cfg.runtime.archiveSegmentBytes || segment.records >= cfg.runtime.archiveSegmentRecords))
+    if (segment.records && (segment.bytes + bytes > cfg.runtimeCfg.archiveSegmentBytes || segment.records >= cfg.runtimeCfg.archiveSegmentRecords))
         closeSegment(segment);
     if (!segment.records) {
         auto fileName = getBaseOfBlobFileName(AssetParams{market, streamType, {std::get<2>(key)}, {}});
@@ -31,7 +31,7 @@ void ArchiveSegmentStore::append(
         if (cfg.saveTarget == SaveTargetEnum::Backblaze)
             segment.data = "[";
         else {
-            segment.output = std::make_unique<ArchiveOutput>(cfg.savePath, fileName, cfg.saveTarget != SaveTargetEnum::Json, cfg.runtime.spoolBudget);
+            segment.output = std::make_unique<ArchiveOutput>(cfg.savePath, fileName, cfg.saveTarget != SaveTargetEnum::Json, cfg.runtimeCfg.spoolBudget);
             segment.output->write("[");
         }
         segment.fileName = fileName;

@@ -16,7 +16,7 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `core/WebSocket.*` | Custom HTTP upgrade and RFC 6455 parser, fragmentation, UTF-8, ping/pong, masking, close |
 | `core/Network.*` | curl TCP/TLS connect-only adapter, HTTP, crypto and SigV4 transport |
 | `core/SharedRingBuffer.*` | One SPSC byte ring, native record header, masked indices, release/acquire publication and owned receive string |
-| `core/QueueFlagsPool.hpp` | Per-lane atomic generation requests/acknowledgements; `apChannelIdx(market, streamType)` maps market/stream pairs to channel indices 0–5 / `queue_flags_pool.py` |
+| `core/QueueFlagsPool.hpp` | Per-lane atomic generation requests/acknowledgements; `apSrbIdx(market, streamType)` maps market/stream pairs to SRB indices 0–5 / `queue_flags_pool.py` |
 | `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates; accepted borrowed views / `trade_queue.py`, `difference_depth_queue.py` |
 | `core/QueuedMessage.hpp` | Borrowed raw JSON plus compatible receive timestamp |
 | `core/DataCollector.*` | One-record round-robin polling, existing TQ/DDQ APIs, owning archive deque and separate writer / `data_collector.py` |
@@ -26,7 +26,7 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `core/SpoolBudget.hpp` | Shared disk reservations for emergency ZIPs and release after recovery upload |
 | `cloud_storage_clients/S3Client.*` | Backblaze endpoint, signed PUT, bounded multipart and abort |
 | `core/SnapshotSrv.*` | Periodic snapshots, midnight alignment and `_rq`/`_rc` / `snapshot_srv.py` |
-| `core/EmergencySender.*` | ZIP spool upload/retry, deletion after success and restart recovery / `emergency_sender.py` |
+| `core/EmergencySender.*` | Shared spool-budget initialization, ZIP spool upload/retry, deletion after success and restart recovery / `emergency_sender.py` |
 | `core/URLFactory.*`, `core/Logo.hpp` | Original URLs and banner |
 | `enums/` | Original enums/configuration names plus `RuntimeCfg` and JSON loader |
 | `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
@@ -45,11 +45,13 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 
 ## Ownership and API
 
-Lane indices 0–2 are Spot/USD-M/COIN-M trades; 3–5 are their depth feeds. Default ingress logical CPU IDs are 1–6; application-owned downstream threads and the `run` caller use CPU 0. Unconfigured markets allocate no channels.
+Lane indices 0–2 are Spot/USD-M/COIN-M trades; 3–5 are their depth feeds. `Srbs` is the six-entry array of owned SharedRingBuffer instances. Default ingress logical CPU IDs in `RuntimeCfg::clientsCpus` are 2, 4, 6, 8, 10 and 12 in lane order; application-owned downstream threads and the `run` caller use CPU 0. Unconfigured markets allocate no rings. With thread pinning enabled, every configured lane's CPU ID must be available or startup fails. JSON `runtime.ingressCpus` overrides this mapping; `runtime.pinThreads=false` disables pinning.
 
 Every ingress byte ring has one producer and one collector consumer. Old/new sockets share that producer and ring. The collector copies out one record, runs TQ/DDQ and immediately materializes accepted results through getNowait before reusing its receive string. An owning std::deque, mutex and condition variable connect it to the archive worker; I/O and observers run outside the mutex. There are no batches or recycle/completion queues. The collector busy-polls; the archive deque is intentionally unbounded in v1. See IMPLEMENTATION.md for memory and shutdown contracts.
 
 `BinanceDataSink(cfg).run()` starts threads and returns. `requestStop()` signals; `stop()` joins workers and propagates the first failure. `status()` reports aggregate and lane counters. `launchDataSink` returns an owning `unique_ptr`.
+
+For Backblaze, the sink constructs EmergencySender before the collector and snapshot service. EmergencySender accepts a mutable configuration, creates its shared spool budget when absent and stores the same pointer in its own configuration copy. Later writers copy that initialized configuration, so fallback reservations and recovery releases use one counter. An existing budget is retained.
 
 The sink constructor logs the optional logo and `DataSinkCfg::prettyPrint()` before worker startup. The printed effective configuration includes instruments, timing, save settings and runtime limits; blob parameters are omitted and endpoint overrides are masked. `Client::run/close` log market/stream Starting/Closing; `StreamService` logs rotation start and success only after the matching collector acknowledgement and old-client close. All production console messages use `logMessage`; INFO goes to stdout, WARNING/ERROR to stderr. The service label identifies the caller's role in this single-process implementation; the ID is the actual process ID. Multiline records share one prefix and one mutex-protected write. Continuity JSONL records retain their existing schema.
 
@@ -77,6 +79,6 @@ The root `.clang-format` applies to C++ sources and `.hpp` headers. Indentation 
 
 One Intel C/C++ toolchain and one application target, with Debug and Release profiles. `BUILD_TESTING=ON` adds `URLFactoryTest`, `RuntimeTest`, `TradeQueueTest`, `DifferenceDepthQueueTest` and two Python CTest entries (ArchiveUploadTest and IntegrationTest). IntegrationTest invokes the timed sink runner in RuntimeTest, not the no-argument application. The 45 queue cases are individually registered as `TestTradeQueue::test_*` and `TestDifferenceDepthQueue::test_*`; CTest dependencies preserve source order even with parallel scheduling. Each queue executable also runs its full ordered suite without arguments, or one original method name supplied as its argument. Assertions stay active in Release. The CLion application runs from `bin/` without arguments; `Main.cpp` selects the configuration path. CLI output remains `build/cli`. Linux branches were not built in this Windows session.
 
-The transport configuration uses `runtime.srbCapacityBytes` (default 16 MiB per lane) and `maxMessageBytes`. Removed slab/batch/drain settings fail loading. Receive/byte counters now report consumed stream messages from the collector; accepted counts archive-deque admission, and no slab high-water field is reported.
+The C++ configuration member is `DataSinkCfg::runtimeCfg`; JSON retains the `runtime` object and the `ingressCpus` key mapped to `RuntimeCfg::clientsCpus`. The transport configuration uses JSON `runtime.srbCapacityBytes` (default 16 MiB per lane) and `maxMessageBytes`. Removed slab/batch/drain settings fail loading. Receive/byte counters now report consumed stream messages from the collector; accepted counts archive-deque admission, and no slab high-water field is reported.
 
-`RuntimeTest --benchmark-client` is an opt-in C++ benchmark outside CTest. It prepares 10 million unique 224-byte JSON trade payloads and their WebSocket frames, performs a 100,000-message warmup, then measures three runs with a 4 GiB SRB and no concurrent consumer. The test-only `ClientBenchmark` friend reads SRB publication position once per poll to detect the final successful put without instrumenting production message handling. Full payload/order/header/count verification happens after timing. See IMPLEMENTATION.md for scope, memory requirements and invocation.
+`RuntimeTest --benchmark-client` is registered in CTest as `ClientBenchmark`, so CLion's `All CTest` includes it. It has a 600-second timeout and runs without other concurrent CTest entries. It prepares 10 million unique 224-byte JSON trade payloads and their WebSocket frames, performs a 100,000-message warmup, then measures three runs with a 4 GiB SRB and no concurrent consumer. The test-only `ClientBenchmark` friend reads SRB publication position once per poll to detect the final successful put without instrumenting production message handling. Full payload/order/header/count verification happens after timing. See IMPLEMENTATION.md for scope, memory requirements and invocation.

@@ -15,7 +15,7 @@ class BinanceDataSink {
 public:
     explicit BinanceDataSink(
         const DataSinkCfg &cfg,
-        std::function<void(std::string_view)> observer = {}
+        const std::function<void(std::string_view)>& observer = {}
     );
     ~BinanceDataSink();
 
@@ -36,16 +36,16 @@ private:
     std::atomic<bool> stopFlag{false};
     std::atomic<bool> uploaderStopFlag{false};
     QueueFlagsPool qfp;
-    Channels channels;
+    Srbs srbs;
     FailureState failure;
     std::unique_ptr<DataCollector> dataCollector;
     std::unique_ptr<StreamService> streamSrv;
     std::unique_ptr<SnapshotSrv> snapshotSrv;
     std::unique_ptr<EmergencySender> emergencySender;
-    std::thread p1;
-    std::thread p2;
-    std::thread p3;
-    std::thread p4;
+    std::thread t1;
+    std::thread t2;
+    std::thread t3;
+    std::thread t4;
     mutable std::mutex lifecycle;
     std::atomic<bool> started{false};
 };

@@ -62,5 +62,5 @@ public:
 
 private:
     DataSinkCfg cfg;
-    std::unique_ptr<S3Client> client;
+    std::unique_ptr<S3Client> s3Client;
 };

@@ -107,21 +107,21 @@ std::string DataSinkCfg::prettyPrint() const {
            << "    savePath=" << jsonQuote(savePath) << ",\n"
            << "    showLogo=" << showLogo << ",\n"
            << "    runtime=RuntimeCfg(\n";
-    output << "        srbCapacityBytes=" << runtime.srbCapacityBytes << ",\n";
-    output << "        maxMessageBytes=" << runtime.maxMessageBytes << ",\n";
-    output << "        archiveSegmentBytes=" << runtime.archiveSegmentBytes << ",\n";
-    output << "        archiveSegmentRecords=" << runtime.archiveSegmentRecords << ",\n";
-    output << "        maxSpoolBytes=" << runtime.maxSpoolBytes << ",\n";
-    output << "        overlapTimeoutSeconds=" << runtime.overlapTimeoutSeconds << ",\n";
-    output << "        connectTimeoutSeconds=" << runtime.connectTimeoutSeconds << ",\n";
-    output << "        retryDelaySeconds=" << runtime.retryDelaySeconds << ",\n";
-    output << "        retryIntervalSeconds=" << runtime.retryIntervalSeconds << ",\n";
-    output << "        pinThreads=" << runtime.pinThreads << ",\n";
-    output << "        snapshots=" << runtime.snapshots << ",\n";
-    output << "        downstreamCpu=" << runtime.downstreamCpu << ",\n";
+    output << "        srbCapacityBytes=" << runtimeCfg.srbCapacityBytes << ",\n";
+    output << "        maxMessageBytes=" << runtimeCfg.maxMessageBytes << ",\n";
+    output << "        archiveSegmentBytes=" << runtimeCfg.archiveSegmentBytes << ",\n";
+    output << "        archiveSegmentRecords=" << runtimeCfg.archiveSegmentRecords << ",\n";
+    output << "        maxSpoolBytes=" << runtimeCfg.maxSpoolBytes << ",\n";
+    output << "        overlapTimeoutSeconds=" << runtimeCfg.overlapTimeoutSeconds << ",\n";
+    output << "        connectTimeoutSeconds=" << runtimeCfg.connectTimeoutSeconds << ",\n";
+    output << "        retryDelaySeconds=" << runtimeCfg.retryDelaySeconds << ",\n";
+    output << "        retryIntervalSeconds=" << runtimeCfg.retryIntervalSeconds << ",\n";
+    output << "        pinThreads=" << runtimeCfg.pinThreads << ",\n";
+    output << "        snapshots=" << runtimeCfg.snapshots << ",\n";
+    output << "        downstreamCpu=" << runtimeCfg.downstreamCpu << ",\n";
     output << "        ingressCpus=[";
-    for (std::size_t i = 0; i < runtime.ingressCpus.size(); ++i)
-        output << (i ? ", " : "") << runtime.ingressCpus[i];
+    for (std::size_t i = 0; i < runtimeCfg.clientsCpus.size(); ++i)
+        output << (i ? ", " : "") << runtimeCfg.clientsCpus[i];
     output << "],\n";
     const auto writeUrls = [&](std::string_view name, const auto &urls) {
         output << "        " << name << "=[";
@@ -129,9 +129,9 @@ std::string DataSinkCfg::prettyPrint() const {
             output << (i ? ", " : "") << (urls[i].empty() ? "\"default\"" : "\"<configured>\"");
         output << "],\n";
     };
-    writeUrls("streamUrls", runtime.streamUrls);
-    writeUrls("snapshotUrls", runtime.snapshotUrls);
-    output << "        caFile=" << jsonQuote(runtime.caFile) << "\n    )\n)";
+    writeUrls("streamUrls", runtimeCfg.streamUrls);
+    writeUrls("snapshotUrls", runtimeCfg.snapshotUrls);
+    output << "        caFile=" << jsonQuote(runtimeCfg.caFile) << "\n    )\n)";
     return output.str();
 }
 
@@ -157,9 +157,9 @@ void DataSinkCfg::validate() {
     }
     if (time.fileDurationSeconds <= 0 || time.snapshotIntervalSeconds <= 0 || time.wsLifetimeSeconds <= 0)
         throw std::invalid_argument("Time intervals must be positive");
-    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtime.overlapTimeoutSeconds + runtime.connectTimeoutSeconds >= 86400)
+    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtimeCfg.overlapTimeoutSeconds + runtimeCfg.connectTimeoutSeconds >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
-    if (!std::has_single_bit(runtime.srbCapacityBytes) || runtime.srbCapacityBytes <= sizeof(MessageHeader) || runtime.maxMessageBytes == 0 || runtime.maxMessageBytes > 64 * 1024 * 1024 || runtime.maxMessageBytes > runtime.srbCapacityBytes - sizeof(MessageHeader) || runtime.archiveSegmentBytes < runtime.maxMessageBytes || runtime.archiveSegmentRecords == 0 || runtime.maxSpoolBytes < runtime.archiveSegmentBytes || runtime.overlapTimeoutSeconds <= 0 || runtime.connectTimeoutSeconds <= 0 || runtime.retryDelaySeconds < 0 || runtime.retryIntervalSeconds <= 0)
+    if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= sizeof(MessageHeader) || runtimeCfg.maxMessageBytes == 0 || runtimeCfg.maxMessageBytes > 64 * 1024 * 1024 || runtimeCfg.maxMessageBytes > runtimeCfg.srbCapacityBytes - sizeof(MessageHeader) || runtimeCfg.archiveSegmentBytes < runtimeCfg.maxMessageBytes || runtimeCfg.archiveSegmentRecords == 0 || runtimeCfg.maxSpoolBytes < runtimeCfg.archiveSegmentBytes || runtimeCfg.overlapTimeoutSeconds <= 0 || runtimeCfg.connectTimeoutSeconds <= 0 || runtimeCfg.retryDelaySeconds < 0 || runtimeCfg.retryIntervalSeconds <= 0)
         throw std::invalid_argument("Invalid runtime memory or timeout limits");
     if (savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
@@ -239,7 +239,7 @@ DataSinkCfg DataSinkCfg::fromFile(
             if (!runtime[key].get(obsolete))
                 throw std::invalid_argument(std::string("Removed runtime setting: ") + key + "; use srbCapacityBytes");
         }
-        auto &r = cfg.runtime;
+        auto &r = cfg.runtimeCfg;
         readInt(runtime, "srbCapacityBytes", r.srbCapacityBytes);
         readInt(runtime, "maxMessageBytes", r.maxMessageBytes);
         readInt(runtime, "archiveSegmentBytes", r.archiveSegmentBytes);
@@ -273,11 +273,11 @@ DataSinkCfg DataSinkCfg::fromFile(
             std::size_t i = 0;
             for (auto cpu : cpus.get_array()) {
                 auto number = std::int64_t(cpu.get_int64());
-                if (i >= r.ingressCpus.size() || number < 0 || number > 65535)
+                if (i >= r.clientsCpus.size() || number < 0 || number > 65535)
                     throw std::invalid_argument("Invalid ingress CPU");
-                r.ingressCpus[i++] = static_cast<int>(number);
+                r.clientsCpus[i++] = static_cast<int>(number);
             }
-            if (i != r.ingressCpus.size())
+            if (i != r.clientsCpus.size())
                 throw std::invalid_argument("ingressCpus must contain six entries");
         }
     }
