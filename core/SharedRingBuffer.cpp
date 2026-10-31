@@ -12,8 +12,8 @@ SharedRingBuffer::SharedRingBuffer(
     : capacity(capacity),
       mask(capacity - 1),
       maxMessageBytes(maxMessageBytes) {
-    if (!std::has_single_bit(capacity) || capacity <= sizeof(MessageHeader) || maxMessageBytes == 0 || maxMessageBytes > std::numeric_limits<std::uint32_t>::max() || maxMessageBytes > capacity - sizeof(MessageHeader))
-        throw std::invalid_argument("SRB capacity must be a power of two and fit the maximum message plus its header");
+    if (!std::has_single_bit(capacity) || capacity <= metaSize || maxMessageBytes == 0 || maxMessageBytes > std::numeric_limits<std::uint32_t>::max() || maxMessageBytes > capacity - metaSize)
+        throw std::invalid_argument("SRB capacity must be a power of two and fit the maximum message plus its metadata");
     data = std::make_unique<char[]>(capacity);
 }
 
@@ -48,34 +48,40 @@ void SharedRingBuffer::copyOut(
 bool SharedRingBuffer::putNowait(
     std::string_view msg,
     std::uint64_t ts,
-    bool cid,
-    std::uint32_t generation,
-    RecordKind kind
+    bool cid
 ) noexcept {
     if (msg.size() > maxMessageBytes)
         return false;
     auto position = write.load(std::memory_order_relaxed);
-    auto length = sizeof(MessageHeader) + msg.size();
-    if (length > capacity - (position - read.load(std::memory_order_acquire)))
+    auto total = metaSize + msg.size();
+    if (total > capacity - (position - read.load(std::memory_order_acquire)))
         return false;
-    MessageHeader header{ts, static_cast<std::uint32_t>(msg.size()), generation, kind, cid};
-    copyIn(position, reinterpret_cast<const char *>(&header), sizeof(header));
-    copyIn(position + sizeof(header), msg.data(), msg.size());
-    write.store(position + length, std::memory_order_release);
+    auto length = static_cast<std::uint32_t>(msg.size());
+    auto id = static_cast<std::uint8_t>(cid);
+    copyIn(position, reinterpret_cast<const char *>(&id), sizeof(id));
+    copyIn(position + sizeof(id), reinterpret_cast<const char *>(&ts), sizeof(ts));
+    copyIn(position + sizeof(id) + sizeof(ts), reinterpret_cast<const char *>(&length), sizeof(length));
+    copyIn(position + metaSize, msg.data(), msg.size());
+    write.store(position + total, std::memory_order_release);
     return true;
 }
 
 bool SharedRingBuffer::getNowait(
-    Message &message
+    std::string &msg,
+    std::uint64_t &ts,
+    bool &cid
 ) {
     auto position = read.load(std::memory_order_relaxed);
     if (position == write.load(std::memory_order_acquire))
         return false;
-    MessageHeader header;
-    copyOut(position, reinterpret_cast<char *>(&header), sizeof(header));
-    message.msg.resize(header.length);
-    copyOut(position + sizeof(header), message.msg.data(), header.length);
-    message.header = header;
-    read.store(position + sizeof(header) + header.length, std::memory_order_release);
+    std::uint8_t id;
+    std::uint32_t length;
+    copyOut(position, reinterpret_cast<char *>(&id), sizeof(id));
+    copyOut(position + sizeof(id), reinterpret_cast<char *>(&ts), sizeof(ts));
+    copyOut(position + sizeof(id) + sizeof(ts), reinterpret_cast<char *>(&length), sizeof(length));
+    msg.resize(length);
+    copyOut(position + metaSize, msg.data(), length);
+    cid = id != 0;
+    read.store(position + metaSize + length, std::memory_order_release);
     return true;
 }

@@ -7,29 +7,9 @@
 #include <string>
 #include <string_view>
 
-enum class RecordKind : std::uint16_t {
-    Message,
-    BeginOverlap,
-    CancelOverlap,
-    Reconnect,
-    Subscription
-};
-
-struct MessageHeader {
-    std::uint64_t rxEpochNs;
-    std::uint32_t length;
-    std::uint32_t generation;
-    RecordKind kind;
-    bool cid;
-};
-
-struct Message {
-    MessageHeader header{};
-    std::string msg;
-};
-
 class SharedRingBuffer {
 public:
+    static constexpr std::size_t metaSize = sizeof(std::uint8_t) + sizeof(std::uint64_t) + sizeof(std::uint32_t);
     SharedRingBuffer(
         std::size_t capacity,
         std::size_t maxMessageBytes
@@ -37,19 +17,13 @@ public:
     bool putNowait(
         std::string_view msg,
         std::uint64_t ts,
-        bool cid,
-        std::uint32_t generation,
-        RecordKind kind = RecordKind::Message
+        bool cid
     ) noexcept;
-    bool getNowait(Message &message);
-    bool putControl(
-        RecordKind kind,
-        std::uint32_t generation,
-        bool cid,
-        std::string_view payload = {}
-    ) noexcept {
-        return putNowait(payload, 0, cid, generation, kind);
-    }
+    bool getNowait(
+        std::string &msg,
+        std::uint64_t &ts,
+        bool &cid
+    );
     bool empty() const noexcept {
         return read.load(std::memory_order_acquire) == write.load(std::memory_order_acquire);
     }

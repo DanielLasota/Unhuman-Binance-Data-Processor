@@ -75,6 +75,19 @@ class WebSocketHandler(socketserver.BaseRequestHandler):
                 while connection.recv(4096):
                     pass
                 return
+            if path.startswith('/rotate/'):
+                lane = int(path.rsplit('/', 1)[1])
+                with self.server.connectionLock:
+                    self.server.rotationConnections[lane] = self.server.rotationConnections.get(lane, 0) + 1
+                suffix = '@trade' if lane == 0 else '@depth@100ms'
+                previous = None
+                while True:
+                    tick = int(time.monotonic() * 20)
+                    if tick != previous:
+                        payload = json.dumps({'stream': 'btcusdt' + suffix, 'data': {'E': tick * 50, 's': 'BTCUSDT', 't': tick}}, separators=(',', ':'))
+                        connection.sendall(frame(payload))
+                        previous = tick
+                    time.sleep(0.002)
             if path.startswith('/lane/'):
                 lane = int(path.rsplit('/', 1)[1])
                 pair = 'btcusd_perp' if lane % 3 == 2 else 'btcusdt'
@@ -146,6 +159,7 @@ class WebSocketServer(socketserver.ThreadingTCPServer):
         self.errors = []
         self.pongs = 0
         self.connections = {}
+        self.rotationConnections = {}
         self.connectionLock = threading.Lock()
         super().__init__(('127.0.0.1', 0), WebSocketHandler)
 
@@ -364,11 +378,30 @@ def main():
             assert status['received'] == status['accepted'] == 4 and status['overruns'] == 0, status
             records = [item for path in (root / 'Reconnect').glob('*.json') for item in json.loads(path.read_text())]
             assert len(records) == 4 and sorted(item['data']['t'] for item in records) == [1, 1, 2, 2]
-            print('Subscription replies ignored; serverShutdown and rejection trigger generation-specific reconnects through the collector')
+            print('Subscription replies ignored; serverShutdown and rejection trigger reconnects through the collector')
+            cfg['savePath'] = str(root / 'Rotation')
+            cfg['time'] = {'wsLifetimeSeconds': 1, 'fileDurationSeconds': 60}
+            cfg['runtime']['streamUrls'] = [ws_url + '/rotate/0', '', '', ws_url + '/rotate/3', '', '']
+            config = root / 'Rotation.json'
+            config.write_text(json.dumps(cfg))
+            result = run([args.application, '--config', config, '--run-for', '5'])
+            status = json.loads(result.stdout.strip().splitlines()[-1])
+            assert status['accepted'] > 0 and status['overruns'] == 0, status
+            output = root / 'Rotation'
+            records = [item for path in output.glob('*.json') for item in json.loads(path.read_text())]
+            assert len(records) == status['accepted']
+            for lane, suffix in ((0, '@trade'), (3, '@depth@100ms')):
+                assert websocket.rotationConnections.get(lane, 0) >= 3, websocket.rotationConnections
+                events = [json.loads(line) for line in (output / f'continuity_lane_{lane}.jsonl').read_text().splitlines()]
+                assert sum(event['event'] == 'rotation_committed' for event in events) >= 2, events
+                assert all(event['event'] == 'rotation_committed' for event in events), events
+                ids = [item['data']['t'] for item in records if item['stream'] == 'btcusdt' + suffix]
+                assert len(ids) > 20 and ids == sorted(set(ids)), ids
+            print('Repeated trade/depth rotations reuse boolean CID and archive ordered records without duplicates')
             assert websocket.pongs >= 1
             assert not websocket.errors, websocket.errors
             assert not storage.errors, storage.errors
-            print('WSS protocol/certificate checks, ZIP64, SigV4, multipart and upload retry passed; no TQ/DDQ rotation tests')
+            print('WSS protocol/certificate checks, ZIP64, SigV4, multipart and upload retry passed, including repeated TQ/DDQ rotations')
         finally:
             for server in (websocket, storage):
                 server.shutdown()

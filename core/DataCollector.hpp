@@ -35,8 +35,7 @@ private:
         AssetParams ap;
         std::unique_ptr<TradeQueue> tq;
         std::unique_ptr<DifferenceDepthQueue> ddq;
-        std::uint32_t overlapGeneration = 0;
-        std::uint32_t minimumGeneration = 0;
+        bool switchingWs = false;
     };
     struct ArchiveMessage {
         Market market;
@@ -46,9 +45,12 @@ private:
         std::size_t bytes;
     };
     void archiveLoop();
+    void updateQueue(std::size_t i);
     void process(
         std::size_t i,
-        const Message &message
+        const std::string &msg,
+        std::uint64_t ts,
+        bool cid
     );
     DataSinkCfg cfg;
     QueueFlagsPool &queueFlagsPool;

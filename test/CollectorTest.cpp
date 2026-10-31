@@ -1,4 +1,5 @@
 #include "core/DataCollector.hpp"
+#include "core/StreamSrv.hpp"
 #include <simdjson.h>
 #include <algorithm>
 #include <cassert>
@@ -68,37 +69,68 @@ void checkFiltering() {
         auto lane = document["lane"].get_uint64().value();
         actual.at(lane).emplace_back(msg);
     });
+    std::thread task([&] {
+        collector.run();
+    });
     for (std::size_t i = 0; i < channels.size(); ++i) {
         auto &ring = *channels[i];
-        const auto emit = [&](int id, bool cid, std::uint32_t generation, bool accept, int event = 1, std::string_view pair = {}) {
+        const auto market = static_cast<Market>(i % 3 + 1);
+        const auto type = i < 3 ? StreamType::TradeStream : StreamType::DifferenceDepthStream;
+        auto &qFlags = flags.getFlags(market, type);
+        const auto request = [&](std::atomic<bool> &flag) {
+            flag.store(true, std::memory_order_release);
+            assert(waitUntil([&] {
+                return !flag.load(std::memory_order_acquire);
+            }));
+        };
+        const auto emit = [&](int id, bool cid, bool accept, int event = 1, std::string_view pair = {}) {
             const auto msg = payload(i, id, event, pair);
             const auto ns = 1700000000123456789ULL + received[i] * 1000000;
-            assert(ring.putNowait(msg, ns, cid, generation));
+            assert(ring.putNowait(msg, ns, cid));
             ++received[i];
             bytes[i] += msg.size();
             if (accept)
                 expected[i].push_back(withReceiveTimestamp(msg, i % 3 == 0 ? roundEpochNsToUs(ns) : roundEpochNsToMs(ns)));
         };
-        assert(ring.putControl(RecordKind::Reconnect, 1, false));
-        emit(1, false, 1, true);
-        emit(2, true, 1, false);
-        assert(ring.putControl(RecordKind::BeginOverlap, 2, true));
-        emit(3, false, 1, true, 10);
-        emit(3, true, 2, false, 20);
-        emit(4, true, 2, true);
-        emit(5, false, 1, false);
-        assert(ring.putControl(RecordKind::BeginOverlap, 3, false));
-        assert(ring.putControl(RecordKind::CancelOverlap, 3, false));
-        emit(6, true, 2, true);
-        assert(ring.putNowait("{\"result\":null,\"id\":1}", 0, true, 2));
-        assert(ring.putNowait("{\"code\":2}", 0, true, 2));
-        assert(ring.putControl(RecordKind::Subscription, 2, true, "[\"ethusdt\"]"));
-        assert(ring.putControl(RecordKind::Reconnect, 4, false));
-        emit(7, true, 2, false);
-        emit(8, false, 4, true, 1, "ethusdt");
+        emit(1, false, true);
+        emit(1, false, true);
+        emit(2, true, false);
+        bool cid = false;
+        for (int rotation = 0; rotation < 4; ++rotation) {
+            request(qFlags.setSwitchingWsMode);
+            assert(!qFlags.didWsSwitch.load(std::memory_order_acquire));
+            assert(!qFlags.reconnect.load(std::memory_order_acquire));
+            emit(3 + rotation * 10, cid, true, 10);
+            emit(3 + rotation * 10, !cid, false, 20);
+            assert(waitUntil([&] {
+                return qFlags.didWsSwitch.load(std::memory_order_acquire);
+            }));
+            emit(4 + rotation * 10, !cid, true);
+            emit(5 + rotation * 10, cid, false);
+            assert(ring.putNowait("{\"event\":\"serverShutdown\"}", 0, cid));
+            cid = !cid;
+        }
+        assert(ring.putNowait("{\"result\":null,\"id\":1}", 0, cid));
+        assert(ring.putNowait("{\"code\":2}", 0, cid));
+        assert(waitUntil([&] {
+            return qFlags.reconnect.load(std::memory_order_acquire);
+        }));
+        emit(50, cid, true);
+        assert(ring.putNowait("{\"event\":\"serverShutdown\"}", 0, cid));
+        qFlags.pairs = {"ethusdt"};
+        qFlags.cid = cid;
+        request(qFlags.reset);
+        assert(!qFlags.reconnect && !qFlags.didWsSwitch);
+        emit(51, cid, true, 1, "ethusdt");
+        emit(52, !cid, false, 1, "ethusdt");
+        qFlags.pairs.clear();
+        request(qFlags.reset);
+        qFlags.pairs = {"ethusdt"};
+        request(qFlags.reset);
+        emit(53, cid, true, 1, "ethusdt");
         ring.close();
     }
-    collector.run();
+    task.join();
     failure.rethrow();
     std::uint64_t count = 0;
     for (std::size_t i = 0; i < channels.size(); ++i) {
@@ -106,8 +138,8 @@ void checkFiltering() {
         assert(collector.received[i] == received[i] && collector.receivedBytes[i] == bytes[i]);
         const auto market = static_cast<Market>(i % 3 + 1);
         const auto type = i < 3 ? StreamType::TradeStream : StreamType::DifferenceDepthStream;
-        assert(flags.getFlags(market, type).didWsSwitch == 2);
-        assert(flags.getFlags(market, type).reconnectGeneration == 2);
+        assert(!flags.getFlags(market, type).didWsSwitch);
+        assert(!flags.getFlags(market, type).reconnect);
         count += expected[i].size();
         assert(channels[i]->empty());
     }
@@ -138,7 +170,7 @@ void checkSlowWriter() {
     std::thread task([&] {
         collector.run();
     });
-    assert(channels[0]->putNowait(payload(0, 0), 1000000, false, 1));
+    assert(channels[0]->putNowait(payload(0, 0), 1000000, false));
     expected.push_back(withReceiveTimestamp(payload(0, 0), 1000));
     bool began;
     {
@@ -151,7 +183,7 @@ void checkSlowWriter() {
     for (int i = 1; i < 2000 && published; ++i) {
         const auto msg = payload(0, i);
         published = waitUntil([&] {
-            return channels[0]->putNowait(msg, 1000000 + i * 1000, false, 1);
+            return channels[0]->putNowait(msg, 1000000 + i * 1000, false);
         });
         if (published)
             expected.push_back(withReceiveTimestamp(msg, 1000 + i));
@@ -187,13 +219,51 @@ void checkCollectorFailure(
             throw std::runtime_error("Fixture writer failure");
     });
     if (writer)
-        assert(channels[0]->putNowait(payload(0, 0), 1, false, 1));
+        assert(channels[0]->putNowait(payload(0, 0), 1, false));
     else {
-        assert(channels[0]->putControl(RecordKind::BeginOverlap, 2, true));
-        assert(channels[0]->putNowait("{\"event\":\"serverShutdown\"}", 1, true, 2));
+        auto &request = flags.getFlags(Market::Spot, StreamType::TradeStream).setSwitchingWsMode;
+        request.store(true, std::memory_order_release);
+        std::thread task([&] {
+            collector.run();
+        });
+        assert(waitUntil([&] {
+            return !request.load(std::memory_order_acquire);
+        }));
+        assert(channels[0]->putNowait("{\"event\":\"serverShutdown\"}", 1, true));
+        task.join();
+        assert(failure.failed() && stop);
+        return;
     }
     collector.run();
     assert(failure.failed() && stop);
+}
+
+void checkStopWhileWaiting() {
+    auto cfg = collectorConfig();
+    auto channels = makeChannels(cfg);
+    QueueFlagsPool flags(cfg);
+    FailureState failure;
+    std::atomic<bool> stop{false};
+    assert(channels[0]->putNowait(payload(0, 9), 1000000, false));
+    StreamService service(cfg, flags, stop, channels, failure);
+    std::thread task([&] {
+        service.run();
+    });
+    assert(waitUntil([&] {
+        return flags.getFlags(Market::Spot, StreamType::TradeStream).reset.load(std::memory_order_acquire);
+    }));
+    stop.store(true, std::memory_order_release);
+    task.join();
+    failure.rethrow();
+    std::vector<std::string> actual;
+    DataCollector collector(cfg, flags, stop, channels, failure, [&](std::string_view msg) {
+        actual.emplace_back(msg);
+    });
+    collector.run();
+    failure.rethrow();
+    assert(actual == std::vector<std::string>{withReceiveTimestamp(payload(0, 9), 1000)});
+    for (const auto &channel : channels)
+        assert(channel->producerDone && channel->empty());
 }
 
 void checkIdleRotation() {
@@ -209,7 +279,7 @@ void checkIdleRotation() {
     FailureState failure;
     std::atomic<bool> stop{false};
     DataCollector collector(cfg, flags, stop, channels, failure);
-    assert(channels[0]->putNowait(payload(0, 7), 1700000000123456789, false, 1));
+    assert(channels[0]->putNowait(payload(0, 7), 1700000000123456789, false));
     std::thread task([&] {
         collector.run();
     });
@@ -242,5 +312,6 @@ void checkCollector() {
     checkSlowWriter();
     checkCollectorFailure(true);
     checkCollectorFailure(false);
+    checkStopWhileWaiting();
     checkIdleRotation();
 }

@@ -17,7 +17,6 @@ public:
         const AssetParams &ap,
         bool cid,
         SharedRingBuffer &clientToCollectorSrb,
-        std::uint32_t generation,
         const RuntimeCfg &runtime
     );
     void run();
@@ -27,7 +26,7 @@ public:
         std::string_view msg,
         std::uint64_t ts
     ) noexcept {
-        return clientToCollectorSrb.putNowait(msg, ts, cid, generation);
+        return clientToCollectorSrb.putNowait(msg, ts, cid);
     }
     bool isOpen() const {
         return ws && ws->isOpen();
@@ -38,7 +37,6 @@ public:
     );
     AssetParams ap;
     bool cid;
-    std::uint32_t generation;
 
 private:
     SharedRingBuffer &clientToCollectorSrb;

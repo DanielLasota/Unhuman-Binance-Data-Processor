@@ -7,12 +7,10 @@ Client::Client(
     const AssetParams &ap,
     bool cid,
     SharedRingBuffer &clientToCollectorSrb,
-    std::uint32_t generation,
     const RuntimeCfg &runtime
 )
     : ap(ap),
       cid(cid),
-      generation(generation),
       clientToCollectorSrb(clientToCollectorSrb),
       runtime(runtime) {
     auto &overrideUrl = runtime.streamUrls[apSrbIdx(ap.market, ap.streamType)];

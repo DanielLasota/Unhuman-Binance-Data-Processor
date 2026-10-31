@@ -52,18 +52,19 @@ void StreamService::streamLoop(
     std::unique_ptr<Client> oldClient;
     std::unique_ptr<Client> newClient;
     std::unique_lock<std::mutex> overlap(overlapLock, std::defer_lock);
-    std::uint32_t generation = 0;
     bool cid = false;
-    auto control = [&](RecordKind kind, std::uint32_t value, bool id) {
-        if (!srb.putControl(kind, value, id))
-            throw BufferOverrun("Cannot publish ordered control record");
+    auto waitForCollector = [&](std::atomic<bool> &request) {
+        request.store(true, std::memory_order_release);
+        while (request.load(std::memory_order_acquire) && !stopFlag.load(std::memory_order_acquire))
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        return !stopFlag.load(std::memory_order_acquire);
     };
     const auto source = std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType));
     auto event = [&](std::string_view reason, LogLevel level = LogLevel::Warning) {
         logMessage(source + " Lane " + std::to_string(i) + ": " + std::string(reason), level, "_stream_srv");
         std::ofstream out(std::filesystem::path(cfg.savePath) / ("continuity_lane_" + std::to_string(i) + ".jsonl"), std::ios::app);
         out.exceptions(std::ios::failbit | std::ios::badbit);
-        out << "{\"rxEpochNs\":" << epochNs() << ",\"generation\":" << generation << ",\"event\":" << jsonQuote(reason) << "}\n";
+        out << "{\"rxEpochNs\":" << epochNs() << ",\"event\":" << jsonQuote(reason) << "}\n";
     };
     try {
         pinThread(cfg.runtimeCfg.clientsCpus[i], cfg.runtimeCfg.pinThreads);
@@ -91,38 +92,28 @@ void StreamService::streamLoop(
                         }
                         if (ap.pairs.size() > 1024)
                             throw BufferOverrun("Subscription limit exceeded");
-                        std::string payload = "[";
-                        for (const auto &pair : ap.pairs) {
-                            if (payload.size() > 1)
-                                payload += ',';
-                            payload += jsonQuote(pair);
-                        }
-                        payload += ']';
-                        if (!srb.putControl(RecordKind::Subscription, generation, cid, payload))
-                            throw BufferOverrun("Cannot publish subscription version");
                         event("subscription_change_reconnect_gap");
                     }
+                }
+                if (!oldClient) {
+                    qFlags.pairs = ap.pairs;
+                    qFlags.cid = cid;
+                    if (!waitForCollector(qFlags.reset))
+                        break;
                     if (ap.pairs.empty()) {
                         sleepWithFlagCheck(stopFlag, std::chrono::milliseconds(20));
                         continue;
                     }
-                }
-                if (!oldClient) {
-                    if (++generation == 0)
-                        throw BufferOverrun("Connection generation exhausted");
-                    control(RecordKind::Reconnect, generation, cid);
-                    oldClient = std::make_unique<Client>(ap, cid, srb, generation, cfg.runtimeCfg);
+                    oldClient = std::make_unique<Client>(ap, cid, srb, cfg.runtimeCfg);
                     oldClient->run();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
-                auto reconnectGeneration = qFlags.reconnectGeneration.load(std::memory_order_acquire);
-                if ((oldClient && reconnectGeneration == oldClient->generation) || (newClient && reconnectGeneration == newClient->generation))
+                if (qFlags.reconnect.load(std::memory_order_acquire))
                     throw std::runtime_error("WebSocket server requested reconnect or rejected a request");
-                if (newClient && qFlags.didWsSwitch.load(std::memory_order_acquire) == newClient->generation) {
+                if (newClient && qFlags.didWsSwitch.load(std::memory_order_acquire)) {
                     oldClient->close();
                     oldClient = std::move(newClient);
                     cid = oldClient->cid;
-                    qFlags.setSwitchingWsMode.store(0, std::memory_order_release);
                     isWsOverlapping.store(false, std::memory_order_release);
                     overlap.unlock();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
@@ -138,13 +129,13 @@ void StreamService::streamLoop(
                 if (!newClient && oldClient->isOpen() && now >= nextRotation && overlap.try_lock()) {
                     logMessage(source + " started changing ws", LogLevel::Info, "_stream_srv");
                     isWsOverlapping.store(true, std::memory_order_release);
-                    if (++generation == 0)
-                        throw BufferOverrun("Connection generation exhausted");
-                    newClient = std::make_unique<Client>(ap, !oldClient->cid, srb, generation, cfg.runtimeCfg);
+                    if (!waitForCollector(qFlags.setSwitchingWsMode))
+                        break;
+                    if (qFlags.reconnect.load(std::memory_order_acquire))
+                        throw std::runtime_error("WebSocket server error before overlap");
+                    newClient = std::make_unique<Client>(ap, !oldClient->cid, srb, cfg.runtimeCfg);
                     newClient->run();
-                    control(RecordKind::BeginOverlap, generation, newClient->cid);
-                    qFlags.setSwitchingWsMode.store(generation, std::memory_order_release);
-                    overlapDeadline = now + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
+                    overlapDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
                 }
                 if (!progress)
                     std::this_thread::sleep_for(std::chrono::microseconds(100));
@@ -153,7 +144,7 @@ void StreamService::streamLoop(
                 throw;
             } catch (const std::exception &error) {
                 event(std::string("connection_gap: ") + error.what());
-                if (newClient)
+                if (overlap.owns_lock())
                     throw std::runtime_error("Connection failed during overlap; stopped without an unverified cutover");
                 if (oldClient) {
                     try {

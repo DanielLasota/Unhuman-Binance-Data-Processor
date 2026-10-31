@@ -5,7 +5,8 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
+#include <string>
+#include <vector>
 
 inline std::size_t apSrbIdx(
     Market market,
@@ -17,9 +18,12 @@ inline std::size_t apSrbIdx(
 }
 
 struct QueueFlags {
-    std::atomic<std::uint32_t> reconnectGeneration{0};
-    std::atomic<std::uint32_t> didWsSwitch{0};
-    std::atomic<std::uint32_t> setSwitchingWsMode{0};
+    std::atomic<bool> reconnect{false};
+    std::atomic<bool> didWsSwitch{false};
+    std::atomic<bool> setSwitchingWsMode{false};
+    std::atomic<bool> reset{false};
+    std::vector<std::string> pairs;
+    bool cid = false;
 };
 
 class QueueFlagsPool {

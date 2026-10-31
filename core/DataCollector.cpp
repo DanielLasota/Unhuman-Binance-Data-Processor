@@ -29,78 +29,70 @@ DataCollector::DataCollector(
     }
 }
 
-void DataCollector::process(
-    std::size_t i,
-    const Message &message
+void DataCollector::updateQueue(
+    std::size_t i
 ) {
     auto &lane = lanes[i];
     auto &flags = queueFlagsPool.getFlags(lane.ap.market, lane.ap.streamType);
-    const auto &header = message.header;
-    auto control = [&](auto &queue) {
-        if (header.kind == RecordKind::BeginOverlap) {
-            lane.overlapGeneration = header.generation;
-            queue.didWsSwitch = false;
-            queue.setSwitchingWsMode();
-        } else if (header.kind == RecordKind::CancelOverlap) {
-            if (lane.overlapGeneration == header.generation)
-                queue.setContinuousListeningMode();
-            lane.overlapGeneration = 0;
-        } else if (header.kind == RecordKind::Reconnect) {
-            queue.acceptedCid = header.cid;
-            queue.notAcceptedCid = !header.cid;
+    auto update = [&](auto &queue) {
+        if (flags.reset.load(std::memory_order_acquire) && channels[i]->empty()) {
+            lane.ap.pairs = flags.pairs;
+            queue.pairsAmount = static_cast<int>(lane.ap.pairs.size());
+            queue.acceptedCid = flags.cid;
+            queue.notAcceptedCid = !flags.cid;
             queue.didWsSwitch = false;
             queue.setContinuousListeningMode();
-            lane.overlapGeneration = 0;
-            lane.minimumGeneration = header.generation;
             if constexpr (requires { queue.lastMsgSigns; })
                 queue.lastMsgSigns.clear();
+            lane.switchingWs = false;
+            flags.reconnect.store(false, std::memory_order_release);
+            flags.didWsSwitch.store(false, std::memory_order_release);
+            flags.reset.store(false, std::memory_order_release);
+        }
+        if (flags.setSwitchingWsMode.load(std::memory_order_acquire) && channels[i]->empty()) {
+            queue.didWsSwitch = false;
+            queue.setSwitchingWsMode();
+            lane.switchingWs = true;
+            flags.didWsSwitch.store(false, std::memory_order_release);
+            flags.setSwitchingWsMode.store(false, std::memory_order_release);
         }
     };
+    if (lane.tq)
+        update(*lane.tq);
+    else
+        update(*lane.ddq);
+}
+
+void DataCollector::process(
+    std::size_t i,
+    const std::string &msg,
+    std::uint64_t ts,
+    bool cid
+) {
+    auto &lane = lanes[i];
+    auto &flags = queueFlagsPool.getFlags(lane.ap.market, lane.ap.streamType);
     thread_local simdjson::dom::parser parser;
-    if (header.kind != RecordKind::Message) {
-        if (header.kind == RecordKind::Subscription) {
-            auto document = parser.parse(message.msg).value();
-            lane.ap.pairs.clear();
-            for (auto pair : document.get_array())
-                lane.ap.pairs.emplace_back(std::string_view(pair.get_string()));
-            auto reset = [&](auto &queue) {
-                queue.pairsAmount = static_cast<int>(lane.ap.pairs.size());
-                queue.setContinuousListeningMode();
-            };
-            if (lane.tq)
-                reset(*lane.tq);
-            else
-                reset(*lane.ddq);
-        }
-        if (lane.tq)
-            control(*lane.tq);
-        else
-            control(*lane.ddq);
-        return;
-    }
-    if (message.msg.find("\"stream\"") == std::string::npos) {
-        if (header.generation < lane.minimumGeneration)
+    if (msg.find("\"stream\"") == std::string::npos) {
+        if (!lane.switchingWs && cid != (lane.tq ? lane.tq->acceptedCid : lane.ddq->acceptedCid))
             return;
-        bool reconnect = message.msg.find("serverShutdown") != std::string::npos;
+        bool reconnect = msg.find("serverShutdown") != std::string::npos;
         try {
-            auto document = parser.parse(message.msg).value();
+            auto document = parser.parse(msg).value();
             simdjson::dom::element code;
             reconnect = reconnect || !document["code"].get(code);
         } catch (const simdjson::simdjson_error &) {
             reconnect = true;
         }
         if (reconnect) {
-            if (lane.overlapGeneration)
+            if (lane.switchingWs)
                 throw std::runtime_error("WebSocket server error during overlap");
-            flags.reconnectGeneration.store(header.generation, std::memory_order_release);
+            flags.reconnect.store(true, std::memory_order_release);
         }
         return;
     }
     received[i].fetch_add(1, std::memory_order_relaxed);
-    receivedBytes[i].fetch_add(message.msg.size(), std::memory_order_relaxed);
-    if (header.generation < lane.minimumGeneration)
-        return;
-    const auto document = parser.parse(message.msg).value();
+    receivedBytes[i].fetch_add(msg.size(), std::memory_order_relaxed);
+    const auto document = parser.parse(msg).value();
     std::string_view stream = document["stream"].get_string();
     auto separator = stream.find('@');
     if (separator == std::string_view::npos)
@@ -111,14 +103,14 @@ void DataCollector::process(
     auto expected = lane.ap.streamType == StreamType::TradeStream ? "@trade" : "@depth@100ms";
     if (stream.substr(separator) != expected)
         throw std::runtime_error("Unexpected stream kind; raw trade feed is required");
-    if (message.msg.find(pair) == std::string::npos)
+    if (msg.find(pair) == std::string::npos)
         throw std::runtime_error("Escaped instrument names are not supported");
     const std::string ownedPair(pair);
-    auto ts = lane.ap.market == Market::Spot ? roundEpochNsToUs(header.rxEpochNs) : roundEpochNsToMs(header.rxEpochNs);
+    ts = lane.ap.market == Market::Spot ? roundEpochNsToUs(ts) : roundEpochNsToMs(ts);
     auto filter = [&](auto &queue) {
-        queue.put(message.msg, ts, header.cid);
+        queue.put(msg, ts, cid);
         while (!queue.empty()) {
-            ArchiveMessage output{lane.ap.market, lane.ap.streamType, ownedPair, queue.getNowait(), message.msg.size() + 32};
+            ArchiveMessage output{lane.ap.market, lane.ap.streamType, ownedPair, queue.getNowait(), msg.size() + 32};
             {
                 const std::lock_guard lock(archiveMutex);
                 archive.push_back(std::move(output));
@@ -126,10 +118,10 @@ void DataCollector::process(
             accepted.fetch_add(1, std::memory_order_relaxed);
             archiveReady.notify_one();
         }
-        if (queue.didWsSwitch && lane.overlapGeneration) {
-            flags.didWsSwitch.store(lane.overlapGeneration, std::memory_order_release);
+        if (queue.didWsSwitch && lane.switchingWs) {
+            flags.didWsSwitch.store(true, std::memory_order_release);
             queue.didWsSwitch = false;
-            lane.overlapGeneration = 0;
+            lane.switchingWs = false;
         }
     };
     if (lane.tq)
@@ -176,8 +168,10 @@ void DataCollector::run() {
     std::thread archThread;
     try {
         pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
-        Message message;
-        message.msg.reserve(cfg.runtimeCfg.maxMessageBytes);
+        std::string msg;
+        std::uint64_t ts = 0;
+        bool cid = false;
+        msg.reserve(cfg.runtimeCfg.maxMessageBytes);
         archThread = std::thread([this] {
             archiveLoop();
         });
@@ -186,8 +180,10 @@ void DataCollector::run() {
             for (std::size_t i = 0; i < lanes.size(); ++i) {
                 if (!channels[i])
                     continue;
-                if (channels[i]->getNowait(message))
-                    process(i, message);
+                if (channels[i]->getNowait(msg, ts, cid))
+                    process(i, msg, ts, cid);
+                else
+                    updateQueue(i);
                 if (!channels[i]->producerDone.load(std::memory_order_acquire) || !channels[i]->empty())
                     allDone = false;
             }

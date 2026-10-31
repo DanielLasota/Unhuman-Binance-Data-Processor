@@ -108,7 +108,7 @@ public:
         const std::string &frames,
         std::size_t count
     ) {
-        auto recordBytes = sizeof(MessageHeader) + payloadBytes;
+        auto recordBytes = SharedRingBuffer::metaSize + payloadBytes;
         auto expectedBytes = count * recordBytes;
         auto capacity = std::bit_ceil(expectedBytes);
         SharedRingBuffer ring(capacity, payloadBytes);
@@ -128,7 +128,7 @@ public:
         if (getsockname(listener.handle, reinterpret_cast<sockaddr *>(&address), &addressLength))
             throw std::runtime_error("Benchmark loopback port lookup failed");
         runTimeCfg.streamUrls[0] = "ws://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/benchmark";
-        Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, 1, runTimeCfg);
+        Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, runTimeCfg);
         FailureState failure;
         std::atomic<bool> start{false};
         std::jthread sender([&](std::stop_token stop) {
@@ -196,14 +196,16 @@ public:
         if (ring.write.load() != expectedBytes)
             throw std::runtime_error("Benchmark published byte count mismatch");
         ring.close();
-        Message message;
-        message.msg.reserve(payloadBytes);
+        std::string msg;
+        std::uint64_t ts = 0;
+        bool cid = false;
+        msg.reserve(payloadBytes);
         for (std::size_t i = 0; i < count; ++i) {
             auto expected = std::string_view(frames).substr(i * frameBytes + 4, payloadBytes);
-            if (!ring.getNowait(message) || message.msg != expected || message.header.length != payloadBytes || message.header.kind != RecordKind::Message || message.header.cid || message.header.generation != 1 || !message.header.rxEpochNs)
+            if (!ring.getNowait(msg, ts, cid) || msg != expected || cid || !ts)
                 throw std::runtime_error("Benchmark record integrity/order mismatch at " + std::to_string(i));
         }
-        if (ring.getNowait(message) || !ring.empty())
+        if (ring.getNowait(msg, ts, cid) || !ring.empty())
             throw std::runtime_error("Benchmark final drain mismatch");
         return std::chrono::duration<double>(end - begin).count();
     }

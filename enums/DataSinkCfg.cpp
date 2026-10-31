@@ -159,7 +159,7 @@ void DataSinkCfg::validate() {
         throw std::invalid_argument("Time intervals must be positive");
     if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtimeCfg.overlapTimeoutSeconds + runtimeCfg.connectTimeoutSeconds >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
-    if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= sizeof(MessageHeader) || runtimeCfg.maxMessageBytes == 0 || runtimeCfg.maxMessageBytes > 64 * 1024 * 1024 || runtimeCfg.maxMessageBytes > runtimeCfg.srbCapacityBytes - sizeof(MessageHeader) || runtimeCfg.archiveSegmentBytes < runtimeCfg.maxMessageBytes || runtimeCfg.archiveSegmentRecords == 0 || runtimeCfg.maxSpoolBytes < runtimeCfg.archiveSegmentBytes || runtimeCfg.overlapTimeoutSeconds <= 0 || runtimeCfg.connectTimeoutSeconds <= 0 || runtimeCfg.retryDelaySeconds < 0 || runtimeCfg.retryIntervalSeconds <= 0)
+    if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= SharedRingBuffer::metaSize || runtimeCfg.maxMessageBytes == 0 || runtimeCfg.maxMessageBytes > 64 * 1024 * 1024 || runtimeCfg.maxMessageBytes > runtimeCfg.srbCapacityBytes - SharedRingBuffer::metaSize || runtimeCfg.archiveSegmentBytes < runtimeCfg.maxMessageBytes || runtimeCfg.archiveSegmentRecords == 0 || runtimeCfg.maxSpoolBytes < runtimeCfg.archiveSegmentBytes || runtimeCfg.overlapTimeoutSeconds <= 0 || runtimeCfg.connectTimeoutSeconds <= 0 || runtimeCfg.retryDelaySeconds < 0 || runtimeCfg.retryIntervalSeconds <= 0)
         throw std::invalid_argument("Invalid runtime memory or timeout limits");
     if (savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
