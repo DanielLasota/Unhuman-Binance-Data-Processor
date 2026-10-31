@@ -25,11 +25,6 @@ public:
     bool isRunning() const;
     std::string status() const;
     void rethrowIfFailed() const;
-    void updateSubscriptions(
-        const std::string &action,
-        Market market,
-        const std::string &pair
-    );
 
 private:
     DataSinkCfg cfg;

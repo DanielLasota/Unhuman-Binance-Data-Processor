@@ -11,12 +11,12 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `bin/Main.cpp`, `bin/Config.example.json` | Fixed configuration path, no-argument startup and continuous wait / `bin/main_data_sink.py` |
 | `data_sink/DataSinkFacade.*` | `BinanceDataSink`, `launchDataSink`, thread lifecycle and errors / `data_sink/data_sink_facade.py` |
 | `data_listener/DataListenerFacade.*` | `BinanceDataListener`, observers and launch helper / `listener/listener_facade.py` |
-| `core/StreamSrv.*` | `StreamService`, six ingress owners, old/new sockets, boolean rotation acknowledgements, subscription changes / `stream_srv.py` |
+| `core/StreamSrv.*` | `StreamService`, six ingress owners, old/new sockets, boolean rotation acknowledgements and reconnects with fixed startup instruments / `stream_srv.py` |
 | `core/Client.*` | `Client`, raw feeds, timestamped delivery and explicit overruns / `client.py` |
 | `core/WebSocket.*` | Custom HTTP upgrade and RFC 6455 parser, fragmentation, UTF-8, ping/pong, masking, close |
 | `core/Network.*` | curl TCP/TLS connect-only adapter, HTTP, crypto and SigV4 transport |
 | `core/SharedRingBuffer.*` | One SPSC byte ring, msg/ts/cid API, 13-byte framing, masked indices, release/acquire publication and owned receive string |
-| `core/QueueFlagsPool.hpp` | Per-lane boolean requests/acknowledgements and reset parameters; `apSrbIdx(market, streamType)` maps market/stream pairs to SRB indices 0–5 / `queue_flags_pool.py` |
+| `core/QueueFlagsPool.hpp` | Per-lane boolean requests/acknowledgements and reset CID; `apSrbIdx(market, streamType)` maps market/stream pairs to SRB indices 0–5 / `queue_flags_pool.py` |
 | `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates; accepted borrowed views / `trade_queue.py`, `difference_depth_queue.py` |
 | `core/QueuedMessage.hpp` | Borrowed raw JSON plus compatible receive timestamp |
 | `core/DataCollector.*` | One-record round-robin polling, existing TQ/DDQ APIs, owning archive deque and separate writer / `data_collector.py` |
@@ -55,7 +55,7 @@ For Backblaze, the sink constructs EmergencySender before the collector and snap
 
 The sink constructor logs the optional logo and `DataSinkCfg::prettyPrint()` before worker startup. The printed effective configuration includes instruments, timing, save settings and runtime limits; blob parameters are omitted and endpoint overrides are masked. `Client::run/close` log market/stream Starting/Closing; `StreamService` logs rotation start and success only after the matching collector acknowledgement and old-client close. All production console messages use `logMessage`; INFO goes to stdout, WARNING/ERROR to stderr. The service label identifies the caller's role in this single-process implementation; the ID is the actual process ID. Multiline records share one prefix and one mutex-protected write. Continuity JSONL records contain rxEpochNs and event; the connection counter field is removed.
 
-`StreamService::updateSubscriptions(action, market, pair)` queues changes for both feeds of an already configured market. Subscription changes apply outside overlap and explicitly record a reconnect gap. With socket polling paused, StreamService publishes reset parameters (pairs and CID) through QueueFlagsPool and waits for the collector to drain the ring and acknowledge the reset before receiving from the next connection. Rotation similarly waits for the drained-ring switching-mode acknowledgement before polling the candidate; didWsSwitch confirms Python state equality using a bool. Snapshot subscriptions retain the startup configuration.
+Stream and snapshot instruments remain fixed for the lifetime of the sink. The service/client subscription update APIs and command queues are removed; the original queue compatibility methods and command enum remain without a runtime subscription-change caller. With socket polling paused during reconnect, StreamService publishes the reset CID through QueueFlagsPool and waits for the collector to drain the ring and acknowledge the reset before receiving from the next connection. The collector retains its startup pair list and count. Rotation similarly waits for the drained-ring switching-mode acknowledgement before polling the candidate; didWsSwitch confirms Python state equality using a bool.
 
 `BinanceDataListener` exposes `attach`, `detach`, `notify`, `run`, `shutdown` and shared observers. Callbacks are serialized and views are callback-scoped. Shutdown inside a callback only signals; external shutdown/destruction completes joins.
 

@@ -31,10 +31,6 @@ public:
     bool isOpen() const {
         return ws && ws->isOpen();
     }
-    void updateSubscription(
-        const std::string &action,
-        const std::string &pair
-    );
     AssetParams ap;
     bool cid;
 

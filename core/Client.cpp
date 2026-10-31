@@ -40,14 +40,3 @@ bool Client::poll() {
         throw std::runtime_error("WebSocket closed by peer");
     return progress;
 }
-void Client::updateSubscription(
-    const std::string &action,
-    const std::string &pair
-) {
-    auto method = action == "subscribe" ? "SUBSCRIBE" : action == "unsubscribe" ? "UNSUBSCRIBE" : "";
-    if (std::string_view(method).empty())
-        return;
-    auto suffix = ap.streamType == StreamType::TradeStream ? "@trade" : "@depth@100ms";
-    if (ws && ws->isOpen())
-        ws->send("{\"method\":" + jsonQuote(method) + ",\"params\":[" + jsonQuote(pair + suffix) + "],\"id\":1}");
-}

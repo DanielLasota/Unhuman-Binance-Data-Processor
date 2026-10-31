@@ -1,5 +1,13 @@
 # Project state
 
+## Runtime subscription updates removed - 2026-10-31
+
+Removed runtime subscription updates at the user's request. BinanceDataSink, StreamService and Client no longer expose subscription update methods. Removed the pending command queues, their mutex and validation, the subscription-change reconnect path, empty-lane waiting and the WebSocket text sender used only by Client subscription commands. Stream and snapshot instruments now remain fixed at startup; InstrumentMatrix still supports preparing configuration before construction. Preserved the concurrently restored original command enum and TQ/DDQ compatibility methods; they have no runtime subscription-change caller.
+
+QueueFlags no longer carries pairs, and reconnect resets retain the collector's configured pair list and count. The drained-ring handshake, CID publication, rotation, reconnect and shutdown behavior remain in place. The collector regression now exercises resets with unchanged instruments and both CID values instead of changing/removing/readding instruments. The original 45 queue cases and filtering/equality predicates are unchanged. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md; the reference Python project remains unmodified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both profiles passed all 49 CTest entries selected with ClientBenchmark excluded, including RuntimeTest, ArchiveUploadTest and IntegrationTest. After preserving the user's restored compatibility methods and enum, both profiles were rebuilt and passed RuntimeTest plus all 45 original queue cases again (46/46 each). The final source scan found no remaining subscription update API, pending command queue or subscription-change reconnect path. Changed-range clang-format and git diff --check passed. No performance benchmark or live Binance/cloud traffic was run.
+
 ## Plain msg/ts/cid transport and boolean connection control - 2026-10-31
 
 Implemented the user's simplification across SRB, Client, StreamService, DataCollector, configuration validation and tests. Removed RecordKind, connection generation fields/counters, MessageHeader, the transport Message wrapper and putControl. SRB now exposes putNowait(msg, ts, cid) and getNowait(msg, ts, cid); get fills output references. Its internal framing is 13 bytes (CID, receive epoch nanoseconds and payload length), copied field by field without struct padding. The preallocated ring, full-ring failure, release/acquire publication and copy-before-reclamation remain intact. Client/SRB put performs no allocation, parsing, clock call, logging, I/O, lock or wait.

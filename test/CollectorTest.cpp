@@ -33,11 +33,9 @@ Srbs makeChannels(
 std::string payload(
     std::size_t lane,
     int id,
-    int event = 1,
-    std::string_view pair = {}
+    int event = 1
 ) {
-    if (pair.empty())
-        pair = lane % 3 == 2 ? "btcusd_perp" : "btcusdt";
+    const auto pair = lane % 3 == 2 ? "btcusd_perp" : "btcusdt";
     const auto suffix = lane < 3 ? "@trade" : "@depth@100ms";
     return "{\"stream\":\"" + std::string(pair) + suffix + "\",\"lane\":" + std::to_string(lane) + ",\"data\":{\"E\":" + std::to_string(event) + ",\"s\":\"BTC\",\"t\":" + std::to_string(id) + "}} \n";
 }
@@ -83,8 +81,8 @@ void checkFiltering() {
                 return !flag.load(std::memory_order_acquire);
             }));
         };
-        const auto emit = [&](int id, bool cid, bool accept, int event = 1, std::string_view pair = {}) {
-            const auto msg = payload(i, id, event, pair);
+        const auto emit = [&](int id, bool cid, bool accept, int event = 1) {
+            const auto msg = payload(i, id, event);
             const auto ns = 1700000000123456789ULL + received[i] * 1000000;
             assert(ring.putNowait(msg, ns, cid));
             ++received[i];
@@ -117,17 +115,15 @@ void checkFiltering() {
         }));
         emit(50, cid, true);
         assert(ring.putNowait("{\"event\":\"serverShutdown\"}", 0, cid));
-        qFlags.pairs = {"ethusdt"};
         qFlags.cid = cid;
         request(qFlags.reset);
         assert(!qFlags.reconnect && !qFlags.didWsSwitch);
-        emit(51, cid, true, 1, "ethusdt");
-        emit(52, !cid, false, 1, "ethusdt");
-        qFlags.pairs.clear();
+        emit(51, cid, true);
+        emit(52, !cid, false);
+        qFlags.cid = !cid;
         request(qFlags.reset);
-        qFlags.pairs = {"ethusdt"};
-        request(qFlags.reset);
-        emit(53, cid, true, 1, "ethusdt");
+        emit(53, !cid, true);
+        emit(54, cid, false);
         ring.close();
     }
     task.join();

@@ -235,14 +235,6 @@ void WebSocket::sendFrame(
         output[start + i] = static_cast<char>(static_cast<unsigned char>(payload[i]) ^ mask[i & 3]);
 }
 
-void WebSocket::send(
-    std::string_view message
-) {
-    if (!isOpen())
-        throw std::runtime_error("WebSocket is not open");
-    sendFrame(1, message);
-}
-
 void WebSocket::close() {
     if (state != State::Open) {
         state = State::Closed;

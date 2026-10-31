@@ -114,14 +114,6 @@ void BinanceDataSink::rethrowIfFailed() const {
     failure.rethrow();
 }
 
-void BinanceDataSink::updateSubscriptions(
-    const std::string &action,
-    const Market market,
-    const std::string &pair
-) {
-    streamSrv->updateSubscriptions(action, market, pair);
-}
-
 std::string BinanceDataSink::status() const {
     std::uint64_t received = 0;
     std::uint64_t bytes = 0;

@@ -20,7 +20,6 @@ public:
     WebSocket(const WebSocket &) = delete;
     WebSocket &operator=(const WebSocket &) = delete;
     bool poll(const MessageHandler &handler);
-    void send(std::string_view message);
     void close();
     bool isOpen() const noexcept {
         return state == State::Open;

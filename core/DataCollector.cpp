@@ -36,8 +36,6 @@ void DataCollector::updateQueue(
     auto &flags = queueFlagsPool.getFlags(lane.ap.market, lane.ap.streamType);
     auto update = [&](auto &queue) {
         if (flags.reset.load(std::memory_order_acquire) && channels[i]->empty()) {
-            lane.ap.pairs = flags.pairs;
-            queue.pairsAmount = static_cast<int>(lane.ap.pairs.size());
             queue.acceptedCid = flags.cid;
             queue.notAcceptedCid = !flags.cid;
             queue.didWsSwitch = false;

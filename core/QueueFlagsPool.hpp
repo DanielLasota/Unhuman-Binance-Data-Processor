@@ -4,8 +4,6 @@
 #include "enums/StreamType.hpp"
 #include <array>
 #include <atomic>
-#include <string>
-#include <vector>
 
 inline std::size_t apSrbIdx(
     Market market,
@@ -21,7 +19,6 @@ struct QueueFlags {
     std::atomic<bool> didWsSwitch{false};
     std::atomic<bool> setSwitchingWsMode{false};
     std::atomic<bool> reset{false};
-    std::vector<std::string> pairs;
     bool cid = false;
 };
 

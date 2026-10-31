@@ -1,8 +1,6 @@
 #include "core/StreamSrv.hpp"
 #include "utils/Runtime.hpp"
 #include <fstream>
-#include <algorithm>
-#include <cctype>
 #include <utility>
 
 
@@ -72,38 +70,10 @@ void StreamService::streamLoop(
         auto overlapDeadline = nextRotation;
         while (!stopFlag.load(std::memory_order_acquire)) {
             try {
-                if (!newClient) {
-                    std::vector<Subscription> changes;
-                    {
-                        const std::lock_guard lock(subscriptionMutex);
-                        changes.swap(subscriptions[i]);
-                    }
-                    if (!changes.empty()) {
-                        if (oldClient) {
-                            oldClient->close();
-                            oldClient.reset();
-                        }
-                        for (const auto &change : changes) {
-                            auto it = std::ranges::find(ap.pairs, change.pair);
-                            if (change.action == "subscribe" && it == ap.pairs.end())
-                                ap.pairs.push_back(change.pair);
-                            else if (change.action == "unsubscribe" && it != ap.pairs.end())
-                                ap.pairs.erase(it);
-                        }
-                        if (ap.pairs.size() > 1024)
-                            throw BufferOverrun("Subscription limit exceeded");
-                        event("subscription_change_reconnect_gap");
-                    }
-                }
                 if (!oldClient) {
-                    qFlags.pairs = ap.pairs;
                     qFlags.cid = cid;
                     if (!waitForCollector(qFlags.reset))
                         break;
-                    if (ap.pairs.empty()) {
-                        sleepWithFlagCheck(stopFlag, std::chrono::milliseconds(20));
-                        continue;
-                    }
                     oldClient = std::make_unique<Client>(ap, cid, srb, cfg.runtimeCfg);
                     oldClient->run();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
@@ -176,31 +146,4 @@ void StreamService::streamLoop(
     }
     if (overlap.owns_lock())
         isWsOverlapping.store(false, std::memory_order_release);
-}
-
-void StreamService::updateSubscriptions(
-    const std::string &action,
-    const Market market,
-    const std::string &pair
-) {
-    if (action != "subscribe" && action != "unsubscribe")
-        throw std::invalid_argument("Unknown subscription action");
-    if (pair.empty() || !std::ranges::all_of(pair, [](unsigned char ch) {
-            return std::isalnum(ch) || ch == '_';
-        }))
-        throw std::invalid_argument("Invalid instrument name");
-    auto normalized = pair;
-    std::ranges::transform(normalized, normalized.begin(), [](unsigned char ch) {
-        return static_cast<char>(std::tolower(ch));
-    });
-    const std::lock_guard lock(subscriptionMutex);
-    for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
-        auto i = apSrbIdx(market, streamType);
-        if (!srbs[i])
-            throw std::invalid_argument("Market is not configured");
-        if (subscriptions[i].size() >= 64)
-            throw std::runtime_error("Subscription command queue is full");
-    }
-    for (auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-        subscriptions[apSrbIdx(market, streamType)].push_back({action, normalized});
 }
