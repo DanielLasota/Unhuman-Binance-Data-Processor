@@ -30,7 +30,7 @@ private:
     DataSinkCfg cfg;
     std::atomic<bool> stopFlag{false};
     std::atomic<bool> uploaderStopFlag{false};
-    QueueFlagsPool qfp;
+    std::array<QueueFlags, 6> queueFlags;
     Srbs srbs;
     FailureState failure;
     std::unique_ptr<DataCollector> dataCollector;

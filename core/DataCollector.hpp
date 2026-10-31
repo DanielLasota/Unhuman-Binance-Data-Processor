@@ -4,7 +4,7 @@
 #include "core/SharedRingBuffer.hpp"
 #include "core/TradeQueue.hpp"
 #include "core/DifferenceDepthQueue.hpp"
-#include "core/QueueFlagsPool.hpp"
+#include "core/QueueFlags.hpp"
 #include "utils/Runtime.hpp"
 #include <array>
 #include <condition_variable>
@@ -19,7 +19,7 @@ class DataCollector {
 public:
     DataCollector(
         const DataSinkCfg &cfg,
-        QueueFlagsPool &queueFlagsPool,
+        std::array<QueueFlags,6> &queueFlags,
         std::atomic<bool> &stopFlag,
         Srbs &srbs,
         FailureState &failure,
@@ -38,8 +38,8 @@ private:
         bool switchingWs = false;
     };
     struct ArchiveMessage {
-        Market market;
-        StreamType streamType;
+        Market m;
+        StreamType st;
         std::string pair;
         std::string msg;
         std::size_t bytes;
@@ -53,9 +53,9 @@ private:
         bool cid
     );
     DataSinkCfg cfg;
-    QueueFlagsPool &queueFlagsPool;
+    std::array<QueueFlags, 6> &queueFlags;
     std::atomic<bool> &stopFlag;
-    Srbs &channels;
+    Srbs &srbs;
     FailureState &failure;
     std::array<Lane, 6> lanes;
     std::deque<ArchiveMessage> archive;

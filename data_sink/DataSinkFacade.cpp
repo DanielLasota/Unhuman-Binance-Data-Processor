@@ -7,8 +7,7 @@ BinanceDataSink::BinanceDataSink(
     const DataSinkCfg &cfg,
     const std::function<void(std::string_view)> &observer
 )
-    : cfg(cfg),
-      qfp(cfg) {
+    : cfg(cfg) {
     this->cfg.validate();
 
     initializeNetwork();
@@ -21,8 +20,8 @@ BinanceDataSink::BinanceDataSink(
             srbs[apSrbIdx(m, st)] = std::make_unique<SharedRingBuffer>(this->cfg.runtimeCfg.srbCapacityBytes, this->cfg.runtimeCfg.maxMessageBytes);
     }
 
-    dataCollector = std::make_unique<DataCollector>(this->cfg, qfp, stopFlag, srbs, failure, observer);
-    streamSrv = std::make_unique<StreamService>(this->cfg, qfp, stopFlag, srbs, failure);
+    dataCollector = std::make_unique<DataCollector>(this->cfg, queueFlags, stopFlag, srbs, failure, observer);
+    streamSrv = std::make_unique<StreamService>(this->cfg, queueFlags, stopFlag, srbs, failure);
     snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag, observer);
 
     if (this->cfg.showLogo)

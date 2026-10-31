@@ -4,16 +4,18 @@
 
 DataCollector::DataCollector(
     const DataSinkCfg &cfg,
-    QueueFlagsPool &queueFlagsPool,
+    std::array<
+        QueueFlags,
+        6> &queueFlags,
     std::atomic<bool> &stopFlag,
     Srbs &srbs,
     FailureState &failure,
     std::function<void(std::string_view)> observer
 )
     : cfg(cfg),
-      queueFlagsPool(queueFlagsPool),
+      queueFlags(queueFlags),
       stopFlag(stopFlag),
-      channels(srbs),
+      srbs(srbs),
       failure(failure),
       observer(std::move(observer)) {
     for (auto market : cfg.instruments.getMarkets()) {
@@ -31,9 +33,9 @@ DataCollector::DataCollector(
 
 void DataCollector::updateQueue(std::size_t i) {
     auto &lane = lanes[i];
-    auto &flags = queueFlagsPool.getFlags(lane.ap.market, lane.ap.streamType);
+    auto &flags = queueFlags[i];
     auto update = [&](auto &queue) {
-        if (flags.reset.load(std::memory_order_acquire) && channels[i]->empty()) {
+        if (flags.reset.load(std::memory_order_acquire) && srbs[i]->empty()) {
             queue.didWsSwitch = false;
             queue.setContinuousListeningMode();
             if constexpr (requires { queue.lastMsgSigns; })
@@ -43,7 +45,7 @@ void DataCollector::updateQueue(std::size_t i) {
             flags.didWsSwitch.store(false, std::memory_order_release);
             flags.reset.store(false, std::memory_order_release);
         }
-        if (flags.setSwitchingWsMode.load(std::memory_order_acquire) && channels[i]->empty()) {
+        if (flags.setSwitchingWsMode.load(std::memory_order_acquire) && srbs[i]->empty()) {
             queue.didWsSwitch = false;
             queue.setSwitchingWsMode();
             lane.switchingWs = true;
@@ -64,7 +66,7 @@ void DataCollector::process(
     bool cid
 ) {
     auto &lane = lanes[i];
-    auto &flags = queueFlagsPool.getFlags(lane.ap.market, lane.ap.streamType);
+    auto &flags = queueFlags[i];
     thread_local simdjson::dom::parser parser;
     if (msg.find("\"stream\"") == std::string::npos) {
         if (!lane.switchingWs && cid != (lane.tq ? lane.tq->acceptedCid : lane.ddq->acceptedCid))
@@ -144,7 +146,7 @@ void DataCollector::archiveLoop() {
                     break;
             }
             if (hasMessage) {
-                store.append(message.market, message.streamType, message.pair, message.msg, message.bytes);
+                store.append(message.m, message.st, message.pair, message.msg, message.bytes);
                 if (observer)
                     observer(message.msg);
             }
@@ -172,13 +174,13 @@ void DataCollector::run() {
         for (;;) {
             bool allDone = true;
             for (std::size_t i = 0; i < lanes.size(); ++i) {
-                if (!channels[i])
+                if (!srbs[i])
                     continue;
-                if (channels[i]->getNowait(msg, ts, cid))
+                if (srbs[i]->getNowait(msg, ts, cid))
                     process(i, msg, ts, cid);
                 else
                     updateQueue(i);
-                if (!channels[i]->producerDone.load(std::memory_order_acquire) || !channels[i]->empty())
+                if (!srbs[i]->producerDone.load(std::memory_order_acquire) || !srbs[i]->empty())
                     allDone = false;
             }
             if (allDone)

@@ -1,9 +1,10 @@
 #pragma once
 
-#include "enums/DataSinkCfg.hpp"
+#include "enums/Market.hpp"
 #include "enums/StreamType.hpp"
-#include <array>
 #include <atomic>
+#include <cstddef>
+#include <stdexcept>
 
 inline std::size_t apSrbIdx(
     Market market,
@@ -19,19 +20,4 @@ struct QueueFlags {
     std::atomic<bool> didWsSwitch{false};
     std::atomic<bool> setSwitchingWsMode{false};
     std::atomic<bool> reset{false};
-};
-
-class QueueFlagsPool {
-public:
-    explicit QueueFlagsPool(const DataSinkCfg &) {
-    }
-    QueueFlags &getFlags(
-        const Market market,
-        const StreamType streamType
-    ) {
-        return flags[apSrbIdx(market, streamType)];
-    }
-
-private:
-    std::array<QueueFlags, 6> flags;
 };

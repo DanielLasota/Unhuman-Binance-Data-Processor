@@ -1,5 +1,11 @@
 # Project state
 
+## Direct per-lane queue flags - 2026-10-31
+
+Removed QueueFlagsPool and its unused configuration constructor/getFlags lookup. QueueFlags.hpp retains the four atomic boolean requests/acknowledgements and apSrbIdx mapping. BinanceDataSink owns a fixed six-entry QueueFlags array shared by reference with StreamService and DataCollector. Each streamLoop receives its own QueueFlags reference; the collector selects the matching flags directly by SRB index. Collector ownership of TQ/DDQ strategy changes, drained-ring acknowledgements, release/acquire ordering, CID preservation, reconnect and shutdown behavior are unchanged. Adapted the existing collector regressions and updated MAP.md, IMPLEMENTATION.md and AGENTS.md. Preserved the user's DataCollector member renames; the reference Python project was read but not modified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both profiles passed RuntimeTest, IntegrationTest and all 45 original queue cases (47/47 each), covering all six lanes, repeated rotations/resets, pending records, shutdown while waiting for acknowledgement and local WSS cutovers with ordered, duplicate-free archives. Modified C++ files/ranges passed clang-format validation; git diff --check passed. No live Binance/cloud traffic or standalone performance benchmark was run.
+
 ## Stream loop simplification - 2026-10-31
 
 Removed the write-only isWsOverlapping flag from StreamService; overlapLock continues to serialize rotations. Replaced nextRotation and overlapDeadline with one deadline selected by the presence of newCli. Extracted the repeated best-effort client close into a local closeClient helper for reconnect cleanup and normal shutdown. Cutover still propagates old-client close failures, and collector acknowledgements, CID preservation, handshake checks and fatal overrun/overlap handling remain unchanged. Updated MAP.md and IMPLEMENTATION.md. The reference Python project was read but not modified.

@@ -1,5 +1,5 @@
 #include "core/Client.hpp"
-#include "core/QueueFlagsPool.hpp"
+#include "core/QueueFlags.hpp"
 #include "core/URLFactory.hpp"
 #include "utils/Runtime.hpp"
 #include <iostream>

@@ -55,7 +55,7 @@ bool waitUntil(
 void checkFiltering() {
     auto cfg = collectorConfig();
     auto channels = makeChannels(cfg);
-    QueueFlagsPool flags(cfg);
+    std::array<QueueFlags, 6> flags;
     FailureState failure;
     std::atomic<bool> stop{false};
     std::array<std::vector<std::string>, 6> expected, actual;
@@ -71,9 +71,7 @@ void checkFiltering() {
     });
     for (std::size_t i = 0; i < channels.size(); ++i) {
         auto &ring = *channels[i];
-        const auto market = static_cast<Market>(i % 3 + 1);
-        const auto type = i < 3 ? StreamType::TradeStream : StreamType::DifferenceDepthStream;
-        auto &qFlags = flags.getFlags(market, type);
+        auto &qFlags = flags[i];
         const auto request = [&](std::atomic<bool> &flag) {
             flag.store(true, std::memory_order_release);
             assert(waitUntil([&] {
@@ -135,10 +133,8 @@ void checkFiltering() {
     for (std::size_t i = 0; i < channels.size(); ++i) {
         assert(actual[i] == expected[i]);
         assert(collector.received[i] == received[i] && collector.receivedBytes[i] == bytes[i]);
-        const auto market = static_cast<Market>(i % 3 + 1);
-        const auto type = i < 3 ? StreamType::TradeStream : StreamType::DifferenceDepthStream;
-        assert(!flags.getFlags(market, type).didWsSwitch);
-        assert(!flags.getFlags(market, type).reconnect);
+        assert(!flags[i].didWsSwitch);
+        assert(!flags[i].reconnect);
         count += expected[i].size();
         assert(channels[i]->empty());
     }
@@ -150,7 +146,7 @@ void checkSlowWriter() {
     cfg.instruments.usdMFutures.clear();
     cfg.instruments.coinMFutures.clear();
     auto channels = makeChannels(cfg);
-    QueueFlagsPool flags(cfg);
+    std::array<QueueFlags, 6> flags;
     FailureState failure;
     std::atomic<bool> stop{false};
     std::mutex mutex;
@@ -210,7 +206,7 @@ void checkCollectorFailure(
     cfg.instruments.usdMFutures.clear();
     cfg.instruments.coinMFutures.clear();
     auto channels = makeChannels(cfg);
-    QueueFlagsPool flags(cfg);
+    std::array<QueueFlags, 6> flags;
     FailureState failure;
     std::atomic<bool> stop{false};
     DataCollector collector(cfg, flags, stop, channels, failure, [&](std::string_view) {
@@ -220,7 +216,7 @@ void checkCollectorFailure(
     if (writer)
         assert(channels[0]->putNowait(payload(0, 0), 1, false));
     else {
-        auto &request = flags.getFlags(Market::Spot, StreamType::TradeStream).setSwitchingWsMode;
+        auto &request = flags[apSrbIdx(Market::Spot, StreamType::TradeStream)].setSwitchingWsMode;
         request.store(true, std::memory_order_release);
         std::thread task([&] {
             collector.run();
@@ -240,7 +236,7 @@ void checkCollectorFailure(
 void checkStopWhileWaiting() {
     auto cfg = collectorConfig();
     auto channels = makeChannels(cfg);
-    QueueFlagsPool flags(cfg);
+    std::array<QueueFlags, 6> flags;
     FailureState failure;
     std::atomic<bool> stop{false};
     assert(channels[0]->putNowait(payload(0, 9), 1000000, false));
@@ -249,7 +245,7 @@ void checkStopWhileWaiting() {
         service.run();
     });
     assert(waitUntil([&] {
-        return flags.getFlags(Market::Spot, StreamType::TradeStream).reset.load(std::memory_order_acquire);
+        return flags[apSrbIdx(Market::Spot, StreamType::TradeStream)].reset.load(std::memory_order_acquire);
     }));
     stop.store(true, std::memory_order_release);
     task.join();
@@ -274,7 +270,7 @@ void checkIdleRotation() {
     auto directory = std::filesystem::temp_directory_path() / ("CollectorTest-" + std::to_string(epochNs()));
     cfg.savePath = directory.string();
     auto channels = makeChannels(cfg);
-    QueueFlagsPool flags(cfg);
+    std::array<QueueFlags, 6> flags;
     FailureState failure;
     std::atomic<bool> stop{false};
     DataCollector collector(cfg, flags, stop, channels, failure);

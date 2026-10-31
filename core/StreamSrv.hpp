@@ -10,7 +10,9 @@ class StreamService {
 public:
     StreamService(
         DataSinkCfg cfg,
-        QueueFlagsPool &queueFlagsPool,
+        std::array<
+            QueueFlags,
+            6> &queueFlags,
         std::atomic<bool> &stopFlag,
         Srbs &srbs,
         FailureState &failure
@@ -19,9 +21,12 @@ public:
     std::array<std::atomic<std::uint64_t>, 6> overruns{};
 
 private:
-    void streamLoop(const AssetParams &ap);
+    void streamLoop(
+        const AssetParams &ap,
+        QueueFlags &qFlags
+    );
     DataSinkCfg cfg;
-    QueueFlagsPool &qfp;
+    std::array<QueueFlags, 6> &queueFlags;
     std::atomic<bool> &stopFlag;
     Srbs &srbs;
     FailureState &failure;

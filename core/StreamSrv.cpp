@@ -5,13 +5,15 @@
 
 StreamService::StreamService(
     DataSinkCfg cfg,
-    QueueFlagsPool &queueFlagsPool,
+    std::array<
+        QueueFlags,
+        6> &queueFlags,
     std::atomic<bool> &stopFlag,
     Srbs &srbs,
     FailureState &failure
 )
     : cfg(std::move(cfg)),
-      qfp(queueFlagsPool),
+      queueFlags(queueFlags),
       stopFlag(stopFlag),
       srbs(srbs),
       failure(failure) {
@@ -24,7 +26,7 @@ void StreamService::run() {
             for (const auto st : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
                 AssetParams ap{m, st, cfg.instruments.getPairs(m), {}};
                 tasks.emplace_back([this, ap] {
-                    streamLoop(ap);
+                    streamLoop(ap, queueFlags[apSrbIdx(ap.market, ap.streamType)]);
                 });
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
@@ -43,10 +45,12 @@ void StreamService::run() {
             srb->producerDone.store(true, std::memory_order_release);
 }
 
-void StreamService::streamLoop(const AssetParams &ap) {
+void StreamService::streamLoop(
+    const AssetParams &ap,
+    QueueFlags &qFlags
+) {
     const auto i = apSrbIdx(ap.market, ap.streamType);
     auto &srb = *srbs[i];
-    auto &qFlags = qfp.getFlags(ap.market, ap.streamType);
 
     std::unique_ptr<Client> oldCli;
     std::unique_ptr<Client> newCli;
