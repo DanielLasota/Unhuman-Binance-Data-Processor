@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/QueuedMessage.hpp"
-#include "core/Exceptions.hpp"
 #include "enums/Market.hpp"
 #include <mutex>
 #include <set>
@@ -12,6 +11,7 @@
 #include <string>
 
 class DifferenceDepthQueue {
+
 public:
     class QueueStrategy {
     public:
@@ -34,6 +34,7 @@ public:
     private:
         DifferenceDepthQueue &context;
     };
+
     class SwitchingWsStrategy final : public QueueStrategy {
     public:
         explicit SwitchingWsStrategy(DifferenceDepthQueue &context)
@@ -74,10 +75,10 @@ public:
     DifferenceDepthQueue &operator=(const DifferenceDepthQueue &) = delete;
     static int getInstanceCount();
     static void clearInstances();
-    Market market() const {
+    [[nodiscard]] Market market() const {
         return marketValue;
     }
-    void updatePairsN(int n);
+    void updatePairsN(int n) const;
     void setContinuousListeningMode();
     void setSwitchingWsMode();
     void
@@ -86,10 +87,10 @@ public:
         bool cid);
     std::string get();
     std::string getNowait();
-    bool empty() const {
+    [[nodiscard]] bool empty() const {
         return queue.empty();
     }
-    std::size_t qsize() const {
+    [[nodiscard]] std::size_t qsize() const {
         return queue.size();
     }
     void close() {

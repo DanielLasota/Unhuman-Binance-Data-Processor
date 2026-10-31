@@ -1,23 +1,26 @@
 #include "core/DifferenceDepthQueue.hpp"
+
+#include "Exceptions.hpp"
 #include "utils/Runtime.hpp"
 #include <regex>
 #include <set>
 #include <stdexcept>
 
 void DifferenceDepthQueue::ContinuousListeningStrategy::put(
-    std::string_view msg,
-    std::uint64_t ts,
-    bool cid
+    const std::string_view msg,
+    const std::uint64_t ts,
+    const bool cid
 ) {
     if (cid != context.acceptedCid)
         return;
+
     context.queue.push_back({msg, ts});
 }
 
 void DifferenceDepthQueue::SwitchingWsStrategy::put(
-    std::string_view msg,
-    std::uint64_t ts,
-    bool cid
+    const std::string_view msg,
+    const std::uint64_t ts,
+    const bool cid
 ) {
     if (cid == context.acceptedCid)
         context.queue.push_back({msg, ts});
@@ -27,16 +30,16 @@ void DifferenceDepthQueue::SwitchingWsStrategy::put(
 }
 
 void DifferenceDepthQueue::SwitchingWsStrategy::appendMsgToCompareStruct(
-    bool id,
+    const bool id,
     int pairsAmount,
-    std::string_view msg
+    const std::string_view msg
 ) {
     auto msgStr = delEventTs(msg);
     maxLengths.try_emplace(id, pairsAmount);
-    auto &messages = twoLastThrows[id];
-    messages.push_back(std::move(msgStr));
-    while (messages.size() > static_cast<std::size_t>(maxLengths.at(id)))
-        messages.pop_front();
+    auto &msgs = twoLastThrows[id];
+    msgs.push_back(std::move(msgStr));
+    while (msgs.size() > static_cast<std::size_t>(maxLengths.at(id)))
+        msgs.pop_front();
 }
 
 std::string DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(std::string_view message) {
@@ -45,25 +48,30 @@ std::string DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(std::string_vi
 }
 
 bool DifferenceDepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
-    int pairsAmount,
-    const std::map<
-        bool,
-        std::deque<std::string>> &twoLastThrows
+    const int pairsAmount,
+    const std::map<bool, std::deque<std::string>> &twoLastThrows
 ) {
     if (twoLastThrows.size() < 2)
         return false;
+
     const auto &lastThrow = twoLastThrows.begin()->second;
     const auto &secondLastThrow = std::next(twoLastThrows.begin())->second;
+
     if (lastThrow.size() != static_cast<std::size_t>(pairsAmount) || secondLastThrow.size() != static_cast<std::size_t>(pairsAmount))
         return false;
+
     std::set<std::string> lastThrowStreamsSet;
     std::set<std::string> secondLastThrowStreamsSet;
+
     for (const auto &entry : lastThrow)
         lastThrowStreamsSet.insert(streamName(entry));
+
     for (const auto &entry : secondLastThrow)
         secondLastThrowStreamsSet.insert(streamName(entry));
+
     if (lastThrowStreamsSet.size() != static_cast<std::size_t>(pairsAmount) || secondLastThrowStreamsSet.size() != static_cast<std::size_t>(pairsAmount))
         return false;
+
     return lastThrow == secondLastThrow;
 }
 
@@ -86,8 +94,8 @@ void DifferenceDepthQueue::SwitchingWsStrategy::updatePairsAmount(int val) {
 }
 
 DifferenceDepthQueue::DifferenceDepthQueue(
-    Market market,
-    int pairsN,
+    const Market market,
+    const int pairsN,
     std::queue<std::string> *globalQueue
 )
     : srb(globalQueue),
@@ -102,44 +110,53 @@ DifferenceDepthQueue::DifferenceDepthQueue(
     }
     instances.insert(this);
 }
+
 DifferenceDepthQueue::~DifferenceDepthQueue() {
     const std::lock_guard lock(instancesMutex);
     instances.erase(this);
 }
+
 int DifferenceDepthQueue::getInstanceCount() {
     const std::lock_guard lock(instancesMutex);
     return static_cast<int>(instances.size());
 }
+
 void DifferenceDepthQueue::clearInstances() {
     const std::lock_guard lock(instancesMutex);
     instances.clear();
 }
-void DifferenceDepthQueue::updatePairsN(int n) {
+
+void DifferenceDepthQueue::updatePairsN(const int n) const {
     if (auto *switching = dynamic_cast<SwitchingWsStrategy *>(strategy.get()))
         switching->updatePairsAmount(n);
 }
+
 void DifferenceDepthQueue::setContinuousListeningMode() {
     strategy = std::make_shared<ContinuousListeningStrategy>(*this);
 }
+
 void DifferenceDepthQueue::setSwitchingWsMode() {
     strategy = std::make_shared<SwitchingWsStrategy>(*this);
 }
+
 void DifferenceDepthQueue::put(
-    std::string_view msg,
-    std::uint64_t ts,
-    bool cid
+    const std::string_view msg,
+    const std::uint64_t ts,
+    const bool cid
 ) {
-    auto currentStrategy = strategy;
+    const auto currentStrategy = strategy;
     currentStrategy->put(msg, ts, cid);
 }
+
 std::string DifferenceDepthQueue::get() {
     if (queue.empty())
         throw std::out_of_range("Empty DifferenceDepthQueue");
-    auto message = queue.front();
-    auto result = withReceiveTimestamp(message.msg, message.ts);
+    auto msg = queue.front();
+    auto result = withReceiveTimestamp(msg.msg, msg.ts);
     queue.pop_front();
     return result;
 }
+
 std::string DifferenceDepthQueue::getNowait() {
     return get();
 }

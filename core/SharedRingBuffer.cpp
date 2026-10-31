@@ -38,9 +38,12 @@ void SharedRingBuffer::copyOut(
 ) const noexcept {
     if (!ln)
         return;
+
     const auto offset = pos & mask;
     const auto first = std::min(ln, capacity - offset);
+
     std::memcpy(destination, data.get() + offset, first);
+
     if (first < ln)
         std::memcpy(destination + first, data.get(), ln - first);
 }

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <string>
 #include <memory>
 
@@ -19,8 +18,8 @@ struct RuntimeCfg {
     int retryIntervalSeconds = 3600;
     bool pinThreads = true;
     bool snapshots = true;
-    int downstreamCpu = 0;
-    std::array<int, 6> clientsCpus{2, 4, 6, 8, 10, 12};
+    int downstreamCpu = 10;
+    std::array<int, 6> clientsCpus{14, 0, 12, 6, 2, 4};
     std::array<std::string, 6> streamUrls{};
     std::array<std::string, 3> snapshotUrls{};
     std::string caFile;

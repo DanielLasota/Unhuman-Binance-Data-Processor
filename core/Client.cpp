@@ -6,7 +6,7 @@
 
 Client::Client(
     const AssetParams &ap,
-    bool cid,
+    const bool cid,
     SharedRingBuffer &clientToCollectorSrb,
     const RuntimeCfg &runtime
 )
@@ -33,7 +33,7 @@ void Client::close() {
 bool Client::poll() {
     if (!ws)
         throw std::logic_error("Client is not started");
-    bool progress = ws->poll([&](std::string_view msg, std::uint64_t ns) {
+    const bool progress = ws->poll([&](const std::string_view msg, const std::uint64_t ns) {
         if (!putNowait(msg, ns))
             throw BufferOverrun("Ingress byte ring exhausted; stream stopped with explicit gap");
     });

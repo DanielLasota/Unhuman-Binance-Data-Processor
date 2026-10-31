@@ -9,23 +9,28 @@
 class SharedRingBuffer {
 public:
     static constexpr std::size_t metaSize = sizeof(std::uint8_t) + sizeof(std::uint64_t) + sizeof(std::uint32_t);
+
     SharedRingBuffer(
         std::size_t capacity,
         std::size_t maxMsgBytes
     );
+
     bool putNowait(
         std::string_view msg,
         std::uint64_t ts,
         bool cid
     ) noexcept;
+
     bool getNowait(
         std::string &msg,
         std::uint64_t &ts,
         bool &cid
     );
+
     bool empty() const noexcept {
         return read.load(std::memory_order_acquire) == write.load(std::memory_order_acquire);
     }
+
     void close() noexcept {
         producerDone.store(true, std::memory_order_release);
     }

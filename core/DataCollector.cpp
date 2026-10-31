@@ -4,36 +4,35 @@
 
 DataCollector::DataCollector(
     const DataSinkCfg &cfg,
-    std::array<
-        QueueFlags,
-        6> &queueFlags,
+    std::array<QueueFlags,6> &qf,
     std::atomic<bool> &stopFlag,
     Srbs &srbs,
     FailureState &failure,
     std::function<void(std::string_view)> observer
 )
     : cfg(cfg),
-      queueFlags(queueFlags),
+      queueFlags(qf),
       stopFlag(stopFlag),
       srbs(srbs),
       failure(failure),
       observer(std::move(observer)) {
-    for (auto market : cfg.instruments.getMarkets()) {
-        for (const auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
-            auto &lane = lanes[apSrbIdx(market, streamType)];
-            lane.ap = AssetParams{market, streamType, cfg.instruments.getPairs(market), {}};
+    for (auto m : cfg.instruments.getMarkets()) {
+        for (const auto st : {StreamType::TradeStream, StreamType::DifferenceDepthStream}) {
+            auto &lane = lanes[apSrbIdx(m, st)];
+            lane.ap = AssetParams{m, st, cfg.instruments.getPairs(m), {}};
             auto pairsN = static_cast<int>(lane.ap.pairs.size());
-            if (streamType == StreamType::TradeStream)
-                lane.tq = std::make_unique<TradeQueue>(market, pairsN);
+            if (st == StreamType::TradeStream)
+                lane.tq = std::make_unique<TradeQueue>(m, pairsN);
             else
-                lane.ddq = std::make_unique<DifferenceDepthQueue>(market, pairsN);
+                lane.ddq = std::make_unique<DifferenceDepthQueue>(m, pairsN);
         }
     }
 }
 
-void DataCollector::updateQueue(std::size_t i) {
+void DataCollector::updateQueue(const std::size_t i) {
     auto &lane = lanes[i];
     auto &flags = queueFlags[i];
+
     auto update = [&](auto &queue) {
         if (flags.reset.load(std::memory_order_acquire) && srbs[i]->empty()) {
             queue.didWsSwitch = false;
@@ -60,7 +59,7 @@ void DataCollector::updateQueue(std::size_t i) {
 }
 
 void DataCollector::process(
-    std::size_t i,
+    const std::size_t i,
     const std::string &msg,
     std::uint64_t ts,
     bool cid
@@ -68,12 +67,13 @@ void DataCollector::process(
     auto &lane = lanes[i];
     auto &flags = queueFlags[i];
     thread_local simdjson::dom::parser parser;
+
     if (msg.find("\"stream\"") == std::string::npos) {
         if (!lane.switchingWs && cid != (lane.tq ? lane.tq->acceptedCid : lane.ddq->acceptedCid))
             return;
         bool reconnect = msg.find("serverShutdown") != std::string::npos;
         try {
-            auto document = parser.parse(msg).value();
+            const auto document = parser.parse(msg).value();
             simdjson::dom::element code;
             reconnect = reconnect || !document["code"].get(code);
         } catch (const simdjson::simdjson_error &) {
@@ -90,23 +90,33 @@ void DataCollector::process(
     receivedBytes[i].fetch_add(msg.size(), std::memory_order_relaxed);
     const auto document = parser.parse(msg).value();
     std::string_view stream = document["stream"].get_string();
-    auto separator = stream.find('@');
+
+    const auto separator = stream.find('@');
     if (separator == std::string_view::npos)
         throw std::runtime_error("Malformed combined stream name");
-    auto pair = stream.substr(0, separator);
+    const auto pair = stream.substr(0, separator);
     if (std::ranges::find(lane.ap.pairs, pair) == lane.ap.pairs.end())
         throw std::runtime_error("Received an unsubscribed instrument");
+
     auto expected = lane.ap.streamType == StreamType::TradeStream ? "@trade" : "@depth@100ms";
+
     if (stream.substr(separator) != expected)
         throw std::runtime_error("Unexpected stream kind; raw trade feed is required");
+
     if (msg.find(pair) == std::string::npos)
         throw std::runtime_error("Escaped instrument names are not supported");
+
     const std::string ownedPair(pair);
     ts = lane.ap.market == Market::Spot ? roundEpochNsToUs(ts) : roundEpochNsToMs(ts);
     auto filter = [&](auto &queue) {
         queue.put(msg, ts, cid);
         while (!queue.empty()) {
-            ArchiveMessage output{lane.ap.market, lane.ap.streamType, ownedPair, queue.getNowait(), msg.size() + 32};
+            ArchiveMessage output{
+                lane.ap.market,
+                lane.ap.streamType,
+                ownedPair,
+                queue.getNowait(),
+                msg.size() + 32};
             {
                 const std::lock_guard lock(archiveMutex);
                 archive.push_back(std::move(output));

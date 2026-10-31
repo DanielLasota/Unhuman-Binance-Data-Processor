@@ -19,7 +19,7 @@ class DataCollector {
 public:
     DataCollector(
         const DataSinkCfg &cfg,
-        std::array<QueueFlags,6> &queueFlags,
+        std::array<QueueFlags,6> &qf,
         std::atomic<bool> &stopFlag,
         Srbs &srbs,
         FailureState &failure,
