@@ -1,5 +1,11 @@
 # Project state
 
+## Formatter spacing and single-parameter signatures - 2026-10-31
+
+Set MaxEmptyLinesToKeep to 1 and disabled forced parameter breaks in function definitions. Single-parameter functions and constructors stay compact, while AlwaysOnePerLine retains vertical signatures with multiple parameters. Updated MAP.md and AGENTS.md. Existing source edits were preserved.
+
+Validation: the bundled clang-format processed function and constructor declarations/definitions and collapsed repeated empty lines; a second pass was identical. No C++ or CMake changes were made, so no application build was needed.
+
 ## QueueFlags CID removed - 2026-10-31
 
 Removed QueueFlags::cid and its StreamService assignment. Collector reset now preserves the queue's acceptedCid/notAcceptedCid instead of overwriting them from shared flags. Clients and filters start with accepted CID false, completed rotations synchronize the change through didWsSwitch, and reconnect retains the current CID. The drained-ring reset request/acknowledgement and release/acquire ordering remain unchanged. Extended CollectorTest to reset at startup and after each of four rotations on all six lanes, checking accepted/rejected messages for both CID values and draining pending server replies. Replaced the test-only CID change through reset with a repeated reset preserving the active CID. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md; preserved existing working-tree edits and left the reference Python project unchanged.

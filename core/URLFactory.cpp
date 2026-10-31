@@ -43,9 +43,7 @@ std::string URLFactory::getDifferenceDepthSnapshotUrl(
     return std::string(baseUrl) + ap.pairs.front() + "&limit=" + std::to_string(actualLimit);
 }
 
-std::string URLFactory::getStreamUrl(
-    const AssetParams &ap
-) {
+std::string URLFactory::getStreamUrl(const AssetParams &ap) {
     if (ap.pairs.empty()) {
         throw std::invalid_argument("A stream requires at least one pair");
     }

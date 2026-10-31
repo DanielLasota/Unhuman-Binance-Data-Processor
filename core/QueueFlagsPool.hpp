@@ -23,9 +23,7 @@ struct QueueFlags {
 
 class QueueFlagsPool {
 public:
-    explicit QueueFlagsPool(
-        const DataSinkCfg &
-    ) {
+    explicit QueueFlagsPool(const DataSinkCfg &) {
     }
     QueueFlags &getFlags(
         Market market,

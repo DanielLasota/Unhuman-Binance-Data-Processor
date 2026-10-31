@@ -23,9 +23,7 @@ public:
     };
     class ContinuousListeningStrategy final : public QueueStrategy {
     public:
-        explicit ContinuousListeningStrategy(
-            DifferenceDepthQueue &context
-        )
+        explicit ContinuousListeningStrategy(DifferenceDepthQueue &context)
             : context(context) {
         }
         void
@@ -38,9 +36,7 @@ public:
     };
     class SwitchingWsStrategy final : public QueueStrategy {
     public:
-        explicit SwitchingWsStrategy(
-            DifferenceDepthQueue &context
-        )
+        explicit SwitchingWsStrategy(DifferenceDepthQueue &context)
             : context(context) {
         }
         void

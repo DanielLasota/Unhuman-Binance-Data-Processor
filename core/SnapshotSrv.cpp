@@ -39,9 +39,7 @@ void SnapshotSrv::run() {
     }
 }
 
-std::string SnapshotSrv::requestSnapshotWithTimestamps(
-    const AssetParams &ap
-) {
+std::string SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) {
     auto url = cfg.runtimeCfg.snapshotUrls[static_cast<std::size_t>(ap.market) - 1];
     if (url.empty())
         url = URLFactory::getDifferenceDepthSnapshotUrl(ap);

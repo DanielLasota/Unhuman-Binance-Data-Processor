@@ -3,7 +3,6 @@
 #include <iostream>
 #include <utility>
 
-
 StreamService::StreamService(
     DataSinkCfg cfg,
     QueueFlagsPool &queueFlagsPool,
@@ -33,31 +32,36 @@ void StreamService::run() {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
     }
+
     for (auto &task : tasks)
         if (task.joinable())
             task.join();
+
     for (auto &srb : srbs)
         if (srb)
             srb->producerDone.store(true, std::memory_order_release);
 }
 
-void StreamService::streamLoop(const AssetParams& ap) {
-    auto i = apSrbIdx(ap.market, ap.streamType);
+void StreamService::streamLoop(const AssetParams &ap) {
+    const auto i = apSrbIdx(ap.market, ap.streamType);
     auto &srb = *srbs[i];
     auto &qFlags = qfp.getFlags(ap.market, ap.streamType);
-    std::unique_ptr<Client> oldClient;
-    std::unique_ptr<Client> newClient;
+
+    std::unique_ptr<Client> oldCli;
+    std::unique_ptr<Client> newCli;
     std::unique_lock overlap(overlapLock, std::defer_lock);
-    bool cid = false;
+
     auto waitForCollector = [&](std::atomic<bool> &request) {
         request.store(true, std::memory_order_release);
         while (request.load(std::memory_order_acquire) && !stopFlag.load(std::memory_order_acquire))
             std::this_thread::sleep_for(std::chrono::microseconds(100));
         return !stopFlag.load(std::memory_order_acquire);
     };
-    const auto source = std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType));
+
+    const auto apStr = std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType));
 
     try {
+        bool cid = false;
         pinThread(cfg.runtimeCfg.clientsCpus[i], cfg.runtimeCfg.pinThreads);
 
         auto nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
@@ -65,69 +69,79 @@ void StreamService::streamLoop(const AssetParams& ap) {
 
         while (!stopFlag.load(std::memory_order_acquire)) {
             try {
-                if (!oldClient) {
+                if (!oldCli) {
                     if (!waitForCollector(qFlags.reset))
                         break;
-                    oldClient = std::make_unique<Client>(ap, cid, srb, cfg.runtimeCfg);
-                    oldClient->run();
+                    oldCli = std::make_unique<Client>(ap, cid, srb, cfg.runtimeCfg);
+                    oldCli->run();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
 
                 if (qFlags.reconnect.load(std::memory_order_acquire))
                     throw std::runtime_error("WebSocket server requested reconnect or rejected a request");
 
-                if (newClient && qFlags.didWsSwitch.load(std::memory_order_acquire)) {
-                    oldClient->close();
-                    oldClient = std::move(newClient);
-                    cid = oldClient->cid;
+                if (newCli && qFlags.didWsSwitch.load(std::memory_order_acquire)) {
+                    oldCli->close();
+                    oldCli = std::move(newCli);
+                    cid = oldCli->cid;
                     isWsOverlapping.store(false, std::memory_order_release);
                     overlap.unlock();
                     nextRotation = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-                    std::cout << source << " websockets switched successfully\n";
+                    std::cout << apStr << " websockets switched successfully\n";
                 }
-                bool progress = oldClient->poll();
-                if (newClient)
-                    progress = newClient->poll() || progress;
+
+                bool progress = oldCli->poll();
+
+                if (newCli)
+                    progress = newCli->poll() || progress;
+
                 auto now = std::chrono::steady_clock::now();
-                if (newClient && now >= overlapDeadline)
+
+                if (newCli && now >= overlapDeadline)
                     throw BufferOverrun("Overlap deadline reached without Python state equality");
-                if (!newClient && oldClient->isOpen() && now >= nextRotation && overlap.try_lock()) {
-                    std::cout << source << " started changing ws\n";
+
+                if (!newCli && oldCli->isOpen() && now >= nextRotation && overlap.try_lock()) {
+                    std::cout << apStr << " started changing ws\n";
                     isWsOverlapping.store(true, std::memory_order_release);
                     if (!waitForCollector(qFlags.setSwitchingWsMode))
                         break;
                     if (qFlags.reconnect.load(std::memory_order_acquire))
                         throw std::runtime_error("WebSocket server error before overlap");
-                    newClient = std::make_unique<Client>(ap, !oldClient->cid, srb, cfg.runtimeCfg);
-                    newClient->run();
+                    newCli = std::make_unique<Client>(ap, !oldCli->cid, srb, cfg.runtimeCfg);
+                    newCli->run();
                     overlapDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
                 }
+
                 if (!progress)
                     std::this_thread::sleep_for(std::chrono::microseconds(100));
+
             } catch (const BufferOverrun &) {
                 overruns[i].fetch_add(1, std::memory_order_relaxed);
                 throw;
             } catch (const std::exception &) {
                 if (overlap.owns_lock())
                     throw std::runtime_error("Connection failed during overlap; stopped without an unverified cutover");
-                if (oldClient) {
+                if (oldCli) {
                     try {
-                        oldClient->close();
+                        oldCli->close();
                     } catch (...) {
                     }
-                    oldClient.reset();
+                    oldCli.reset();
                 }
+
                 sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
             }
         }
-        for (auto *client : {oldClient.get(), newClient.get()})
-            if (client) {
+
+        for (auto *cli : {oldCli.get(), newCli.get()})
+            if (cli) {
                 try {
-                    client->close();
+                    cli->close();
                 } catch (...) {
                 }
             }
         srb.close();
+
     } catch (...) {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);

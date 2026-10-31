@@ -29,9 +29,7 @@ DataCollector::DataCollector(
     }
 }
 
-void DataCollector::updateQueue(
-    std::size_t i
-) {
+void DataCollector::updateQueue(std::size_t i) {
     auto &lane = lanes[i];
     auto &flags = queueFlagsPool.getFlags(lane.ap.market, lane.ap.streamType);
     auto update = [&](auto &queue) {

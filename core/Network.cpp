@@ -35,9 +35,7 @@ void secureRandom(
 #endif
 }
 
-std::string base64(
-    std::string_view data
-) {
+std::string base64(std::string_view data) {
     constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string result;
     for (std::size_t i = 0; i < data.size(); i += 3) {
@@ -52,9 +50,7 @@ std::string base64(
     return result;
 }
 
-std::string websocketAccept(
-    std::string_view key
-) {
+std::string websocketAccept(std::string_view key) {
     std::string input(key);
     input += "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     std::array<unsigned char, 20> digest{};
@@ -74,9 +70,7 @@ std::string websocketAccept(
     return base64({reinterpret_cast<const char *>(digest.data()), digest.size()});
 }
 
-std::string urlEncode(
-    std::string_view value
-) {
+std::string urlEncode(std::string_view value) {
     constexpr char hex[] = "0123456789ABCDEF";
     std::string result;
     for (unsigned char ch : value) {

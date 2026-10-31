@@ -21,9 +21,7 @@ public:
             throw std::runtime_error("Existing spool exceeds configured budget");
         used.store(initial);
     }
-    void reserve(
-        std::uint64_t bytes
-    ) {
+    void reserve(std::uint64_t bytes) {
         auto current = used.load(std::memory_order_relaxed);
         for (;;) {
             if (bytes > limit - current)
@@ -32,9 +30,7 @@ public:
                 return;
         }
     }
-    void release(
-        std::uint64_t bytes
-    ) {
+    void release(std::uint64_t bytes) {
         used.fetch_sub(bytes, std::memory_order_relaxed);
     }
 

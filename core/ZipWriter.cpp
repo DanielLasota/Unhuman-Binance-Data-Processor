@@ -43,9 +43,7 @@ ZipWriter::~ZipWriter() {
     if (initialized)
         deflateEnd(&stream);
 }
-void ZipWriter::emit(
-    std::string_view data
-) {
+void ZipWriter::emit(std::string_view data) {
     output(data);
     position += data.size();
 }
@@ -58,9 +56,7 @@ void ZipWriter::number(
         data[i] = static_cast<char>((value >> (i * 8)) & 255);
     emit({data.data(), static_cast<std::size_t>(bytes)});
 }
-void ZipWriter::compress(
-    int flush
-) {
+void ZipWriter::compress(int flush) {
     int result;
     do {
         stream.next_out = reinterpret_cast<Bytef *>(buffer.data());
@@ -71,9 +67,7 @@ void ZipWriter::compress(
         emit({buffer.data(), buffer.size() - stream.avail_out});
     } while (stream.avail_in || (flush == Z_FINISH && result != Z_STREAM_END));
 }
-void ZipWriter::write(
-    std::string_view data
-) {
+void ZipWriter::write(std::string_view data) {
     if (finished)
         throw std::logic_error("ZIP already finalized");
     while (!data.empty()) {

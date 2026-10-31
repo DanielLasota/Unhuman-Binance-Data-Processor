@@ -2,9 +2,7 @@
 #include "utils/FileUtils.hpp"
 #include "utils/Runtime.hpp"
 
-ArchiveSegmentStore::ArchiveSegmentStore(
-    const DataSinkCfg &cfg
-)
+ArchiveSegmentStore::ArchiveSegmentStore(const DataSinkCfg &cfg)
     : cfg(cfg),
       dataWriter(cfg),
       deadline(std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.fileDurationSeconds)) {
@@ -52,9 +50,7 @@ void ArchiveSegmentStore::append(
     segment.bytes += bytes;
 }
 
-void ArchiveSegmentStore::closeSegment(
-    Segment &segment
-) {
+void ArchiveSegmentStore::closeSegment(Segment &segment) {
     if (!segment.records)
         return;
     if (cfg.saveTarget == SaveTargetEnum::Backblaze) {

@@ -32,7 +32,6 @@ public:
     std::atomic<bool> producerDone{false};
 
 private:
-
     friend class ClientBenchmark;
 
     void copyIn(

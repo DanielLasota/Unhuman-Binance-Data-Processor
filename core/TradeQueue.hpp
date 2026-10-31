@@ -22,9 +22,7 @@ public:
     };
     class ContinuousListeningStrategy final : public QueueStrategy {
     public:
-        explicit ContinuousListeningStrategy(
-            TradeQueue &context
-        )
+        explicit ContinuousListeningStrategy(TradeQueue &context)
             : context(context) {
         }
         void
@@ -37,9 +35,7 @@ public:
     };
     class SwitchingWsStrategy final : public QueueStrategy {
     public:
-        explicit SwitchingWsStrategy(
-            TradeQueue &context
-        )
+        explicit SwitchingWsStrategy(TradeQueue &context)
             : context(context) {
         }
         void

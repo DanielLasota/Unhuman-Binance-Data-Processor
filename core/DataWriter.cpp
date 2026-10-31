@@ -29,16 +29,12 @@ ArchiveOutput::ArchiveOutput(
 }
 
 ArchiveOutput::~ArchiveOutput() = default;
-void ArchiveOutput::writeBytes(
-    std::string_view bytes
-) {
+void ArchiveOutput::writeBytes(std::string_view bytes) {
     if (spoolBudget)
         spoolBudget->reserve(bytes.size());
     file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
-void ArchiveOutput::write(
-    std::string_view data
-) {
+void ArchiveOutput::write(std::string_view data) {
     if (finished)
         throw std::logic_error("Archive already closed");
     if (archive)
@@ -59,9 +55,7 @@ std::filesystem::path ArchiveOutput::finish() {
     return filePath;
 }
 
-DataWriter::DataWriter(
-    const DataSinkCfg &cfg
-)
+DataWriter::DataWriter(const DataSinkCfg &cfg)
     : cfg(cfg) {
     if (cfg.saveTarget == SaveTargetEnum::Backblaze)
         s3Client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile);

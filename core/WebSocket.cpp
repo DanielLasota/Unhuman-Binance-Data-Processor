@@ -9,18 +9,14 @@
 #include <stdexcept>
 
 namespace {
-std::string lower(
-    std::string_view value
-) {
+std::string lower(std::string_view value) {
     std::string result(value);
     std::ranges::transform(result, result.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
     });
     return result;
 }
-std::string_view trim(
-    std::string_view value
-) {
+std::string_view trim(std::string_view value) {
     auto first = value.find_first_not_of(" \t\r\n");
     if (first == std::string_view::npos)
         return {};
@@ -154,9 +150,7 @@ bool WebSocket::flushOutput() {
     return true;
 }
 
-bool WebSocket::poll(
-    const MessageHandler &handler
-) {
+bool WebSocket::poll(const MessageHandler &handler) {
     if (state == State::Closed)
         return false;
     if ((state == State::Connecting || state == State::Handshake || state == State::Closing) && std::chrono::steady_clock::now() >= deadline)

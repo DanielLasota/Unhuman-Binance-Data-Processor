@@ -31,9 +31,7 @@ void TradeQueue::SwitchingWsStrategy::put(
     context.lastMsgSigns = std::move(currentMsgSigns);
 }
 
-std::string TradeQueue::SwitchingWsStrategy::getMsgSigns(
-    std::string_view msg
-) {
+std::string TradeQueue::SwitchingWsStrategy::getMsgSigns(std::string_view msg) {
     static const std::regex transactionSignsCompiledPattern(R"pattern("s":"([^"]+)","t":(\d+))pattern");
     std::match_results<std::string_view::const_iterator> match;
     if (!std::regex_search(msg.begin(), msg.end(), match, transactionSignsCompiledPattern))
@@ -69,9 +67,7 @@ void TradeQueue::clearInstances() {
     const std::lock_guard lock(instancesMutex);
     instances.clear();
 }
-void TradeQueue::updatePairsN(
-    int
-) {
+void TradeQueue::updatePairsN(int) {
 }
 void TradeQueue::setContinuousListeningMode() {
     strategy = std::make_shared<ContinuousListeningStrategy>(*this);

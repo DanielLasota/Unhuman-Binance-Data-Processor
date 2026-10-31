@@ -39,9 +39,7 @@ void DifferenceDepthQueue::SwitchingWsStrategy::appendMsgToCompareStruct(
         messages.pop_front();
 }
 
-std::string DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(
-    std::string_view message
-) {
+std::string DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(std::string_view message) {
     static const std::regex eventTimestampCompiledPattern(R"("E":\d+,)");
     return std::regex_replace(std::string(message), eventTimestampCompiledPattern, "");
 }
@@ -77,9 +75,7 @@ void DifferenceDepthQueue::SwitchingWsStrategy::setNewClientIdAsAccepted() {
     context.setContinuousListeningMode();
 }
 
-void DifferenceDepthQueue::SwitchingWsStrategy::updatePairsAmount(
-    int val
-) {
+void DifferenceDepthQueue::SwitchingWsStrategy::updatePairsAmount(int val) {
     if (val < 0)
         throw std::invalid_argument("Negative deque length");
     for (auto &[key, messages] : twoLastThrows) {
@@ -118,9 +114,7 @@ void DifferenceDepthQueue::clearInstances() {
     const std::lock_guard lock(instancesMutex);
     instances.clear();
 }
-void DifferenceDepthQueue::updatePairsN(
-    int n
-) {
+void DifferenceDepthQueue::updatePairsN(int n) {
     if (auto *switching = dynamic_cast<SwitchingWsStrategy *>(strategy.get()))
         switching->updatePairsAmount(n);
 }

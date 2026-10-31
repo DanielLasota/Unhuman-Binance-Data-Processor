@@ -23,7 +23,7 @@ BinPackLongBracedList: false
 AllowAllArgumentsOnNextLine: false
 AllowAllParametersOfDeclarationOnNextLine: false
 BreakAfterReturnType: None
-BreakFunctionDefinitionParameters: true
+BreakFunctionDefinitionParameters: false
 BreakStringLiterals: false
 PackConstructorInitializers: Never
 SpaceBeforeParens: ControlStatements
@@ -38,7 +38,7 @@ IndentAccessModifiers: false
 AccessModifierOffset: -4
 IndentCaseLabels: true
 NamespaceIndentation: None
-MaxEmptyLinesToKeep: 2
+MaxEmptyLinesToKeep: 1
 KeepEmptyLines:
   AtStartOfFile: false
   AtStartOfBlock: true
