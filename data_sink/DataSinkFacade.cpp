@@ -21,6 +21,7 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
 
         if (this->cfg.showLogo)
             std::cout << '\n' << binanceArchiverLogo << '\n';
+
         std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
 }
 
@@ -52,22 +53,26 @@ void BinanceDataSink::run() {
                 dataCollector->run();
             });
         });
+
         t1 = std::thread([this, guarded] {
             guarded([this] {
                 streamSrv->run();
             });
         });
+
         t3 = std::thread([this, guarded] {
             guarded([this] {
                 snapshotSrv->run();
             });
         });
+
         if (emergencySender)
             t4 = std::thread([this, guarded] {
                 guarded([this] {
                     emergencySender->run();
                 });
             });
+
     } catch (...) {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);

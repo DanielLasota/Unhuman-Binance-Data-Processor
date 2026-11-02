@@ -3,10 +3,10 @@
 #include <simdjson.h>
 #include <iostream>
 
-Client::Client(const AssetParams &ap, const bool cid, SRB &clientToCollectorSrb, const RuntimeCfg &runtime):
+Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const RuntimeCfg &runtime):
     ap(ap),
     cid(cid),
-    clientToCollectorSrb(clientToCollectorSrb),
+    srb(srb),
     runtime(runtime) {
     auto &overrideUrl = runtime.streamUrls[apSrbIdx(ap.market, ap.streamType)];
     url = overrideUrl.empty() ? URLFactory::getStreamUrl(ap) : overrideUrl;

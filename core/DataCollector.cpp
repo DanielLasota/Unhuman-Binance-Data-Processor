@@ -44,7 +44,7 @@ void DataCollector::process(Market market, StreamType streamType, const std::str
             auto output = queue->getNowait();
             {
                 const std::lock_guard lock(archiveMutex);
-                archive.push_back({market, streamType, pair, std::move(output), msg.size() + 32});
+                archMsg.push_back({market, streamType, pair, std::move(output), msg.size() + 32});
             }
             archiveReady.notify_one();
         }
@@ -60,23 +60,25 @@ void DataCollector::archiveLoop() {
             store.rotate();
             std::unique_lock lock(archiveMutex);
             archiveReady.wait_for(lock, std::chrono::milliseconds(100), [&] {
-                return collectorDone || !archive.empty();
+                return collectorDone || !archMsg.empty();
             });
-            if (archive.empty()) {
+            if (archMsg.empty()) {
                 if (collectorDone)
                     break;
                 continue;
             }
-            auto msg = std::move(archive.front());
-            archive.pop_front();
+            auto msg = std::move(archMsg.front());
+            archMsg.pop_front();
             lock.unlock();
             store.append(msg.m, msg.st, msg.pair, msg.msg, msg.bytes);
         }
         store.flush();
+
     } catch (...) {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
     }
+
     archiverDone.store(true, std::memory_order_release);
 }
 
@@ -95,6 +97,7 @@ void DataCollector::run() {
 
         for (;;) {
             bool allDone = true;
+
             for (const auto &[key, queue] : queuePool.queueLookup) {
                 const auto [market, streamType] = key;
                 if (cfg.instruments.getPairs(market).empty())
@@ -105,8 +108,10 @@ void DataCollector::run() {
                 if (!srb.producerDone.load(std::memory_order_acquire) || !srb.empty())
                     allDone = false;
             }
+
             if (allDone)
                 break;
+
             if (archiverDone.load(std::memory_order_acquire))
                 failure.rethrow();
         }

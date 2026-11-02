@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/DifferenceDepthQueue.hpp"
+#include "core/DepthQueue.hpp"
 #include "core/TradeQueue.hpp"
 #include "enums/DataSinkCfg.hpp"
 #include <map>
@@ -9,7 +9,7 @@
 
 class QueuePoolDataSink {
     public:
-        using Queue = std::variant<DifferenceDepthQueue *, TradeQueue *>;
+        using Queue = std::variant<DepthQueue*, TradeQueue*>;
 
         explicit QueuePoolDataSink(const DataSinkCfg &cfg):
             spotDepthQueue(Market::Spot, static_cast<int>(cfg.instruments.spot.size())),
@@ -20,11 +20,11 @@ class QueuePoolDataSink {
             coinMTradeQueue(Market::CoinMFutures, static_cast<int>(cfg.instruments.coinMFutures.size())) {
         }
 
-        DifferenceDepthQueue spotDepthQueue;
+        DepthQueue spotDepthQueue;
         TradeQueue spotTradeQueue;
-        DifferenceDepthQueue usdMFuturesDepthQueue;
+        DepthQueue usdMFuturesDepthQueue;
         TradeQueue usdMFuturesTradeQueue;
-        DifferenceDepthQueue coinMFuturesDepthQueue;
+        DepthQueue coinMFuturesDepthQueue;
         TradeQueue coinMTradeQueue;
 
         std::map<std::pair<Market, StreamType>, Queue> queueLookup{

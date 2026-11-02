@@ -1,4 +1,4 @@
-#include "core/DifferenceDepthQueue.hpp"
+#include "core/DepthQueue.hpp"
 #include "test/QueueTestSupport.hpp"
 
 class TestDifferenceDepthQueue {
@@ -63,13 +63,13 @@ class TestDifferenceDepthQueue {
 
         static void
         test_given_too_many_difference_depth_queue_instances_exists_when_creating_new_then_exception_is_thrown() {
-            auto x = DifferenceDepthQueue(Market::Spot, 3);
-            auto y = DifferenceDepthQueue(Market::UsdMFutures, 3);
-            auto z = DifferenceDepthQueue(Market::CoinMFutures, 3);
+            auto x = DepthQueue(Market::Spot, 3);
+            auto y = DepthQueue(Market::UsdMFutures, 3);
+            auto z = DepthQueue(Market::CoinMFutures, 3);
             {
                 bool thrown = false;
                 try {
-                    DifferenceDepthQueue(Market::Spot, 3);
+                    DepthQueue(Market::Spot, 3);
                 } catch (const ClassInstancesAmountLimitException &) {
                     thrown = true;
                 }
@@ -78,34 +78,34 @@ class TestDifferenceDepthQueue {
             x.close();
             y.close();
             z.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
         test_given_checking_amount_of_instances_when_get_instance_count_invocation_then_amount_is_correct() {
-            auto instanceCount = DifferenceDepthQueue::getInstanceCount();
+            auto instanceCount = DepthQueue::getInstanceCount();
             assert((instanceCount == 0));
-            auto x = DifferenceDepthQueue(Market::Spot, 3);
-            auto y = DifferenceDepthQueue(Market::UsdMFutures, 3);
-            auto z = DifferenceDepthQueue(Market::CoinMFutures, 3);
-            assert((DifferenceDepthQueue::getInstanceCount() == 3));
+            auto x = DepthQueue(Market::Spot, 3);
+            auto y = DepthQueue(Market::UsdMFutures, 3);
+            auto z = DepthQueue(Market::CoinMFutures, 3);
+            assert((DepthQueue::getInstanceCount() == 3));
             x.close();
             y.close();
             z.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
         test_given_instances_amount_counter_reset_when_clear_instances_method_invocation_then_amount_is_zero() {
-            auto x = DifferenceDepthQueue(Market::Spot, 3);
-            auto y = DifferenceDepthQueue(Market::UsdMFutures, 3);
-            auto z = DifferenceDepthQueue(Market::CoinMFutures, 3);
-            DifferenceDepthQueue::clearInstances();
-            assert((DifferenceDepthQueue::getInstanceCount() == 0));
+            auto x = DepthQueue(Market::Spot, 3);
+            auto y = DepthQueue(Market::UsdMFutures, 3);
+            auto z = DepthQueue(Market::CoinMFutures, 3);
+            DepthQueue::clearInstances();
+            assert((DepthQueue::getInstanceCount() == 0));
             x.close();
             y.close();
             z.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -113,7 +113,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             auto listenerId = false;
             std::this_thread::sleep_for(std::chrono::duration<double>(0.01));
             ddq.acceptedCid = false;
@@ -159,7 +159,7 @@ class TestDifferenceDepthQueue {
             )));
             assert((queueContentList.size() == 1));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -167,7 +167,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             auto oldStreamListenerId = false;
             auto newStreamListenerId = true;
             ddq.setSwitchingWsMode();
@@ -500,7 +500,7 @@ class TestDifferenceDepthQueue {
                 addFieldToJsonMsg(oldListenerMessage4, "_E", testTimestampOfReceive)
             )));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -508,7 +508,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;
@@ -758,7 +758,7 @@ class TestDifferenceDepthQueue {
             assert((!std::ranges::contains(ddqContentList, addFieldToJsonMsg(newListenerMessage2, "_E", testTs))));
             assert((!std::ranges::contains(ddqContentList, addFieldToJsonMsg(newListenerMessage3, "_E", testTs))));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -766,7 +766,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             auto oldClientId = false;
             auto newClientId = true;
             auto mockedTimestampOfReceive = 2115;
@@ -1020,19 +1020,19 @@ class TestDifferenceDepthQueue {
             };
             assert((ddqContentList == expectedList));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_given_global_queue_when_initializing_difference_depth_queue_then_srb_is_set_to_global_queue() {
             auto globalQueue = std::queue<std::string>{};
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3, &globalQueue);
+            auto ddq = DepthQueue(Market::Spot, 3, &globalQueue);
             assert((ddq.srb == &globalQueue));
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_given_msg_and_global_queue_when_put_msg_then_msg_is_added_to_local_queue() {
             auto globalQueue = std::queue<std::string>{};
-            auto differenceDepthQueue = DifferenceDepthQueue(Market::Spot, 3, &globalQueue);
+            auto differenceDepthQueue = DepthQueue(Market::Spot, 3, &globalQueue);
             auto clientId = false;
             differenceDepthQueue.acceptedCid = clientId;
             std::string message = "\n"
@@ -1056,13 +1056,13 @@ class TestDifferenceDepthQueue {
             assert((globalQueue.empty()));
             auto queuedMessage = differenceDepthQueue.getNowait();
             assert((queuedMessage == addFieldToJsonMsg(formattedMessage, "_E", ts)));
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
         test_given_messages_and_global_queue_when_using_queue_operations_then_operations_reflect_local_queue_state() {
             auto globalQueue = std::queue<std::string>{};
-            auto differenceDepthQueue = DifferenceDepthQueue(Market::Spot, 3, &globalQueue);
+            auto differenceDepthQueue = DepthQueue(Market::Spot, 3, &globalQueue);
             auto streamListenerId = false;
             differenceDepthQueue.acceptedCid = streamListenerId;
             std::string msg = "\n"
@@ -1088,12 +1088,12 @@ class TestDifferenceDepthQueue {
             auto queuedMessage = differenceDepthQueue.getNowait();
             assert((queuedMessage == addFieldToJsonMsg(formattedMessage, "_E", ts)));
             assert((differenceDepthQueue.empty()));
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_given_empty_local_queue_when_checking_queue_then_empty_and_get_nowait_raises_exception() {
             auto globalQueue = std::queue<std::string>{};
-            auto differenceDepthQueue = DifferenceDepthQueue(Market::Spot, 3, &globalQueue);
+            auto differenceDepthQueue = DepthQueue(Market::Spot, 3, &globalQueue);
             assert((differenceDepthQueue.empty()));
             {
                 bool thrown = false;
@@ -1104,7 +1104,7 @@ class TestDifferenceDepthQueue {
                 }
                 assert(thrown);
             }
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -1112,7 +1112,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             auto oldClientId = false;
             auto newClientId = true;
             ddq.acceptedCid = oldClientId;
@@ -1324,36 +1324,36 @@ class TestDifferenceDepthQueue {
             auto expectedComparisonStruct = std::map<bool, std::deque<std::string>>{
                 {oldClientId,
                  std::deque<std::string>{
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
+                     DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
+                     DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
+                     DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
                  }},
                 {newClientId,
                  std::deque<std::string>{
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2)
+                     DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
+                     DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2)
                  }}
             };
             assert(
-                (dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows ==
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows ==
                  expectedComparisonStruct)
             );
-            assert((dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
+            assert((dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
                         .twoLastThrows.contains(oldClientId)));
-            assert((dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
+            assert((dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
                         .twoLastThrows.contains(newClientId)));
             assert(
-                (dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
                      .twoLastThrows[oldClientId]
                      .size() == 3)
             );
             assert(
-                (dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
                      .twoLastThrows[newClientId]
                      .size() == 2)
             );
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -1361,7 +1361,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             auto oldClientId = false;
             auto newClientId = true;
             auto mockedTimestampOfReceive = 2115;
@@ -1657,37 +1657,37 @@ class TestDifferenceDepthQueue {
             auto expectedComparisonStruct = std::map<bool, std::deque<std::string>>{
                 {oldClientId,
                  std::deque<std::string>{
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3),
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage4)
+                     DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
+                     DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3),
+                     DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage4)
                  }},
                 {newClientId,
                  std::deque<std::string>{
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3),
-                     DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage4)
+                     DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
+                     DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3),
+                     DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage4)
                  }}
             };
             assert(
-                (dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows ==
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows ==
                  expectedComparisonStruct)
             );
-            assert((dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
+            assert((dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
                         .twoLastThrows.contains(oldClientId)));
-            assert((dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
+            assert((dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
                         .twoLastThrows.contains(newClientId)));
             assert(
-                (dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
                      .twoLastThrows[oldClientId]
                      .size() == 3)
             );
             assert(
-                (dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
                      .twoLastThrows[newClientId]
                      .size() == 3)
             );
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -1832,7 +1832,7 @@ class TestDifferenceDepthQueue {
             }
             auto msgList = std::vector<std::string>{};
             for (const auto &entry : sampleMsgs) {
-                auto correctedMessage = DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(entry);
+                auto correctedMessage = DepthQueue::SwitchingWsStrategy::delEventTs(entry);
                 msgList.push_back(correctedMessage);
             }
             assert((msgList == listWithExpectedMessages));
@@ -1844,7 +1844,7 @@ class TestDifferenceDepthQueue {
             );
             auto oldClientId = false;
             auto newClientId = true;
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             std::string oldListenerMessage1 = "            \n"
                                               "            {\n"
@@ -2070,35 +2070,35 @@ class TestDifferenceDepthQueue {
             newListenerMessage1 = formatPrettyMsgToBinanceStrFormat(newListenerMessage1);
             newListenerMessage2 = formatPrettyMsgToBinanceStrFormat(newListenerMessage2);
             newListenerMessage3 = formatPrettyMsgToBinanceStrFormat(newListenerMessage3);
-            dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows =
+            dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows =
                 std::map<bool, std::deque<std::string>>{
                     {oldClientId,
                      std::deque<std::string>{
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
                      }},
                     {newClientId,
                      std::deque<std::string>{
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3)
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3)
                      }}
                 };
-            auto doTheyMatch = DifferenceDepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
+            auto doTheyMatch = DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
                 ddq.pairsAmount,
-                dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows
+                dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows
             );
             assert((doTheyMatch));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_given_comparing_two_throws_when_throws_are_not_equal_then_method_returns_false() {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"AVAXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;
@@ -2322,26 +2322,26 @@ class TestDifferenceDepthQueue {
             newListenerMessage1 = formatPrettyMsgToBinanceStrFormat(newListenerMessage1);
             newListenerMessage2 = formatPrettyMsgToBinanceStrFormat(newListenerMessage2);
             newListenerMessage3 = formatPrettyMsgToBinanceStrFormat(newListenerMessage3);
-            dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows =
+            dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows =
                 std::map<bool, std::deque<std::string>>{
                     {oldClientId,
                      std::deque<std::string>{
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
                      }},
                     {newClientId,
                      std::deque<std::string>{
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3)
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3)
                      }}
                 };
-            auto compareStruct = dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows;
-            auto doTheyMatch = DifferenceDepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(3, compareStruct);
+            auto compareStruct = dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows;
+            auto doTheyMatch = DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(3, compareStruct);
             assert((doTheyMatch == false));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -2349,7 +2349,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"AVAXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;
@@ -2571,28 +2571,28 @@ class TestDifferenceDepthQueue {
             newListenerMessage1 = formatPrettyMsgToBinanceStrFormat(newListenerMessage1);
             newListenerMessage2 = formatPrettyMsgToBinanceStrFormat(newListenerMessage2);
             newListenerMessage3 = formatPrettyMsgToBinanceStrFormat(newListenerMessage3);
-            dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows =
+            dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows =
                 std::map<bool, std::deque<std::string>>{
                     {oldClientId,
                      std::deque<std::string>{
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
                      }},
                     {newClientId,
                      std::deque<std::string>{
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3)
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3)
                      }}
                 };
-            auto doTheyMatch = DifferenceDepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
+            auto doTheyMatch = DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
                 3,
-                dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows
+                dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows
             );
             assert((doTheyMatch == false));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -2600,7 +2600,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"AVAXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;
@@ -2824,28 +2824,28 @@ class TestDifferenceDepthQueue {
             newListenerMessage1 = formatPrettyMsgToBinanceStrFormat(newListenerMessage1);
             newListenerMessage2 = formatPrettyMsgToBinanceStrFormat(newListenerMessage2);
             newListenerMessage3 = formatPrettyMsgToBinanceStrFormat(newListenerMessage3);
-            dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows =
+            dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows =
                 std::map<bool, std::deque<std::string>>{
                     {oldClientId,
                      std::deque<std::string>{
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage1),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage2),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(oldListenerMessage3)
                      }},
                     {newClientId,
                      std::deque<std::string>{
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
-                         DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3)
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage1),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2),
+                         DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage3)
                      }}
                 };
-            auto doTheyMatch = DifferenceDepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
+            auto doTheyMatch = DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
                 3,
-                dynamic_cast<DifferenceDepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows
+                dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows
             );
             assert((doTheyMatch == false));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void
@@ -2853,7 +2853,7 @@ class TestDifferenceDepthQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             auto firstStreamListenerId = false;
             auto secondStreamListenerId = true;
             auto thirdStreamListenerId = false;
@@ -3334,14 +3334,14 @@ class TestDifferenceDepthQueue {
             };
             assert((ddqContent == expectedList));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_getting_from_queue_when_method_invocation_then_last_element_is_returned() {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             auto firstClientId = false;
             auto secondClientId = true;
@@ -3817,14 +3817,14 @@ class TestDifferenceDepthQueue {
             }
             assert((ddqContent[0] == addFieldToJsonMsg(firstListenerMessage1, "_E", testTs)));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_getting_with_no_wait_from_queue_when_method_invocation_then_last_element_is_returned() {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             auto firstClientId = false;
             auto secondClientId = true;
             auto thirdClientId = false;
@@ -4300,14 +4300,14 @@ class TestDifferenceDepthQueue {
             }
             assert((ddqContent[0] == addFieldToJsonMsg(firstListenerMessage1, "_E", testTs)));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_given_clearing_difference_depth_queue_when_invocation_then_qsize_equals_zero() {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             auto firstClientId = false;
             auto secondClientId = true;
@@ -4779,14 +4779,14 @@ class TestDifferenceDepthQueue {
             ddq.queue.clear();
             assert((ddq.qsize() == 0));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_given_checking_empty_when_method_invocation_then_result_is_ok() {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             auto firstClientId = false;
             auto secondClientId = true;
@@ -5264,14 +5264,14 @@ class TestDifferenceDepthQueue {
             assert((ddq.qsize() == 0));
             assert((ddq.empty() == true));
             ddq.close();
-            DifferenceDepthQueue::clearInstances();
+            DepthQueue::clearInstances();
         }
 
         static void test_checking_size_when_method_invocation_then_result_is_ok() {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+            auto ddq = DepthQueue(Market::Spot, 3);
             ddq.setSwitchingWsMode();
             auto firstStreamListenerId = false;
             auto secondStreamListenerId = true;
@@ -5977,7 +5977,7 @@ class TestDifferenceDepthQueue {
             newListenerMessage3 = formatPrettyMsgToBinanceStrFormat(newListenerMessage3);
             for (int run = 0; run < numberOfRuns; ++run) {
                 {
-                    auto ddq = DifferenceDepthQueue(Market::Spot, 3);
+                    auto ddq = DepthQueue(Market::Spot, 3);
                     ddq.setSwitchingWsMode();
                     auto oldClientId = false;
                     auto newClientId = true;
@@ -6000,7 +6000,7 @@ class TestDifferenceDepthQueue {
                     }
                     ddq.close();
                 }
-                DifferenceDepthQueue::clearInstances();
+                DepthQueue::clearInstances();
             }
             auto averageExecutionTime = totalExecutionTime / numberOfRuns;
             std::cout << "mean of " << numberOfRuns << " runs: " << averageExecutionTime << " seconds\n";
@@ -6085,5 +6085,5 @@ int main(int argc, char **argv) {
          &TestDifferenceDepthQueue::test_checking_size_when_method_invocation_then_result_is_ok},
         {"test_comparison_algorithm_benchmark", &TestDifferenceDepthQueue::test_comparison_algorithm_benchmark},
     };
-    return runQueueTests<DifferenceDepthQueue>(argc, argv, tests);
+    return runQueueTests<DepthQueue>(argc, argv, tests);
 }

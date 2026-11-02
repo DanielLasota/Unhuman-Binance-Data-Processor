@@ -17,7 +17,7 @@ class Client {
         AssetParams ap;
         bool cid;
 
-        Client(const AssetParams &ap, bool cid, SRB &clientToCollectorSrb, const RuntimeCfg &runtime);
+        Client(const AssetParams &ap, bool cid, SRB &srb, const RuntimeCfg &runtime);
 
         void run();
 
@@ -26,7 +26,7 @@ class Client {
         bool poll();
 
         bool putNowait(std::string_view msg, std::uint64_t ts) noexcept {
-            return clientToCollectorSrb.putNowait(msg, ts, cid);
+            return srb.putNowait(msg, ts, cid);
         }
 
         bool isOpen() const {
@@ -34,7 +34,7 @@ class Client {
         }
 
     private:
-        SRB &clientToCollectorSrb;
+        SRB &srb;
         RuntimeCfg runtime;
         std::unique_ptr<WebSocket> ws;
         std::string url;

@@ -83,7 +83,7 @@ add_executable(UnhumanBinanceDataProcessor
         core/DataWriter.cpp
         core/SRB.cpp
         core/TradeQueue.cpp
-        core/DifferenceDepthQueue.cpp
+        core/DepthQueue.cpp
         core/ArchiveSegmentStore.cpp
         core/DataCollector.cpp
         core/Client.cpp

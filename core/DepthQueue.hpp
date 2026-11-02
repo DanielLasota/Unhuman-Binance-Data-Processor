@@ -12,7 +12,7 @@
 #include <string>
 
 
-class DifferenceDepthQueue {
+class DepthQueue {
     public:
         class QueueStrategy {
             public:
@@ -22,18 +22,18 @@ class DifferenceDepthQueue {
 
         class ContinuousListeningStrategy final : public QueueStrategy {
             public:
-                explicit ContinuousListeningStrategy(DifferenceDepthQueue &context):
+                explicit ContinuousListeningStrategy(DepthQueue &context):
                     context(context) {
                 }
                 void put(std::string_view msg, std::uint64_t ts, bool cid) override;
 
             private:
-                DifferenceDepthQueue &context;
+                DepthQueue &context;
         };
 
         class SwitchingWsStrategy final : public QueueStrategy {
             public:
-                explicit SwitchingWsStrategy(DifferenceDepthQueue &context):
+                explicit SwitchingWsStrategy(DepthQueue &context):
                     context(context) {
                 }
                 void put(std::string_view msg, std::uint64_t ts, bool cid) override;
@@ -46,7 +46,7 @@ class DifferenceDepthQueue {
                 std::map<bool, std::deque<std::string>> twoLastThrows;
 
             private:
-                DifferenceDepthQueue &context;
+                DepthQueue &context;
                 std::map<bool, int> maxLengths;
         };
 
@@ -78,16 +78,16 @@ class DifferenceDepthQueue {
         int pairsAmount;
         std::atomic<bool> didWsSwitch{false};
 
-        DifferenceDepthQueue(Market market, int pairsN, std::queue<std::string> *globalQueue = nullptr);
-        ~DifferenceDepthQueue();
-        DifferenceDepthQueue(const DifferenceDepthQueue &) = delete;
-        DifferenceDepthQueue &operator=(const DifferenceDepthQueue &) = delete;
+        DepthQueue(Market market, int pairsN, std::queue<std::string> *globalQueue = nullptr);
+        ~DepthQueue();
+        DepthQueue(const DepthQueue &) = delete;
+        DepthQueue &operator=(const DepthQueue &) = delete;
 
     private:
         mutable std::mutex mutex;
         friend class TestDifferenceDepthQueue;
         inline static std::mutex instancesMutex;
-        inline static std::set<const DifferenceDepthQueue *> instances;
+        inline static std::set<const DepthQueue *> instances;
         Market marketValue;
         std::shared_ptr<QueueStrategy> strategy;
 };

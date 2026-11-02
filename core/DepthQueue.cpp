@@ -1,4 +1,4 @@
-#include "core/DifferenceDepthQueue.hpp"
+#include "core/DepthQueue.hpp"
 
 #include "Exceptions.hpp"
 #include "utils/Runtime.hpp"
@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 
-void DifferenceDepthQueue::ContinuousListeningStrategy::put(
+void DepthQueue::ContinuousListeningStrategy::put(
     const std::string_view msg,
     const std::uint64_t ts,
     const bool cid
@@ -18,7 +18,7 @@ void DifferenceDepthQueue::ContinuousListeningStrategy::put(
     context.queue.push_back({msg, ts});
 }
 
-void DifferenceDepthQueue::SwitchingWsStrategy::put(
+void DepthQueue::SwitchingWsStrategy::put(
     const std::string_view msg,
     const std::uint64_t ts,
     const bool cid
@@ -30,7 +30,7 @@ void DifferenceDepthQueue::SwitchingWsStrategy::put(
         setNewClientIdAsAccepted();
 }
 
-void DifferenceDepthQueue::SwitchingWsStrategy::appendMsgToCompareStruct(
+void DepthQueue::SwitchingWsStrategy::appendMsgToCompareStruct(
     const bool id,
     int pairsAmount,
     const std::string_view msg
@@ -43,12 +43,12 @@ void DifferenceDepthQueue::SwitchingWsStrategy::appendMsgToCompareStruct(
         msgs.pop_front();
 }
 
-std::string DifferenceDepthQueue::SwitchingWsStrategy::delEventTs(std::string_view message) {
+std::string DepthQueue::SwitchingWsStrategy::delEventTs(std::string_view message) {
     static const std::regex eventTimestampCompiledPattern(R"("E":\d+,)");
     return std::regex_replace(std::string(message), eventTimestampCompiledPattern, "");
 }
 
-bool DifferenceDepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
+bool DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
     const int pairsAmount,
     const std::map<bool, std::deque<std::string>> &twoLastThrows
 ) {
@@ -78,7 +78,7 @@ bool DifferenceDepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
     return lastThrow == secondLastThrow;
 }
 
-void DifferenceDepthQueue::SwitchingWsStrategy::setNewClientIdAsAccepted() {
+void DepthQueue::SwitchingWsStrategy::setNewClientIdAsAccepted() {
     context.acceptedCid = !context.acceptedCid;
     context.notAcceptedCid = !context.notAcceptedCid;
     twoLastThrows.clear();
@@ -86,7 +86,7 @@ void DifferenceDepthQueue::SwitchingWsStrategy::setNewClientIdAsAccepted() {
     context.didWsSwitch.store(true, std::memory_order_release);
 }
 
-void DifferenceDepthQueue::SwitchingWsStrategy::updatePairsAmount(int val) {
+void DepthQueue::SwitchingWsStrategy::updatePairsAmount(int val) {
     if (val < 0)
         throw std::invalid_argument("Negative deque length");
     for (auto &[key, messages] : twoLastThrows) {
@@ -96,7 +96,7 @@ void DifferenceDepthQueue::SwitchingWsStrategy::updatePairsAmount(int val) {
     }
 }
 
-DifferenceDepthQueue::DifferenceDepthQueue(const Market market, const int pairsN, std::queue<std::string> *globalQueue):
+DepthQueue::DepthQueue(const Market market, const int pairsN, std::queue<std::string> *globalQueue):
     srb(globalQueue),
     pairsAmount(pairsN),
     marketValue(market),
@@ -110,44 +110,44 @@ DifferenceDepthQueue::DifferenceDepthQueue(const Market market, const int pairsN
     instances.insert(this);
 }
 
-DifferenceDepthQueue::~DifferenceDepthQueue() {
+DepthQueue::~DepthQueue() {
     const std::lock_guard lock(instancesMutex);
     instances.erase(this);
 }
 
-int DifferenceDepthQueue::getInstanceCount() {
+int DepthQueue::getInstanceCount() {
     const std::lock_guard lock(instancesMutex);
     return static_cast<int>(instances.size());
 }
 
-void DifferenceDepthQueue::clearInstances() {
+void DepthQueue::clearInstances() {
     const std::lock_guard lock(instancesMutex);
     instances.clear();
 }
 
-void DifferenceDepthQueue::updatePairsN(const int n) const {
+void DepthQueue::updatePairsN(const int n) const {
     const std::lock_guard lock(mutex);
     if (auto *switching = dynamic_cast<SwitchingWsStrategy *>(strategy.get()))
         switching->updatePairsAmount(n);
 }
 
-void DifferenceDepthQueue::setContinuousListeningMode() {
+void DepthQueue::setContinuousListeningMode() {
     const std::lock_guard lock(mutex);
     strategy = std::make_shared<ContinuousListeningStrategy>(*this);
 }
 
-void DifferenceDepthQueue::setSwitchingWsMode() {
+void DepthQueue::setSwitchingWsMode() {
     const std::lock_guard lock(mutex);
     strategy = std::make_shared<SwitchingWsStrategy>(*this);
 }
 
-void DifferenceDepthQueue::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
+void DepthQueue::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
     const std::lock_guard lock(mutex);
     const auto currentStrategy = strategy;
     currentStrategy->put(msg, ts, cid);
 }
 
-std::string DifferenceDepthQueue::get() {
+std::string DepthQueue::get() {
     if (queue.empty())
         throw std::out_of_range("Empty DifferenceDepthQueue");
     auto msg = queue.front();
@@ -156,6 +156,6 @@ std::string DifferenceDepthQueue::get() {
     return result;
 }
 
-std::string DifferenceDepthQueue::getNowait() {
+std::string DepthQueue::getNowait() {
     return get();
 }

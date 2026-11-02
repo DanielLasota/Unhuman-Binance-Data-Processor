@@ -34,6 +34,7 @@ void ArchiveOutput::writeBytes(std::string_view bytes) {
         spoolBudget->reserve(bytes.size());
     file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
+
 void ArchiveOutput::write(std::string_view data) {
     if (finished)
         throw std::logic_error("Archive already closed");
@@ -42,6 +43,7 @@ void ArchiveOutput::write(std::string_view data) {
     else
         writeBytes(data);
 }
+
 std::filesystem::path ArchiveOutput::finish() {
     if (finished)
         return filePath;
@@ -60,6 +62,7 @@ DataWriter::DataWriter(const DataSinkCfg &cfg):
     if (cfg.saveTarget == SaveTargetEnum::Backblaze)
         s3Client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile);
 }
+
 void DataWriter::saveData(std::string_view data, const std::string &dir, const std::string &fName) {
     switch (cfg.saveTarget) {
         case SaveTargetEnum::Json:
@@ -75,16 +78,19 @@ void DataWriter::saveData(std::string_view data, const std::string &dir, const s
             throw std::invalid_argument("Unsupported save target");
     }
 }
+
 void DataWriter::writeToJson(std::string_view data, const std::string &dir, const std::string &fName) {
     ArchiveOutput file(dir, fName, false, cfg.runtimeCfg.spoolBudget);
     file.write(data);
     file.finish();
 }
+
 void DataWriter::writeToZip(std::string_view data, const std::string &dir, const std::string &fName) {
     ArchiveOutput archive(dir, fName, true, cfg.runtimeCfg.spoolBudget);
     archive.write(data);
     archive.finish();
 }
+
 void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, const std::string &fName) {
     if (!s3Client)
         throw std::logic_error("Backblaze client is not configured");
@@ -114,6 +120,7 @@ void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, c
     archive.finish();
     std::cout << "Upload retries exhausted; ZIP saved for EmergencySender\n";
 }
+
 bool DataWriter::uploadExistingFile(const std::filesystem::path &filePath, const std::atomic<bool> *stopFlag) {
     S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile, stopFlag);
     for (int attempt = 1; attempt <= 5; ++attempt) {

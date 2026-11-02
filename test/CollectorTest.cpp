@@ -102,7 +102,7 @@ void checkQueuePool() {
         assert(!queuePool.getQueue(Market::Unknown, StreamType::TradeStream));
         assert(!queuePool.getQueue(Market::Spot, StreamType::DepthSnapshot));
         assert(
-            std::get<DifferenceDepthQueue *>(*queuePool.getQueue(Market::Spot, StreamType::DifferenceDepthStream)) ==
+            std::get<DepthQueue *>(*queuePool.getQueue(Market::Spot, StreamType::DifferenceDepthStream)) ==
             &queuePool.spotDepthQueue
         );
         assert(
@@ -110,7 +110,7 @@ void checkQueuePool() {
             &queuePool.spotTradeQueue
         );
         assert(
-            std::get<DifferenceDepthQueue *>(
+            std::get<DepthQueue *>(
                 *queuePool.getQueue(Market::UsdMFutures, StreamType::DifferenceDepthStream)
             ) == &queuePool.usdMFuturesDepthQueue
         );
@@ -119,7 +119,7 @@ void checkQueuePool() {
             &queuePool.usdMFuturesTradeQueue
         );
         assert(
-            std::get<DifferenceDepthQueue *>(
+            std::get<DepthQueue *>(
                 *queuePool.getQueue(Market::CoinMFutures, StreamType::DifferenceDepthStream)
             ) == &queuePool.coinMFuturesDepthQueue
         );
@@ -157,7 +157,7 @@ void checkQueuePool() {
             );
         }
     }
-    assert(TradeQueue::getInstanceCount() == 0 && DifferenceDepthQueue::getInstanceCount() == 0);
+    assert(TradeQueue::getInstanceCount() == 0 && DepthQueue::getInstanceCount() == 0);
 }
 
 void checkQueueSwitching() {
@@ -182,7 +182,7 @@ void checkQueueSwitching() {
         }
     };
     TradeQueue tq(Market::Spot, 1);
-    DifferenceDepthQueue ddq(Market::Spot, 1);
+    DepthQueue ddq(Market::Spot, 1);
     check(tq, 0);
     check(ddq, 3);
 }
@@ -218,7 +218,7 @@ void checkConcurrentQueueSwitching() {
         assert(queue.empty());
     };
     TradeQueue tq(Market::Spot, 1);
-    DifferenceDepthQueue ddq(Market::Spot, 1);
+    DepthQueue ddq(Market::Spot, 1);
     check(tq, 0);
     check(ddq, 3);
 }

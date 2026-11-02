@@ -21,8 +21,8 @@ class DataCollector {
         void run();
 
     private:
-        //todo: rm ArhciveMessage. Unnscessary abstraction
-        struct ArchiveMessage {
+        //todo: rm ArchMessage. Unnscessary abstraction
+        struct ArchMsg {
                 Market m;
                 StreamType st;
                 std::string pair;
@@ -36,7 +36,7 @@ class DataCollector {
         SrbPool &srbPool;
         FailureState &failure;
         QueuePoolDataSink &queuePool;
-        std::deque<ArchiveMessage> archive;
+        std::deque<ArchMsg> archMsg;
         std::mutex archiveMutex;
         std::condition_variable archiveReady;
         bool collectorDone = false;
