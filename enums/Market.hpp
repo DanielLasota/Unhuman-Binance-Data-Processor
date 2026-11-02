@@ -10,9 +10,7 @@ enum class Market : std::uint8_t {
     CoinMFutures = 3
 };
 
-constexpr std::string_view toString(
-    Market market
-) {
+constexpr std::string_view toString(Market market) {
     switch (market) {
         case Market::Spot:
             return "SPOT";

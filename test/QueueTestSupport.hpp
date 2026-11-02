@@ -16,33 +16,22 @@
 #include <thread>
 #include <vector>
 
-inline std::string formatPrettyMsgToBinanceStrFormat(
-    std::string_view msg
-) {
+inline std::string formatPrettyMsgToBinanceStrFormat(std::string_view msg) {
     simdjson::dom::parser parser;
     const auto data = parser.parse(msg.data(), msg.size()).value();
     return simdjson::minify(data);
 }
 
-inline std::string addFieldToJson(
-    std::string_view msg,
-    std::string_view fieldName,
-    std::uint64_t val
-) {
-    return std::string(msg.substr(0, msg.size() - 1)) + ",\"" + std::string(fieldName) + "\":" + std::to_string(val) + "}";
+inline std::string addFieldToJson(std::string_view msg, std::string_view fieldName, std::uint64_t val) {
+    return std::string(msg.substr(0, msg.size() - 1)) + ",\"" + std::string(fieldName) + "\":" + std::to_string(val) +
+        "}";
 }
 
-inline std::string addFieldToJsonMsg(
-    std::string_view msg,
-    std::string_view fieldName,
-    std::uint64_t val
-) {
+inline std::string addFieldToJsonMsg(std::string_view msg, std::string_view fieldName, std::uint64_t val) {
     return addFieldToJson(msg, fieldName, val);
 }
 
-inline std::string removeEventTimestampFromJson(
-    std::string_view msg
-) {
+inline std::string removeEventTimestampFromJson(std::string_view msg) {
     simdjson::dom::parser parser;
     const auto msgDict = parser.parse(msg.data(), msg.size()).value();
     std::string correctedMessage = "{";
@@ -70,18 +59,12 @@ inline std::string removeEventTimestampFromJson(
 }
 
 struct QueueTestCase {
-    std::string_view name;
-    void (*run)();
+        std::string_view name;
+        void (*run)();
 };
 
-template <
-    typename Queue,
-    std::size_t size>
-int runQueueTests(
-    int argc,
-    char **argv,
-    const QueueTestCase (&tests)[size]
-) {
+template <typename Queue, std::size_t size>
+int runQueueTests(int argc, char **argv, const QueueTestCase (&tests)[size]) {
     int failures = 0;
     int executed = 0;
     for (const auto &test : tests) {

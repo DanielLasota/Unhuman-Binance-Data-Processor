@@ -22,12 +22,10 @@ void initializeNetwork() {
     });
 }
 
-void secureRandom(
-    void *data,
-    std::size_t size
-) {
+void secureRandom(void *data, std::size_t size) {
 #ifdef _WIN32
-    if (BCryptGenRandom(nullptr, static_cast<PUCHAR>(data), static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
+    if (BCryptGenRandom(nullptr, static_cast<PUCHAR>(data), static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) <
+        0)
         throw std::runtime_error("Random generation failed");
 #else
     if (RAND_bytes(static_cast<unsigned char *>(data), static_cast<int>(size)) != 1)
@@ -58,7 +56,15 @@ std::string websocketAccept(std::string_view key) {
     BCRYPT_ALG_HANDLE algorithm = nullptr;
     if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA1_ALGORITHM, nullptr, 0) < 0)
         throw std::runtime_error("Cannot initialize SHA1");
-    auto result = BCryptHash(algorithm, nullptr, 0, reinterpret_cast<PUCHAR>(input.data()), static_cast<ULONG>(input.size()), digest.data(), static_cast<ULONG>(digest.size()));
+    auto result = BCryptHash(
+        algorithm,
+        nullptr,
+        0,
+        reinterpret_cast<PUCHAR>(input.data()),
+        static_cast<ULONG>(input.size()),
+        digest.data(),
+        static_cast<ULONG>(digest.size())
+    );
     BCryptCloseAlgorithmProvider(algorithm, 0);
     if (result < 0)
         throw std::runtime_error("SHA1 failed");
@@ -85,12 +91,7 @@ std::string urlEncode(std::string_view value) {
     return result;
 }
 
-void configureHttp(
-    CURL *handle,
-    const std::string &url,
-    const std::string &caFile,
-    long timeoutSeconds
-) {
+void configureHttp(CURL *handle, const std::string &url, const std::string &caFile, long timeoutSeconds) {
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, std::min(timeoutSeconds, 15L));
@@ -176,7 +177,8 @@ HttpResponse httpRequest(
                         auto start = value.find_first_not_of(" \t");
                         auto end = value.find_last_not_of(" \t\r\n");
                         if (start != std::string_view::npos && end >= start)
-                            static_cast<HttpResponse *>(context)->etag = std::string(value.substr(start, end - start + 1));
+                            static_cast<HttpResponse *>(context)->etag =
+                                std::string(value.substr(start, end - start + 1));
                     }
                 }
             } catch (...) {

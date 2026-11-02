@@ -5,10 +5,7 @@
 #include <stdexcept>
 
 namespace {
-std::string xmlValue(
-    std::string_view text,
-    std::string_view tag
-) {
+std::string xmlValue(std::string_view text, std::string_view tag) {
     auto opening = "<" + std::string(tag) + ">";
     auto closing = "</" + std::string(tag) + ">";
     auto start = text.find(opening);
@@ -28,9 +25,7 @@ std::string xmlValue(
     }
     return value;
 }
-std::string xmlEscape(
-    std::string_view value
-) {
+std::string xmlEscape(std::string_view value) {
     std::string result;
     for (char ch : value) {
         if (ch == '&')
@@ -48,14 +43,10 @@ std::string xmlEscape(
 }
 }
 
-S3Client::S3Client(
-    BlobConnParams blobConnParams,
-    std::string caFile,
-    const std::atomic<bool> *stopFlag
-)
-    : blobConnParams(std::move(blobConnParams)),
-      caFile(std::move(caFile)),
-      stopFlag(stopFlag) {
+S3Client::S3Client(BlobConnParams blobConnParams, std::string caFile, const std::atomic<bool> *stopFlag):
+    blobConnParams(std::move(blobConnParams)),
+    caFile(std::move(caFile)),
+    stopFlag(stopFlag) {
     this->blobConnParams.loadEnvironment();
     const auto &p = this->blobConnParams;
     if (!p.backblazeAccessKeyId || !p.backblazeSecretAccessKey || !p.backblazeEndpointUrl || !p.backblazeBucketName)
@@ -81,15 +72,22 @@ HttpResponse S3Client::request(
     const std::string &contentType,
     bool cleanup
 ) {
-    auto url = *blobConnParams.backblazeEndpointUrl + '/' + urlEncode(*blobConnParams.backblazeBucketName) + '/' + urlEncode(objectName) + query;
-    return httpRequest(url, method, payload, {"Content-Type: " + contentType, "Expect:"}, caFile, cleanup ? 5 : 120, *blobConnParams.backblazeAccessKeyId + ':' + *blobConnParams.backblazeSecretAccessKey, "aws:amz:" + region + ':' + service, cleanup ? nullptr : stopFlag);
+    auto url = *blobConnParams.backblazeEndpointUrl + '/' + urlEncode(*blobConnParams.backblazeBucketName) + '/' +
+        urlEncode(objectName) + query;
+    return httpRequest(
+        url,
+        method,
+        payload,
+        {"Content-Type: " + contentType, "Expect:"},
+        caFile,
+        cleanup ? 5 : 120,
+        *blobConnParams.backblazeAccessKeyId + ':' + *blobConnParams.backblazeSecretAccessKey,
+        "aws:amz:" + region + ':' + service,
+        cleanup ? nullptr : stopFlag
+    );
 }
 
-void S3Client::uploadPayload(
-    std::string_view payload,
-    const std::string &objectName,
-    const std::string &contentType
-) {
+void S3Client::uploadPayload(std::string_view payload, const std::string &objectName, const std::string &contentType) {
     uploadParts(payload.size(), objectName, contentType, [&](std::size_t count) {
         auto part = payload.substr(0, count);
         payload.remove_prefix(count);
@@ -97,9 +95,7 @@ void S3Client::uploadPayload(
     });
 }
 
-void S3Client::uploadExistingFile(
-    const std::filesystem::path &filePath
-) {
+void S3Client::uploadExistingFile(const std::filesystem::path &filePath) {
     auto size = std::filesystem::file_size(filePath);
     auto objectName = filePath.filename().string();
     std::ifstream file(filePath, std::ios::binary);
@@ -136,15 +132,23 @@ void S3Client::uploadParts(
         int partNumber = 1;
         while (remaining) {
             auto payload = read(static_cast<std::size_t>(std::min<std::uintmax_t>(remaining, partBytes)));
-            auto part = request("PUT", objectName, "?partNumber=" + std::to_string(partNumber) + '&' + query, payload, contentType);
+            auto part = request(
+                "PUT",
+                objectName,
+                "?partNumber=" + std::to_string(partNumber) + '&' + query,
+                payload,
+                contentType
+            );
             if (part.etag.empty())
                 throw std::runtime_error("Missing multipart ETag");
-            parts += "<Part><PartNumber>" + std::to_string(partNumber++) + "</PartNumber><ETag>" + xmlEscape(part.etag) + "</ETag></Part>";
+            parts += "<Part><PartNumber>" + std::to_string(partNumber++) + "</PartNumber><ETag>" +
+                xmlEscape(part.etag) + "</ETag></Part>";
             remaining -= payload.size();
         }
         parts += "</CompleteMultipartUpload>";
         auto completed = request("POST", objectName, '?' + query, parts, "application/xml");
-        if (completed.body.find("<Error") != std::string::npos || completed.body.find("CompleteMultipartUploadResult") == std::string::npos)
+        if (completed.body.find("<Error") != std::string::npos ||
+            completed.body.find("CompleteMultipartUploadResult") == std::string::npos)
             throw std::runtime_error("Multipart commit failed");
     } catch (...) {
         try {

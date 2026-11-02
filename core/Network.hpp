@@ -8,24 +8,16 @@
 #include <vector>
 
 void initializeNetwork();
-void secureRandom(
-    void *data,
-    std::size_t size
-);
+void secureRandom(void *data, std::size_t size);
 std::string websocketAccept(std::string_view key);
 std::string base64(std::string_view data);
 std::string urlEncode(std::string_view value);
-void configureHttp(
-    CURL *handle,
-    const std::string &url,
-    const std::string &caFile,
-    long timeoutSeconds
-);
+void configureHttp(CURL *handle, const std::string &url, const std::string &caFile, long timeoutSeconds);
 
 struct HttpResponse {
-    long status = 0;
-    std::string body;
-    std::string etag;
+        long status = 0;
+        std::string body;
+        std::string etag;
 };
 
 HttpResponse httpRequest(

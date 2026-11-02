@@ -10,15 +10,15 @@
 #include <string>
 
 struct DataSinkCfg {
-    InstrumentMatrix instruments{};
-    TimeCfg time{};
-    SaveTargetEnum saveTarget = SaveTargetEnum::Json;
-    std::optional<BlobConnParams> blobConnParams{};
-    std::string savePath = "../dump/";
-    bool showLogo = true;
-    RuntimeCfg runtimeCfg{};
+        InstrumentMatrix instruments{};
+        TimeCfg time{};
+        SaveTargetEnum saveTarget = SaveTargetEnum::Json;
+        std::optional<BlobConnParams> blobConnParams{};
+        std::string savePath = "../dump/";
+        bool showLogo = true;
+        RuntimeCfg runtimeCfg{};
 
-    void validate();
-    [[nodiscard]] std::string prettyPrint() const;
-    static DataSinkCfg fromFile(const std::string &path);
+        void validate();
+        [[nodiscard]] std::string prettyPrint() const;
+        static DataSinkCfg fromFile(const std::string &path);
 };

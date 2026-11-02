@@ -2,10 +2,10 @@
 #include "utils/FileUtils.hpp"
 #include "utils/Runtime.hpp"
 
-ArchiveSegmentStore::ArchiveSegmentStore(const DataSinkCfg &cfg)
-    : cfg(cfg),
-      dataWriter(cfg),
-      deadline(std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.fileDurationSeconds)) {
+ArchiveSegmentStore::ArchiveSegmentStore(const DataSinkCfg &cfg):
+    cfg(cfg),
+    dataWriter(cfg),
+    deadline(std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.fileDurationSeconds)) {
 }
 
 void ArchiveSegmentStore::append(
@@ -18,7 +18,9 @@ void ArchiveSegmentStore::append(
     rotate();
     Key key{market, streamType, std::string(pair)};
     auto &segment = buffers[key];
-    if (segment.records && (segment.bytes + bytes > cfg.runtimeCfg.archiveSegmentBytes || segment.records >= cfg.runtimeCfg.archiveSegmentRecords))
+    if (segment.records &&
+        (segment.bytes + bytes > cfg.runtimeCfg.archiveSegmentBytes ||
+         segment.records >= cfg.runtimeCfg.archiveSegmentRecords))
         closeSegment(segment);
     if (!segment.records) {
         auto fileName = getBaseOfBlobFileName(AssetParams{market, streamType, {std::get<2>(key)}, {}});
@@ -27,7 +29,12 @@ void ArchiveSegmentStore::append(
         if (cfg.saveTarget == SaveTargetEnum::Backblaze)
             segment.data = "[";
         else {
-            segment.output = std::make_unique<ArchiveOutput>(cfg.savePath, fileName, cfg.saveTarget != SaveTargetEnum::Json, cfg.runtimeCfg.spoolBudget);
+            segment.output = std::make_unique<ArchiveOutput>(
+                cfg.savePath,
+                fileName,
+                cfg.saveTarget != SaveTargetEnum::Json,
+                cfg.runtimeCfg.spoolBudget
+            );
             segment.output->write("[");
         }
         segment.fileName = fileName;
@@ -53,7 +60,8 @@ void ArchiveSegmentStore::closeSegment(Segment &segment) {
         return;
     if (cfg.saveTarget == SaveTargetEnum::Backblaze) {
         segment.data += ']';
-        dataWriter.sendZippedJson(segment.data, (std::filesystem::path(cfg.savePath) / "spool").string(), segment.fileName);
+        dataWriter
+            .sendZippedJson(segment.data, (std::filesystem::path(cfg.savePath) / "spool").string(), segment.fileName);
     } else {
         segment.output->write("]");
         segment.output->finish();

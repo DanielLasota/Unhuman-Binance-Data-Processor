@@ -6,9 +6,7 @@
 #include <stdexcept>
 #include <string_view>
 
-std::string getBaseOfBlobFileName(
-    const AssetParams &assetParameters
-) {
+std::string getBaseOfBlobFileName(const AssetParams &assetParameters) {
     if (assetParameters.pairs.size() != 1 || assetParameters.pairs.front().empty()) {
         throw std::invalid_argument("Expected exactly one non-empty pair");
     }
@@ -57,7 +55,10 @@ std::string getBaseOfBlobFileName(
         character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
     }
 
-    const auto formattedNowTimestamp = std::format("{:%d-%m-%YT%H-%M-%SZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+    const auto formattedNowTimestamp = std::format(
+        "{:%d-%m-%YT%H-%M-%SZ}",
+        std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())
+    );
 
     return std::format("binance_{}_{}_{}_{}", streamType, market, pair, formattedNowTimestamp);
 }

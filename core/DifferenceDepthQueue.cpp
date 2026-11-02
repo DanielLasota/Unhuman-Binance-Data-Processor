@@ -96,11 +96,11 @@ void DifferenceDepthQueue::SwitchingWsStrategy::updatePairsAmount(int val) {
     }
 }
 
-DifferenceDepthQueue::DifferenceDepthQueue(const Market market, const int pairsN, std::queue<std::string> *globalQueue)
-    : srb(globalQueue),
-      pairsAmount(pairsN),
-      marketValue(market),
-      strategy(std::make_shared<ContinuousListeningStrategy>(*this)) {
+DifferenceDepthQueue::DifferenceDepthQueue(const Market market, const int pairsN, std::queue<std::string> *globalQueue):
+    srb(globalQueue),
+    pairsAmount(pairsN),
+    marketValue(market),
+    strategy(std::make_shared<ContinuousListeningStrategy>(*this)) {
     if (pairsN < 0)
         throw std::invalid_argument("Negative deque length");
     const std::lock_guard lock(instancesMutex);

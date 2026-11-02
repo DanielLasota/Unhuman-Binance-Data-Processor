@@ -14,19 +14,14 @@
 #include <stdexcept>
 
 namespace {
-std::string_view trim(
-    std::string_view value
-) {
+std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r\n");
     if (first == std::string_view::npos)
         return {};
     return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
 }
 
-void loadEnvFile(
-    const std::filesystem::path &path,
-    BlobConnParams &blobConnParams
-) {
+void loadEnvFile(const std::filesystem::path &path, BlobConnParams &blobConnParams) {
     std::ifstream file(path, std::ios::binary);
     if (!file)
         throw std::runtime_error("Cannot open envFile");
@@ -49,7 +44,8 @@ void loadEnvFile(
         if (separator == std::string_view::npos)
             invalidLine();
         const auto name = trim(text.substr(0, separator));
-        if (name.empty() || !(std::isalpha(static_cast<unsigned char>(name.front())) || name.front() == '_') || !std::ranges::all_of(name, [](unsigned char ch) {
+        if (name.empty() || !(std::isalpha(static_cast<unsigned char>(name.front())) || name.front() == '_') ||
+            !std::ranges::all_of(name, [](unsigned char ch) {
                 return std::isalnum(ch) || ch == '_';
             }))
             invalidLine();
@@ -70,7 +66,11 @@ void loadEnvFile(
                 }
             }
         }
-        for (auto [key, field] : {std::pair{"BACKBLAZE_ACCESS_KEY_ID", &blobConnParams.backblazeAccessKeyId}, std::pair{"BACKBLAZE_SECRET_ACCESS_KEY", &blobConnParams.backblazeSecretAccessKey}, std::pair{"BACKBLAZE_ENDPOINT_URL", &blobConnParams.backblazeEndpointUrl}, std::pair{"BACKBLAZE_BUCKET_NAME", &blobConnParams.backblazeBucketName}}) {
+        for (auto [key, field] :
+             {std::pair{"BACKBLAZE_ACCESS_KEY_ID", &blobConnParams.backblazeAccessKeyId},
+              std::pair{"BACKBLAZE_SECRET_ACCESS_KEY", &blobConnParams.backblazeSecretAccessKey},
+              std::pair{"BACKBLAZE_ENDPOINT_URL", &blobConnParams.backblazeEndpointUrl},
+              std::pair{"BACKBLAZE_BUCKET_NAME", &blobConnParams.backblazeBucketName}}) {
             if (name == key)
                 *field = std::string(value);
         }
@@ -157,9 +157,17 @@ void DataSinkCfg::validate() {
     }
     if (time.fileDurationSeconds <= 0 || time.snapshotIntervalSeconds <= 0 || time.wsLifetimeSeconds <= 0)
         throw std::invalid_argument("Time intervals must be positive");
-    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtimeCfg.overlapTimeoutSeconds + runtimeCfg.connectTimeoutSeconds >= 86400)
+    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtimeCfg.overlapTimeoutSeconds +
+            runtimeCfg.connectTimeoutSeconds >=
+        86400)
         throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
-    if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= SRB::metaSize || runtimeCfg.maxMsgBytes == 0 || runtimeCfg.maxMsgBytes > 64 * 1024 * 1024 || runtimeCfg.maxMsgBytes > runtimeCfg.srbCapacityBytes - SRB::metaSize || runtimeCfg.archiveSegmentBytes < runtimeCfg.maxMsgBytes || runtimeCfg.archiveSegmentRecords == 0 || runtimeCfg.maxSpoolBytes < runtimeCfg.archiveSegmentBytes || runtimeCfg.overlapTimeoutSeconds <= 0 || runtimeCfg.connectTimeoutSeconds <= 0 || runtimeCfg.retryDelaySeconds < 0 || runtimeCfg.retryIntervalSeconds <= 0)
+    if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= SRB::metaSize ||
+        runtimeCfg.maxMsgBytes == 0 || runtimeCfg.maxMsgBytes > 64 * 1024 * 1024 ||
+        runtimeCfg.maxMsgBytes > runtimeCfg.srbCapacityBytes - SRB::metaSize ||
+        runtimeCfg.archiveSegmentBytes < runtimeCfg.maxMsgBytes || runtimeCfg.archiveSegmentRecords == 0 ||
+        runtimeCfg.maxSpoolBytes < runtimeCfg.archiveSegmentBytes || runtimeCfg.overlapTimeoutSeconds <= 0 ||
+        runtimeCfg.connectTimeoutSeconds <= 0 || runtimeCfg.retryDelaySeconds < 0 ||
+        runtimeCfg.retryIntervalSeconds <= 0)
         throw std::invalid_argument("Invalid runtime memory or timeout limits");
     if (savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
@@ -168,18 +176,21 @@ void DataSinkCfg::validate() {
             blobConnParams.emplace();
         blobConnParams->loadEnvironment();
         const auto &p = *blobConnParams;
-        if (!p.backblazeAccessKeyId || p.backblazeAccessKeyId->empty() || !p.backblazeSecretAccessKey || p.backblazeSecretAccessKey->empty() || !p.backblazeEndpointUrl || p.backblazeEndpointUrl->empty() || !p.backblazeBucketName || p.backblazeBucketName->empty())
-            throw std::invalid_argument("Missing Backblaze configuration; supply credentials through envFile or environment variables");
+        if (!p.backblazeAccessKeyId || p.backblazeAccessKeyId->empty() || !p.backblazeSecretAccessKey ||
+            p.backblazeSecretAccessKey->empty() || !p.backblazeEndpointUrl || p.backblazeEndpointUrl->empty() ||
+            !p.backblazeBucketName || p.backblazeBucketName->empty())
+            throw std::invalid_argument(
+                "Missing Backblaze configuration; supply credentials through envFile or environment variables"
+            );
         auto &endpoint = *blobConnParams->backblazeEndpointUrl;
-        if (endpoint.starts_with("s3.") && (endpoint.ends_with(".backblazeb2.com") || endpoint.ends_with(".backblazeb2.com/")))
+        if (endpoint.starts_with("s3.") &&
+            (endpoint.ends_with(".backblazeb2.com") || endpoint.ends_with(".backblazeb2.com/")))
             endpoint.insert(0, "https://");
     }
     std::filesystem::create_directories(savePath);
 }
 
-DataSinkCfg DataSinkCfg::fromFile(
-    const std::string &path
-) {
+DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     simdjson::dom::parser parser;
     auto document = parser.load(path).value();
     DataSinkCfg cfg;
@@ -195,7 +206,8 @@ DataSinkCfg DataSinkCfg::fromFile(
             return;
         std::int64_t number = item.get_int64();
         using Value = std::remove_reference_t<decltype(value)>;
-        if (number < 0 || static_cast<std::uint64_t>(number) > static_cast<std::uint64_t>(std::numeric_limits<Value>::max()))
+        if (number < 0 ||
+            static_cast<std::uint64_t>(number) > static_cast<std::uint64_t>(std::numeric_limits<Value>::max()))
             throw std::invalid_argument(std::string("Invalid ") + key);
         value = static_cast<Value>(number);
     };
@@ -206,7 +218,10 @@ DataSinkCfg DataSinkCfg::fromFile(
         value = item.get_bool();
     };
     simdjson::dom::element instruments = document["instruments"];
-    for (auto [key, market] : {std::pair{"spot", Market::Spot}, {"usdMFutures", Market::UsdMFutures}, {"coinMFutures", Market::CoinMFutures}}) {
+    for (auto [key, market] :
+         {std::pair{"spot", Market::Spot},
+          {"usdMFutures", Market::UsdMFutures},
+          {"coinMFutures", Market::CoinMFutures}}) {
         simdjson::dom::element pairs;
         if (instruments[key].get(pairs) == simdjson::NO_SUCH_FIELD)
             continue;

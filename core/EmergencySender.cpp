@@ -1,17 +1,14 @@
 #include "core/EmergencySender.hpp"
 #include "utils/Runtime.hpp"
 
-EmergencySender::EmergencySender(
-    DataSinkCfg &cfg,
-    std::atomic<bool> &stopFlag,
-    int retryIntervalSeconds
-)
-    : cfg(cfg),
-      stopFlag(stopFlag),
-      client(cfg),
-      retryIntervalSeconds(retryIntervalSeconds) {
+EmergencySender::EmergencySender(DataSinkCfg &cfg, std::atomic<bool> &stopFlag, int retryIntervalSeconds):
+    cfg(cfg),
+    stopFlag(stopFlag),
+    client(cfg),
+    retryIntervalSeconds(retryIntervalSeconds) {
     if (!cfg.runtimeCfg.spoolBudget)
-        cfg.runtimeCfg.spoolBudget = std::make_shared<SpoolBudget>(std::filesystem::path(cfg.savePath) / "spool", cfg.runtimeCfg.maxSpoolBytes);
+        cfg.runtimeCfg.spoolBudget =
+            std::make_shared<SpoolBudget>(std::filesystem::path(cfg.savePath) / "spool", cfg.runtimeCfg.maxSpoolBytes);
     this->cfg.runtimeCfg.spoolBudget = cfg.runtimeCfg.spoolBudget;
 }
 

@@ -11,9 +11,7 @@ enum class StreamType : std::uint8_t {
     FinalDepthSnapshot = 4
 };
 
-constexpr std::string_view toString(
-    StreamType streamType
-) {
+constexpr std::string_view toString(StreamType streamType) {
     switch (streamType) {
         case StreamType::DifferenceDepthStream:
             return "DIFFERENCE_DEPTH_STREAM";

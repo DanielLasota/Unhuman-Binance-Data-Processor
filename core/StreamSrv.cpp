@@ -61,7 +61,8 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
         if (cli) {
             try {
                 cli->close();
-            } catch (...) {}
+            } catch (...) {
+            }
         }
     };
 

@@ -5,23 +5,19 @@
 #include <limits>
 #include <stdexcept>
 
-SRB::SRB(
-    const std::size_t capacity,
-    const std::size_t maxMsgBytes
-)
-    : capacity(capacity),
-      mask(capacity - 1),
-      maxMsgBytes(maxMsgBytes) {
-    if (!std::has_single_bit(capacity) || capacity <= metaSize || maxMsgBytes == 0 || maxMsgBytes > std::numeric_limits<std::uint32_t>::max() || maxMsgBytes > capacity - metaSize)
-        throw std::invalid_argument("SRB capacity must be a power of two and fit the maximum message plus its metadata");
+SRB::SRB(const std::size_t capacity, const std::size_t maxMsgBytes):
+    capacity(capacity),
+    mask(capacity - 1),
+    maxMsgBytes(maxMsgBytes) {
+    if (!std::has_single_bit(capacity) || capacity <= metaSize || maxMsgBytes == 0 ||
+        maxMsgBytes > std::numeric_limits<std::uint32_t>::max() || maxMsgBytes > capacity - metaSize)
+        throw std::invalid_argument(
+            "SRB capacity must be a power of two and fit the maximum message plus its metadata"
+        );
     data = std::make_unique<char[]>(capacity);
 }
 
-void SRB::copyIn(
-    const std::size_t pos,
-    const char *src,
-    const std::size_t ln
-) const noexcept {
+void SRB::copyIn(const std::size_t pos, const char *src, const std::size_t ln) const noexcept {
     if (!ln)
         return;
     const auto offset = pos & mask;
@@ -31,11 +27,7 @@ void SRB::copyIn(
         std::memcpy(data.get(), src + first, ln - first);
 }
 
-void SRB::copyOut(
-    const std::size_t pos,
-    char *destination,
-    const std::size_t ln
-) const noexcept {
+void SRB::copyOut(const std::size_t pos, char *destination, const std::size_t ln) const noexcept {
     if (!ln)
         return;
 
@@ -48,11 +40,7 @@ void SRB::copyOut(
         std::memcpy(destination + first, data.get(), ln - first);
 }
 
-bool SRB::putNowait(
-    const std::string_view msg,
-    const std::uint64_t ts,
-    const bool cid
-) noexcept {
+bool SRB::putNowait(const std::string_view msg, const std::uint64_t ts, const bool cid) noexcept {
     if (msg.size() > maxMsgBytes)
         return false;
 
@@ -75,11 +63,7 @@ bool SRB::putNowait(
     return true;
 }
 
-bool SRB::getNowait(
-    std::string &msg,
-    std::uint64_t &ts,
-    bool &cid
-) {
+bool SRB::getNowait(std::string &msg, std::uint64_t &ts, bool &cid) {
     const auto pos = read.load(std::memory_order_relaxed);
 
     if (pos == write.load(std::memory_order_acquire))

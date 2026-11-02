@@ -9,10 +9,10 @@ ArchiveOutput::ArchiveOutput(
     bool compressed,
     std::shared_ptr<SpoolBudget> spoolBudget,
     std::string extension
-)
-    : filePath(dir / (fName + (extension.empty() ? (compressed ? ".zip" : ".json") : extension))),
-      temporaryPath(filePath.string() + ".part"),
-      spoolBudget(std::move(spoolBudget)) {
+):
+    filePath(dir / (fName + (extension.empty() ? (compressed ? ".zip" : ".json") : extension))),
+    temporaryPath(filePath.string() + ".part"),
+    spoolBudget(std::move(spoolBudget)) {
     if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
         throw std::invalid_argument("Invalid archive filename");
     std::filesystem::create_directories(dir);
@@ -55,16 +55,12 @@ std::filesystem::path ArchiveOutput::finish() {
     return filePath;
 }
 
-DataWriter::DataWriter(const DataSinkCfg &cfg)
-    : cfg(cfg) {
+DataWriter::DataWriter(const DataSinkCfg &cfg):
+    cfg(cfg) {
     if (cfg.saveTarget == SaveTargetEnum::Backblaze)
         s3Client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile);
 }
-void DataWriter::saveData(
-    std::string_view data,
-    const std::string &dir,
-    const std::string &fName
-) {
+void DataWriter::saveData(std::string_view data, const std::string &dir, const std::string &fName) {
     switch (cfg.saveTarget) {
         case SaveTargetEnum::Json:
             writeToJson(data, dir, fName);
@@ -79,29 +75,17 @@ void DataWriter::saveData(
             throw std::invalid_argument("Unsupported save target");
     }
 }
-void DataWriter::writeToJson(
-    std::string_view data,
-    const std::string &dir,
-    const std::string &fName
-) {
+void DataWriter::writeToJson(std::string_view data, const std::string &dir, const std::string &fName) {
     ArchiveOutput file(dir, fName, false, cfg.runtimeCfg.spoolBudget);
     file.write(data);
     file.finish();
 }
-void DataWriter::writeToZip(
-    std::string_view data,
-    const std::string &dir,
-    const std::string &fName
-) {
+void DataWriter::writeToZip(std::string_view data, const std::string &dir, const std::string &fName) {
     ArchiveOutput archive(dir, fName, true, cfg.runtimeCfg.spoolBudget);
     archive.write(data);
     archive.finish();
 }
-void DataWriter::sendZippedJson(
-    std::string_view data,
-    const std::string &dir,
-    const std::string &fName
-) {
+void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, const std::string &fName) {
     if (!s3Client)
         throw std::logic_error("Backblaze client is not configured");
     if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
@@ -130,10 +114,7 @@ void DataWriter::sendZippedJson(
     archive.finish();
     std::cout << "Upload retries exhausted; ZIP saved for EmergencySender\n";
 }
-bool DataWriter::uploadExistingFile(
-    const std::filesystem::path &filePath,
-    const std::atomic<bool> *stopFlag
-) {
+bool DataWriter::uploadExistingFile(const std::filesystem::path &filePath, const std::atomic<bool> *stopFlag) {
     S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile, stopFlag);
     for (int attempt = 1; attempt <= 5; ++attempt) {
         if (stopFlag && stopFlag->load(std::memory_order_acquire))

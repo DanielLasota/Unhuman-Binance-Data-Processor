@@ -14,9 +14,7 @@ enum class CmdRegEnum : std::uint8_t {
     GcCollect
 };
 
-constexpr std::string_view toString(
-    CmdRegEnum cmd
-) {
+constexpr std::string_view toString(CmdRegEnum cmd) {
     switch (cmd) {
         case CmdRegEnum::Shutdown:
             return "shutdown";

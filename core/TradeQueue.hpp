@@ -22,7 +22,8 @@ class TradeQueue {
         class ContinuousListeningStrategy final : public QueueStrategy {
             public:
                 explicit ContinuousListeningStrategy(TradeQueue &context):
-                    context(context) {}
+                    context(context) {
+                }
                 void put(std::string_view msg, std::uint64_t ts, bool cid) override;
 
             private:

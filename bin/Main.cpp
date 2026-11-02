@@ -14,7 +14,9 @@ int main() {
         stopRequested = 1;
     });
     try {
-        const auto cfg = DataSinkCfg::fromFile("C:/Users/daniel/CLionProjects/Unhuman-Binance-Data-Processor/bin/Config.example.json");
+        const auto cfg = DataSinkCfg::fromFile(
+            "C:/Users/daniel/CLionProjects/Unhuman-Binance-Data-Processor/bin/Config.example.json"
+        );
         BinanceDataSink ds(cfg);
         ds.run();
 

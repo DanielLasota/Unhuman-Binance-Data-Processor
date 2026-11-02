@@ -5,10 +5,7 @@
 #include <stdexcept>
 #include <string_view>
 
-std::string URLFactory::getDifferenceDepthSnapshotUrl(
-    const AssetParams &ap,
-    const std::optional<int> limit
-) {
+std::string URLFactory::getDifferenceDepthSnapshotUrl(const AssetParams &ap, const std::optional<int> limit) {
     if (ap.pairs.empty() || ap.pairs.front().empty()) {
         throw std::invalid_argument("A depth snapshot requires a non-empty pair");
     }
@@ -37,7 +34,8 @@ std::string URLFactory::getDifferenceDepthSnapshotUrl(
         throw std::invalid_argument("Depth snapshot limit must be positive");
     }
     if (actualLimit > maxLimit) {
-        std::cout << "Limit " << actualLimit << " exceeds maximum allowed limit " << maxLimit << " for " << baseUrl << ". This may cause a 400 response\n";
+        std::cout << "Limit " << actualLimit << " exceeds maximum allowed limit " << maxLimit << " for " << baseUrl
+                  << ". This may cause a 400 response\n";
     }
 
     return std::string(baseUrl) + ap.pairs.front() + "&limit=" + std::to_string(actualLimit);

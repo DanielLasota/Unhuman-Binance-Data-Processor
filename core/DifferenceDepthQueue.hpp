@@ -18,7 +18,7 @@ class DifferenceDepthQueue {
             public:
                 virtual ~QueueStrategy() = default;
                 virtual void put(std::string_view msg, std::uint64_t ts, bool cid) = 0;
-            };
+        };
 
         class ContinuousListeningStrategy final : public QueueStrategy {
             public:
@@ -39,7 +39,8 @@ class DifferenceDepthQueue {
                 void put(std::string_view msg, std::uint64_t ts, bool cid) override;
                 void appendMsgToCompareStruct(bool id, int pairsAmount, std::string_view msg);
                 static std::string delEventTs(std::string_view message);
-                static bool doLastTwoThrowsMatch(int pairsAmount, const std::map<bool, std::deque<std::string>> &twoLastThrows);
+                static bool
+                doLastTwoThrowsMatch(int pairsAmount, const std::map<bool, std::deque<std::string>> &twoLastThrows);
                 void setNewClientIdAsAccepted();
                 void updatePairsAmount(int val);
                 std::map<bool, std::deque<std::string>> twoLastThrows;
@@ -47,11 +48,13 @@ class DifferenceDepthQueue {
             private:
                 DifferenceDepthQueue &context;
                 std::map<bool, int> maxLengths;
-            };
+        };
 
         static int getInstanceCount();
         static void clearInstances();
-        [[nodiscard]] Market market() const { return marketValue; }
+        [[nodiscard]] Market market() const {
+            return marketValue;
+        }
         void updatePairsN(int n) const;
         void setContinuousListeningMode();
         void setSwitchingWsMode();

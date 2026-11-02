@@ -16,46 +16,29 @@
 thread_local bool countAllocations = false;
 thread_local std::size_t allocations = 0;
 
-void *operator new(
-    std::size_t size
-) {
+void *operator new(std::size_t size) {
     if (countAllocations)
         ++allocations;
     if (auto *memory = std::malloc(size ? size : 1))
         return memory;
     throw std::bad_alloc();
 }
-void *operator new[](
-    std::size_t size
-) {
+void *operator new[](std::size_t size) {
     return ::operator new(size);
 }
-void operator delete(
-    void *memory
-) noexcept {
+void operator delete(void *memory) noexcept {
     std::free(memory);
 }
-void operator delete[](
-    void *memory
-) noexcept {
+void operator delete[](void *memory) noexcept {
     std::free(memory);
 }
-void operator delete(
-    void *memory,
-    std::size_t
-) noexcept {
+void operator delete(void *memory, std::size_t) noexcept {
     std::free(memory);
 }
-void operator delete[](
-    void *memory,
-    std::size_t
-) noexcept {
+void operator delete[](void *memory, std::size_t) noexcept {
     std::free(memory);
 }
-void *operator new(
-    std::size_t size,
-    std::align_val_t alignment
-) {
+void *operator new(std::size_t size, std::align_val_t alignment) {
     if (countAllocations)
         ++allocations;
     auto value = static_cast<std::size_t>(alignment);
@@ -70,40 +53,23 @@ void *operator new(
         return memory;
     throw std::bad_alloc();
 }
-void *operator new[](
-    std::size_t size,
-    std::align_val_t alignment
-) {
+void *operator new[](std::size_t size, std::align_val_t alignment) {
     return ::operator new(size, alignment);
 }
-void operator delete(
-    void *memory,
-    std::align_val_t
-) noexcept {
+void operator delete(void *memory, std::align_val_t) noexcept {
 #ifdef _WIN32
     _aligned_free(memory);
 #else
     std::free(memory);
 #endif
 }
-void operator delete[](
-    void *memory,
-    std::align_val_t alignment
-) noexcept {
+void operator delete[](void *memory, std::align_val_t alignment) noexcept {
     ::operator delete(memory, alignment);
 }
-void operator delete(
-    void *memory,
-    std::size_t,
-    std::align_val_t alignment
-) noexcept {
+void operator delete(void *memory, std::size_t, std::align_val_t alignment) noexcept {
     ::operator delete(memory, alignment);
 }
-void operator delete[](
-    void *memory,
-    std::size_t,
-    std::align_val_t alignment
-) noexcept {
+void operator delete[](void *memory, std::size_t, std::align_val_t alignment) noexcept {
     ::operator delete(memory, alignment);
 }
 
@@ -170,9 +136,7 @@ void checkPutAllocations() {
     }
 }
 
-void checkConcurrentChannel(
-    bool pin
-) {
+void checkConcurrentChannel(bool pin) {
     SRB ring(1024 * 1024, 1024);
     constexpr std::uint64_t count = 400000;
     std::atomic<bool> failed{false};
@@ -196,7 +160,9 @@ void checkConcurrentChannel(
                 auto end = std::chrono::steady_clock::now();
                 if (success) {
                     if (i % 1024 == 0)
-                        putLatencies.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+                        putLatencies.push_back(
+                            std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count()
+                        );
                     break;
                 }
                 std::this_thread::yield();
@@ -241,5 +207,11 @@ void checkConcurrentChannel(
     auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     std::ranges::sort(latencies);
     std::ranges::sort(putLatencies);
-    std::cout << "{\"scope\":\"byte_ring_copy_with_consumer_pauses_and_clock_overhead\",\"pinned\":" << (pin ? "true" : "false") << ",\"records\":" << count << ",\"bytes\":" << payloadBytes << ",\"seconds\":" << seconds << ",\"msgPerSecond\":" << count / seconds << ",\"putP50Ns\":" << putLatencies[putLatencies.size() / 2] << ",\"putP99Ns\":" << putLatencies[putLatencies.size() * 99 / 100] << ",\"receiveP50Ns\":" << latencies[latencies.size() / 2] << ",\"receiveP99Ns\":" << latencies[latencies.size() * 99 / 100] << "}\n";
+    std::cout << "{\"scope\":\"byte_ring_copy_with_consumer_pauses_and_clock_overhead\",\"pinned\":"
+              << (pin ? "true" : "false") << ",\"records\":" << count << ",\"bytes\":" << payloadBytes
+              << ",\"seconds\":" << seconds << ",\"msgPerSecond\":" << count / seconds
+              << ",\"putP50Ns\":" << putLatencies[putLatencies.size() / 2]
+              << ",\"putP99Ns\":" << putLatencies[putLatencies.size() * 99 / 100]
+              << ",\"receiveP50Ns\":" << latencies[latencies.size() / 2]
+              << ",\"receiveP99Ns\":" << latencies[latencies.size() * 99 / 100] << "}\n";
 }

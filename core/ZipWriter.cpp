@@ -3,12 +3,9 @@
 #include <limits>
 #include <stdexcept>
 
-ZipWriter::ZipWriter(
-    std::string fileName,
-    Output output
-)
-    : fileName(std::move(fileName)),
-      output(std::move(output)) {
+ZipWriter::ZipWriter(std::string fileName, Output output):
+    fileName(std::move(fileName)),
+    output(std::move(output)) {
     if (this->fileName.size() > 65535)
         throw std::invalid_argument("ZIP filename too long");
     if (deflateInit2(&stream, 9, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK)
@@ -47,10 +44,7 @@ void ZipWriter::emit(std::string_view data) {
     output(data);
     position += data.size();
 }
-void ZipWriter::number(
-    std::uint64_t value,
-    int bytes
-) {
+void ZipWriter::number(std::uint64_t value, int bytes) {
     std::array<char, 8> data;
     for (int i = 0; i < bytes; ++i)
         data[i] = static_cast<char>((value >> (i * 8)) & 255);

@@ -7,58 +7,48 @@
 #include "enums/Market.hpp"
 
 struct InstrumentMatrix {
-    std::vector<std::string> spot{};
-    std::vector<std::string> usdMFutures{};
-    std::vector<std::string> coinMFutures{};
+        std::vector<std::string> spot{};
+        std::vector<std::string> usdMFutures{};
+        std::vector<std::string> coinMFutures{};
 
-    std::vector<std::string> &getPairs(
-        Market market
-    ) {
-        switch (market) {
-            case Market::Spot:
-                return spot;
-            case Market::UsdMFutures:
-                return usdMFutures;
-            case Market::CoinMFutures:
-                return coinMFutures;
-            default:
-                throw std::invalid_argument("Unknown market");
+        std::vector<std::string> &getPairs(Market market) {
+            switch (market) {
+                case Market::Spot:
+                    return spot;
+                case Market::UsdMFutures:
+                    return usdMFutures;
+                case Market::CoinMFutures:
+                    return coinMFutures;
+                default:
+                    throw std::invalid_argument("Unknown market");
+            }
         }
-    }
 
-    const std::vector<std::string> &getPairs(
-        Market market
-    ) const {
-        return const_cast<InstrumentMatrix *>(this)->getPairs(market);
-    }
-
-    std::vector<Market> getMarkets() const {
-        std::vector<Market> markets;
-        for (auto market : {Market::Spot, Market::UsdMFutures, Market::CoinMFutures}) {
-            if (!getPairs(market).empty())
-                markets.push_back(market);
+        const std::vector<std::string> &getPairs(Market market) const {
+            return const_cast<InstrumentMatrix *>(this)->getPairs(market);
         }
-        return markets;
-    }
 
-    void addPair(
-        Market market,
-        const std::string &pair
-    ) {
-        auto &pairs = getPairs(market);
-        if (std::ranges::find(pairs, pair) != pairs.end())
-            throw std::invalid_argument("Instrument already exists");
-        pairs.push_back(pair);
-    }
+        std::vector<Market> getMarkets() const {
+            std::vector<Market> markets;
+            for (auto market : {Market::Spot, Market::UsdMFutures, Market::CoinMFutures}) {
+                if (!getPairs(market).empty())
+                    markets.push_back(market);
+            }
+            return markets;
+        }
 
-    void removePair(
-        Market market,
-        const std::string &instrument
-    ) {
-        auto &pairs = getPairs(market);
-        auto it = std::ranges::find(pairs, instrument);
-        if (it == pairs.end())
-            throw std::invalid_argument("Instrument does not exist");
-        pairs.erase(it);
-    }
+        void addPair(Market market, const std::string &pair) {
+            auto &pairs = getPairs(market);
+            if (std::ranges::find(pairs, pair) != pairs.end())
+                throw std::invalid_argument("Instrument already exists");
+            pairs.push_back(pair);
+        }
+
+        void removePair(Market market, const std::string &instrument) {
+            auto &pairs = getPairs(market);
+            auto it = std::ranges::find(pairs, instrument);
+            if (it == pairs.end())
+                throw std::invalid_argument("Instrument does not exist");
+            pairs.erase(it);
+        }
 };

@@ -29,7 +29,8 @@ void checkEnvFile() {
         file << text;
     };
     const auto config = [&](std::string_view fields) {
-        return "{\"instruments\":{\"spot\":[\"btcusdt\"]},\"savePath\":" + jsonQuote((dir / "output").string()) + ',' + std::string(fields) + '}';
+        return "{\"instruments\":{\"spot\":[\"btcusdt\"]},\"savePath\":" + jsonQuote((dir / "output").string()) + ',' +
+            std::string(fields) + '}';
     };
     const auto environmentValue = [] {
         const auto value = std::getenv("BACKBLAZE_ACCESS_KEY_ID");
@@ -55,7 +56,13 @@ void checkEnvFile() {
     assert(cfg.prettyPrint().find("fixture") == std::string::npos);
     cfg.validate();
     assert(cfg.blobConnParams->backblazeEndpointUrl == "https://s3.us-west-004.backblazeb2.com");
-    writeFile(configPath, config("\"saveTarget\":\"backblaze\",\"envFile\":" + jsonQuote(envPath.string()) + ",\"blobConnParams\":{\"backblazeBucketName\":\"explicit-bucket\",\"backblazeEndpointUrl\":\"https://s3.us-east-005.backblazeb2.com\"}"));
+    writeFile(
+        configPath,
+        config(
+            "\"saveTarget\":\"backblaze\",\"envFile\":" + jsonQuote(envPath.string()) +
+            ",\"blobConnParams\":{\"backblazeBucketName\":\"explicit-bucket\",\"backblazeEndpointUrl\":\"https://s3.us-east-005.backblazeb2.com\"}"
+        )
+    );
     cfg = DataSinkCfg::fromFile(configPath.string());
     assert(cfg.blobConnParams->backblazeAccessKeyId == "fixture-key");
     assert(cfg.blobConnParams->backblazeBucketName == "explicit-bucket");
@@ -70,7 +77,11 @@ void checkEnvFile() {
         }
         assert(rejected);
     };
-    for (const auto invalid : {"BACKBLAZE_SECRET_ACCESS_KEY=\"fixture-secret", "BACKBLAZE_SECRET_ACCESS_KEY='fixture-secret' invalid", "fixture-secret-without-assignment", "1INVALID=fixture-secret"}) {
+    for (const auto invalid :
+         {"BACKBLAZE_SECRET_ACCESS_KEY=\"fixture-secret",
+          "BACKBLAZE_SECRET_ACCESS_KEY='fixture-secret' invalid",
+          "fixture-secret-without-assignment",
+          "1INVALID=fixture-secret"}) {
         writeFile(envPath, invalid);
         expectRejected();
     }
@@ -106,10 +117,7 @@ void checkConcurrentChannel(bool pin = false);
 void benchmarkClient();
 void checkCollector();
 
-int main(
-    int argc,
-    char **argv
-) {
+int main(int argc, char **argv) {
 #ifdef _WIN32
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
@@ -130,7 +138,10 @@ int main(
             std::cout << sink.status() << '\n';
             return 0;
         }
-        if (argc >= 3 && (std::string_view(argv[1]) == "--archive-backblaze" || std::string_view(argv[1]) == "--snapshot-backblaze" || std::string_view(argv[1]) == "--send-zipped" || std::string_view(argv[1]) == "--emergency")) {
+        if (argc >= 3 &&
+            (std::string_view(argv[1]) == "--archive-backblaze" ||
+             std::string_view(argv[1]) == "--snapshot-backblaze" || std::string_view(argv[1]) == "--send-zipped" ||
+             std::string_view(argv[1]) == "--emergency")) {
             auto cfg = DataSinkCfg::fromFile(argv[2]);
             auto dir = std::filesystem::path(cfg.savePath) / "spool";
             std::atomic<bool> stopFlag{false};
@@ -144,14 +155,26 @@ int main(
                 for (auto pair : {"btcusdt", "ethusdt"}) {
                     for (int i = 0; i < 5; ++i) {
                         const auto payload = "{\"value\":" + std::to_string(i) + "} \n";
-                        store.append(Market::Spot, StreamType::TradeStream, pair, withReceiveTimestamp(payload, ts), payload.size() + 32);
+                        store.append(
+                            Market::Spot,
+                            StreamType::TradeStream,
+                            pair,
+                            withReceiveTimestamp(payload, ts),
+                            payload.size() + 32
+                        );
                     }
                 }
                 if (rotate) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
                     store.rotate();
                     for (auto pair : {"btcusdt", "ethusdt"})
-                        store.append(Market::Spot, StreamType::TradeStream, pair, withReceiveTimestamp("{\"value\":5}", ts), std::string_view("{\"value\":5}").size() + 32);
+                        store.append(
+                            Market::Spot,
+                            StreamType::TradeStream,
+                            pair,
+                            withReceiveTimestamp("{\"value\":5}", ts),
+                            std::string_view("{\"value\":5}").size() + 32
+                        );
                     store.flush();
                 } else if (argc == 3)
                     store.flush();
@@ -285,10 +308,16 @@ int main(
         checkPutAllocations();
         checkCollector();
         checkConcurrentChannel();
-        WebSocket::validateUpgrade("HTTP/1.1 101 Switching Protocols\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: abc\r\n\r\n", "abc");
+        WebSocket::validateUpgrade(
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: abc\r\n\r\n",
+            "abc"
+        );
         bool rejected = false;
         try {
-            WebSocket::validateUpgrade("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: wrong\r\n\r\n", "abc");
+            WebSocket::validateUpgrade(
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: wrong\r\n\r\n",
+                "abc"
+            );
         } catch (...) {
             rejected = true;
         }
