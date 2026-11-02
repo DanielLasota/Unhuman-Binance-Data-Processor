@@ -4,11 +4,9 @@
 #include "core/SrbPool.hpp"
 #include "core/QueuePool.hpp"
 #include "utils/Runtime.hpp"
-#include <array>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
-#include <thread>
 
 
 class DataCollector {
@@ -21,9 +19,6 @@ class DataCollector {
             FailureState &failure
         );
         void run();
-        std::atomic<std::uint64_t> accepted{0};
-        std::array<std::atomic<std::uint64_t>, 6> received{};
-        std::array<std::atomic<std::uint64_t>, 6> receivedBytes{};
 
     private:
         //todo: rm ArhciveMessage. Unnscessary abstraction

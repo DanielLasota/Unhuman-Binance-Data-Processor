@@ -135,7 +135,6 @@ int main(int argc, char **argv) {
             while (sink.isRunning() && std::chrono::steady_clock::now() < deadline)
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             sink.stop();
-            std::cout << sink.status() << '\n';
             return 0;
         }
         if (argc >= 3 &&

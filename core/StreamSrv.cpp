@@ -116,7 +116,6 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
                     std::this_thread::sleep_for(std::chrono::microseconds(100));
 
             } catch (const BufferOverrun &) {
-                overruns[i].fetch_add(1, std::memory_order_relaxed);
                 throw;
             } catch (const std::exception &) {
                 if (overlap.owns_lock())

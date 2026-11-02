@@ -1,5 +1,23 @@
 # Project state
 
+## Sink status and telemetry counters removed - 2026-11-02
+
+Removed BinanceDataSink::status(), its application/test output and the received, receivedBytes, accepted and overruns counters and increments. BufferOverrun still bypasses reconnect handling and propagates as a fatal failure. Collector tests retain exact archive-content and pending-data checks; integration tests inspect saved records, ordering and connection counts without parsing status output. Updated MAP.md and IMPLEMENTATION.md. Existing working-tree edits were preserved; corresponding Python modules were inspected without modification.
+
+Validation: Intel Debug and Release application/test builds succeeded. RuntimeTest passed in both profiles. IntegrationTest verified 600 saved records for each JSON, ZIP and Backblaze scenario in both profiles, then reproduced the pre-existing reconnect NO_SUCH_FIELD failure; later rotation checks were not reached. StreamSrv and CollectorTest passed clang-format validation; git diff --check passed. No live service calls or performance measurements were run.
+
+## Shared EmergencySender stop flag - 2026-11-02
+
+At the user's subsequent request, EmergencySender now borrows BinanceDataSink::stopFlag by reference, sharing shutdown with the other services. No uploaderStopFlag or private flag remains. Emergency recovery is cancelled when shutdown is requested; final archive/snapshot fallback files remain for the next run. The sink retains thread join order and no longer separately calls EmergencySender::stop(). Updated MAP.md, IMPLEMENTATION.md and existing recovery test calls.
+
+Validation: Intel Debug and Release application/test builds succeeded; RuntimeTest and ArchiveUploadTest passed in both profiles (2/2 each). The unrelated reconnect integration failure recorded below was not retested. Python was not modified.
+
+## EmergencySender owns its stop flag - 2026-11-02
+
+Moved the emergency uploader's atomic stopFlag into EmergencySender and removed the constructor flag reference and BinanceDataSink::uploaderStopFlag. The sink calls EmergencySender::stop() after joining ingress, snapshot and collector workers, preserving shutdown order and cancellation of recovery requests/waits. Updated the existing recovery test runner and MAP.md. The Python facade was inspected; the current Python checkout has no emergency_sender.py source, and was not modified.
+
+Validation: Intel Debug application/test builds passed. RuntimeTest and ArchiveUploadTest passed. IntegrationTest verified JSON, ZIP and Backblaze archive/shutdown scenarios, then failed in the reconnect fixture with NO_SUCH_FIELD. Release application built and changed test sources compiled, but linking RuntimeTest was blocked by an already-running Release RuntimeTest.exe; that process was left untouched, and Release tests were not run. Modified production C++ files passed clang-format validation; git diff --check passed.
+
 ## Access section indentation - 2026-11-01
 
 Enabled IndentAccessModifiers and removed the ignored AccessModifierOffset setting. Access labels now sit four spaces inside the class and their members four spaces deeper, including nested classes. Updated MAP.md and AGENTS.md; source files and existing working-tree changes were preserved.

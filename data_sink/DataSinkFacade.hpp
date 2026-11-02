@@ -19,16 +19,15 @@ class BinanceDataSink {
         void stop();
         void requestStop() noexcept;
         bool isRunning() const;
-        std::string status() const;
         void rethrowIfFailed() const;
 
     private:
         DataSinkCfg cfg;
         std::atomic<bool> stopFlag{false};
-        std::atomic<bool> uploaderStopFlag{false};
         QueuePoolDataSink queuePool;
         SrbPool srbPool;
         FailureState failure;
+
         std::unique_ptr<DataCollector> dataCollector;
         std::unique_ptr<StreamService> streamSrv;
         std::unique_ptr<SnapshotSrv> snapshotSrv;

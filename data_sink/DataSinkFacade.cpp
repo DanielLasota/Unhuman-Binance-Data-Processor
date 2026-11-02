@@ -8,28 +8,26 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
     cfg(cfg),
     queuePool(cfg),
     srbPool(cfg.runtimeCfg) {
-    this->cfg.validate();
+        this->cfg.validate();
+        initializeNetwork();
 
-    initializeNetwork();
+        dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, stopFlag, srbPool, failure);
+        streamSrv = std::make_unique<StreamService>(this->cfg, queuePool, stopFlag, srbPool, failure);
+        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
-    if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
-        emergencySender =
-            std::make_unique<EmergencySender>(this->cfg, uploaderStopFlag, this->cfg.runtimeCfg.retryIntervalSeconds);
+        if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
+            emergencySender =
+                std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.runtimeCfg.retryIntervalSeconds);
 
-    dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, stopFlag, srbPool, failure);
-    streamSrv = std::make_unique<StreamService>(this->cfg, queuePool, stopFlag, srbPool, failure);
-    snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
-
-    if (this->cfg.showLogo)
-        std::cout << '\n' << binanceArchiverLogo << '\n';
-    std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
+        if (this->cfg.showLogo)
+            std::cout << '\n' << binanceArchiverLogo << '\n';
+        std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
 }
 
 BinanceDataSink::~BinanceDataSink() {
     try {
         stop();
-    } catch (...) {
-    }
+    } catch (...) {}
 }
 
 void BinanceDataSink::run() {
@@ -85,15 +83,16 @@ void BinanceDataSink::stop() {
     if (!started)
         return;
     stopFlag.store(true, std::memory_order_release);
+
     if (t1.joinable())
         t1.join();
     if (t3.joinable())
         t3.join();
     if (t2.joinable())
         t2.join();
-    uploaderStopFlag.store(true, std::memory_order_release);
     if (t4.joinable())
         t4.join();
+
     failure.rethrow();
 }
 
@@ -107,30 +106,6 @@ bool BinanceDataSink::isRunning() const {
 
 void BinanceDataSink::rethrowIfFailed() const {
     failure.rethrow();
-}
-
-std::string BinanceDataSink::status() const {
-    std::uint64_t received = 0;
-    std::uint64_t bytes = 0;
-    std::uint64_t overruns = 0;
-    std::string laneStats = "[";
-    for (const auto streamType : {StreamType::TradeStream, StreamType::DifferenceDepthStream})
-        for (const auto market : cfg.instruments.getMarkets()) {
-            const auto i = apSrbIdx(market, streamType);
-            received += dataCollector->received[i].load(std::memory_order_relaxed);
-            bytes += dataCollector->receivedBytes[i].load(std::memory_order_relaxed);
-            overruns += streamSrv->overruns[i].load(std::memory_order_relaxed);
-            if (laneStats.size() > 1)
-                laneStats += ',';
-            laneStats += "{\"lane\":" + std::to_string(i) +
-                ",\"received\":" + std::to_string(dataCollector->received[i].load(std::memory_order_relaxed)) +
-                ",\"bytes\":" + std::to_string(dataCollector->receivedBytes[i].load(std::memory_order_relaxed)) + "}";
-        }
-    laneStats += ']';
-    return "{\"received\":" + std::to_string(received) + ",\"bytes\":" + std::to_string(bytes) +
-        ",\"accepted\":" + std::to_string(dataCollector->accepted.load()) +
-        ",\"overruns\":" + std::to_string(overruns) + ",\"failed\":" + (failure.failed() ? "true" : "false") +
-        ",\"lanes\":" + laneStats + "}";
 }
 
 std::unique_ptr<BinanceDataSink> launchDataSink(const DataSinkCfg &cfg) {

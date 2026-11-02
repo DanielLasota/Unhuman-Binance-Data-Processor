@@ -19,9 +19,6 @@ DataCollector::DataCollector(
 //todo: split srb.get n queue.put_nowait
 
 void DataCollector::process(Market market, StreamType streamType, const std::string &msg, std::uint64_t ts, bool cid) {
-    const auto i = apSrbIdx(market, streamType);
-    received[i].fetch_add(1, std::memory_order_relaxed);
-    receivedBytes[i].fetch_add(msg.size(), std::memory_order_relaxed);
     const auto stream = streamName(msg);
     const auto separator = stream.find('@');
 
@@ -49,7 +46,6 @@ void DataCollector::process(Market market, StreamType streamType, const std::str
                 const std::lock_guard lock(archiveMutex);
                 archive.push_back({market, streamType, pair, std::move(output), msg.size() + 32});
             }
-            accepted.fetch_add(1, std::memory_order_relaxed);
             archiveReady.notify_one();
         }
     };

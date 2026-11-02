@@ -1,6 +1,7 @@
 #include "core/EmergencySender.hpp"
 #include "utils/Runtime.hpp"
 
+
 EmergencySender::EmergencySender(DataSinkCfg &cfg, std::atomic<bool> &stopFlag, int retryIntervalSeconds):
     cfg(cfg),
     stopFlag(stopFlag),

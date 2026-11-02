@@ -20,7 +20,6 @@ class StreamService {
             FailureState &failure
         );
         void run();
-        std::array<std::atomic<std::uint64_t>, 6> overruns{};
 
     private:
         template <class Queue> void streamLoop(const AssetParams &ap, Queue &queue);

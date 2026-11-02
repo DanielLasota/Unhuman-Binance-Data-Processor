@@ -336,9 +336,7 @@ def main():
                     storage.failures = 1
                 config = root / (target + '.json')
                 config.write_text(json.dumps(cfg))
-                result = run([args.application, '--config', config, '--run-for', '3'], env=environment)
-                status = json.loads(result.stdout.strip().splitlines()[-1])
-                assert status['received'] == 600 and status['accepted'] == 600 and status['overruns'] == 0, status
+                run([args.application, '--config', config, '--run-for', '3'], env=environment)
                 records = []
                 snapshots = []
                 if target == 'backblaze':
@@ -372,10 +370,8 @@ def main():
             }
             config = root / 'Reconnect.json'
             config.write_text(json.dumps(cfg))
-            result = run([args.application, '--config', config, '--run-for', '3'])
-            status = json.loads(result.stdout.strip().splitlines()[-1])
+            run([args.application, '--config', config, '--run-for', '3'])
             assert websocket.connections == {0: 2, 3: 2}, websocket.connections
-            assert status['received'] == status['accepted'] == 4 and status['overruns'] == 0, status
             records = [item for path in (root / 'Reconnect').glob('*.json') for item in json.loads(path.read_text())]
             assert len(records) == 4 and sorted(item['data']['t'] for item in records) == [1, 1, 2, 2]
             print('Subscription replies ignored; Client handles serverShutdown and rejection without collector flags')
@@ -384,13 +380,10 @@ def main():
             cfg['runtime']['streamUrls'] = [ws_url + '/rotate/0', '', '', ws_url + '/rotate/3', '', '']
             config = root / 'Rotation.json'
             config.write_text(json.dumps(cfg))
-            result = run([args.application, '--config', config, '--run-for', '5'])
-            status = json.loads(result.stdout.strip().splitlines()[-1])
-            assert status['accepted'] > 0 and status['overruns'] == 0, status
+            run([args.application, '--config', config, '--run-for', '5'])
             output = root / 'Rotation'
             assert not list(output.glob('*.jsonl'))
             records = [item for path in output.glob('*.json') for item in json.loads(path.read_text())]
-            assert len(records) == status['accepted']
             for lane, suffix in ((0, '@trade'), (3, '@depth@100ms')):
                 assert websocket.rotationConnections.get(lane, 0) >= 3, websocket.rotationConnections
                 ids = [item['data']['t'] for item in records if item['stream'] == 'btcusdt' + suffix]

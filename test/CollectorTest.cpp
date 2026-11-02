@@ -231,7 +231,6 @@ void checkFiltering() {
     FailureState failure;
     std::atomic<bool> stop{false};
     std::array<std::vector<std::string>, 6> expected;
-    std::array<std::uint64_t, 6> received{}, bytes{};
     DataCollector collector(cfg, queuePool, stop, srbPool, failure);
     std::thread task([&] {
         collector.run();
@@ -245,16 +244,15 @@ void checkFiltering() {
             },
             queue
         );
+        std::uint64_t ns = 1700000000123456789ULL;
         const auto emit = [&](int id, bool cid, bool accept, int event = 1) {
             const auto msg = payload(i, id, event);
-            const auto ns = 1700000000123456789ULL + received[i] * 1000000;
             assert(ring.putNowait(msg, ns, cid));
-            ++received[i];
-            bytes[i] += msg.size();
             if (accept)
                 expected[i].push_back(
                     withReceiveTimestamp(msg, i % 3 == 0 ? roundEpochNsToUs(ns) : roundEpochNsToMs(ns))
                 );
+            ns += 1000000;
         };
         emit(1, false, true);
         emit(2, false, true);
@@ -288,10 +286,7 @@ void checkFiltering() {
     }
     task.join();
     failure.rethrow();
-    std::uint64_t count = 0;
     for (std::size_t i = 0; i < channels.size(); ++i) {
-        assert(collector.received[i] == received[i] && collector.receivedBytes[i] == bytes[i]);
-        count += expected[i].size();
         assert(channels[i]->empty());
     }
     for (auto &[key, queue] : queuePool.queueLookup)
@@ -301,7 +296,7 @@ void checkFiltering() {
             },
             queue
         );
-    assert(collector.accepted == count && !stop);
+    assert(!stop);
     checkArchives(cfg, expected);
 }
 
@@ -332,7 +327,7 @@ void checkCollectorBacklog() {
     srbPool.spotDepthSrb.close();
     task.join();
     failure.rethrow();
-    assert(published && channels[0]->empty() && collector.accepted == expected[0].size());
+    assert(published && channels[0]->empty());
     assert(!srbPool.usdMFuturesTradeSrb.producerDone && !srbPool.coinMFuturesTradeSrb.producerDone);
     checkArchives(cfg, expected);
 }

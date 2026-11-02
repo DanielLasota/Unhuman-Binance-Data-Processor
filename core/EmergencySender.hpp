@@ -3,6 +3,7 @@
 #include "core/DataWriter.hpp"
 #include <atomic>
 
+
 class EmergencySender {
     public:
         EmergencySender(DataSinkCfg &cfg, std::atomic<bool> &stopFlag, int retryIntervalSeconds = 3600);
