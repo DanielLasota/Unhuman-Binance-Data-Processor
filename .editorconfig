@@ -1,0 +1,2 @@
+[*.{cpp,hpp,h,cc,cxx,hxx}]
+max_line_length = 120

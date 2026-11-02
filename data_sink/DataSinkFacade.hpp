@@ -5,7 +5,6 @@
 #include "core/StreamSrv.hpp"
 #include "core/SnapshotSrv.hpp"
 #include "core/EmergencySender.hpp"
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -13,10 +12,7 @@
 
 class BinanceDataSink {
 public:
-    explicit BinanceDataSink(
-        const DataSinkCfg &cfg,
-        const std::function<void(std::string_view)>& observer = {}
-    );
+    explicit BinanceDataSink(const DataSinkCfg &cfg);
     ~BinanceDataSink();
 
     void run();
@@ -30,17 +26,19 @@ private:
     DataSinkCfg cfg;
     std::atomic<bool> stopFlag{false};
     std::atomic<bool> uploaderStopFlag{false};
-    std::array<QueueFlags, 6> queueFlags;
-    Srbs srbs;
+    QueuePoolDataSink queuePool;
+    SrbPool srbPool;
     FailureState failure;
     std::unique_ptr<DataCollector> dataCollector;
     std::unique_ptr<StreamService> streamSrv;
     std::unique_ptr<SnapshotSrv> snapshotSrv;
     std::unique_ptr<EmergencySender> emergencySender;
+
     std::thread t1;
     std::thread t2;
     std::thread t3;
     std::thread t4;
+
     mutable std::mutex lifecycle;
     std::atomic<bool> started{false};
 };

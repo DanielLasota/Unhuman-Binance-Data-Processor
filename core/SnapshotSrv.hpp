@@ -4,15 +4,10 @@
 #include "utils/Runtime.hpp"
 #include "enums/AssetParams.hpp"
 #include <atomic>
-#include <functional>
 
 class SnapshotSrv {
 public:
-    SnapshotSrv(
-        const DataSinkCfg &cfg,
-        std::atomic<bool> &stopFlag,
-        std::function<void(std::string_view)> globalQueue = {}
-    );
+    SnapshotSrv(const DataSinkCfg &cfg, std::atomic<bool> &stopFlag);
     void run();
     void stop();
     std::string requestSnapshotWithTimestamps(const AssetParams &ap);
@@ -22,5 +17,4 @@ private:
     void fetchAndSaveSnapshots();
     DataSinkCfg cfg;
     std::atomic<bool> &stopFlag;
-    std::function<void(std::string_view)> globalQueue;
 };

@@ -5,7 +5,7 @@ UseTab: Never
 IndentWidth: 4
 ContinuationIndentWidth: 4
 TabWidth: 4
-ColumnLimit: 10000
+ColumnLimit: 120
 BreakBeforeBraces: Attach
 AllowShortBlocksOnASingleLine: Never
 AllowShortFunctionsOnASingleLine: None
@@ -18,7 +18,7 @@ AllowShortNamespacesOnASingleLine: false
 AlignAfterOpenBracket: BlockIndent
 AlignOperands: DontAlign
 BinPackArguments: false
-BinPackParameters: AlwaysOnePerLine
+BinPackParameters: OnePerLine
 BinPackLongBracedList: false
 AllowAllArgumentsOnNextLine: false
 AllowAllParametersOfDeclarationOnNextLine: false
@@ -26,6 +26,9 @@ BreakAfterReturnType: None
 BreakFunctionDefinitionParameters: false
 BreakStringLiterals: false
 PackConstructorInitializers: Never
+BreakConstructorInitializers: AfterColon
+ConstructorInitializerIndentWidth: 4
+SpaceBeforeCtorInitializerColon: false
 SpaceBeforeParens: ControlStatements
 SpaceBeforeAssignmentOperators: true
 SpacesInParens: Never
@@ -34,11 +37,10 @@ Cpp11BracedListStyle: true
 DerivePointerAlignment: false
 PointerAlignment: Right
 ReferenceAlignment: Right
-IndentAccessModifiers: false
-AccessModifierOffset: -4
+IndentAccessModifiers: true
 IndentCaseLabels: true
 NamespaceIndentation: None
-MaxEmptyLinesToKeep: 1
+MaxEmptyLinesToKeep: 2
 KeepEmptyLines:
   AtStartOfFile: false
   AtStartOfBlock: true

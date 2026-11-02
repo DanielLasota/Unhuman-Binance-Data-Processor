@@ -1,4 +1,4 @@
-#include "core/SharedRingBuffer.hpp"
+#include "core/SRB.hpp"
 #include <bit>
 #include "enums/DataSinkCfg.hpp"
 #include "utils/Runtime.hpp"
@@ -108,7 +108,7 @@ std::string DataSinkCfg::prettyPrint() const {
            << "    showLogo=" << showLogo << ",\n"
            << "    runtime=RuntimeCfg(\n";
     output << "        srbCapacityBytes=" << runtimeCfg.srbCapacityBytes << ",\n";
-    output << "        maxMessageBytes=" << runtimeCfg.maxMessageBytes << ",\n";
+    output << "        maxMessageBytes=" << runtimeCfg.maxMsgBytes << ",\n";
     output << "        archiveSegmentBytes=" << runtimeCfg.archiveSegmentBytes << ",\n";
     output << "        archiveSegmentRecords=" << runtimeCfg.archiveSegmentRecords << ",\n";
     output << "        maxSpoolBytes=" << runtimeCfg.maxSpoolBytes << ",\n";
@@ -159,7 +159,7 @@ void DataSinkCfg::validate() {
         throw std::invalid_argument("Time intervals must be positive");
     if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtimeCfg.overlapTimeoutSeconds + runtimeCfg.connectTimeoutSeconds >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
-    if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= SharedRingBuffer::metaSize || runtimeCfg.maxMessageBytes == 0 || runtimeCfg.maxMessageBytes > 64 * 1024 * 1024 || runtimeCfg.maxMessageBytes > runtimeCfg.srbCapacityBytes - SharedRingBuffer::metaSize || runtimeCfg.archiveSegmentBytes < runtimeCfg.maxMessageBytes || runtimeCfg.archiveSegmentRecords == 0 || runtimeCfg.maxSpoolBytes < runtimeCfg.archiveSegmentBytes || runtimeCfg.overlapTimeoutSeconds <= 0 || runtimeCfg.connectTimeoutSeconds <= 0 || runtimeCfg.retryDelaySeconds < 0 || runtimeCfg.retryIntervalSeconds <= 0)
+    if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= SRB::metaSize || runtimeCfg.maxMsgBytes == 0 || runtimeCfg.maxMsgBytes > 64 * 1024 * 1024 || runtimeCfg.maxMsgBytes > runtimeCfg.srbCapacityBytes - SRB::metaSize || runtimeCfg.archiveSegmentBytes < runtimeCfg.maxMsgBytes || runtimeCfg.archiveSegmentRecords == 0 || runtimeCfg.maxSpoolBytes < runtimeCfg.archiveSegmentBytes || runtimeCfg.overlapTimeoutSeconds <= 0 || runtimeCfg.connectTimeoutSeconds <= 0 || runtimeCfg.retryDelaySeconds < 0 || runtimeCfg.retryIntervalSeconds <= 0)
         throw std::invalid_argument("Invalid runtime memory or timeout limits");
     if (savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
@@ -222,7 +222,7 @@ DataSinkCfg DataSinkCfg::fromFile(
     std::string saveTarget = "json";
     readString(document, "saveTarget", saveTarget);
     bool found = false;
-    for (auto target : {SaveTargetEnum::Json, SaveTargetEnum::Zip, SaveTargetEnum::Backblaze, SaveTargetEnum::ListenOnlyForTestPurposes}) {
+    for (auto target : {SaveTargetEnum::Json, SaveTargetEnum::Zip, SaveTargetEnum::Backblaze}) {
         if (saveTarget == toString(target)) {
             cfg.saveTarget = target;
             found = true;
@@ -241,7 +241,7 @@ DataSinkCfg DataSinkCfg::fromFile(
         }
         auto &r = cfg.runtimeCfg;
         readInt(runtime, "srbCapacityBytes", r.srbCapacityBytes);
-        readInt(runtime, "maxMessageBytes", r.maxMessageBytes);
+        readInt(runtime, "maxMessageBytes", r.maxMsgBytes);
         readInt(runtime, "archiveSegmentBytes", r.archiveSegmentBytes);
         readInt(runtime, "archiveSegmentRecords", r.archiveSegmentRecords);
         readInt(runtime, "maxSpoolBytes", r.maxSpoolBytes);

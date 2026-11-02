@@ -108,10 +108,10 @@ public:
         const std::string &frames,
         std::size_t count
     ) {
-        auto recordBytes = SharedRingBuffer::metaSize + payloadBytes;
+        auto recordBytes = SRB::metaSize + payloadBytes;
         auto expectedBytes = count * recordBytes;
         auto capacity = std::bit_ceil(expectedBytes);
-        SharedRingBuffer ring(capacity, payloadBytes);
+        SRB ring(capacity, payloadBytes);
         RuntimeCfg runTimeCfg;
         Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
         sockaddr_in address{};

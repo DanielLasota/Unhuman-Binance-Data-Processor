@@ -1,4 +1,4 @@
-#include "core/SharedRingBuffer.hpp"
+#include "core/SRB.hpp"
 #include "data_sink/DataSinkFacade.hpp"
 #include "core/WebSocket.hpp"
 #include "core/DataWriter.hpp"
@@ -78,6 +78,8 @@ void checkEnvFile() {
     expectRejected();
     std::filesystem::remove(envPath);
     expectRejected();
+    writeFile(configPath, config("\"saveTarget\":\"listen_only_for_test_purposes\""));
+    expectRejected();
     writeFile(configPath, config("\"saveTarget\":\"json\""));
     cfg = DataSinkCfg::fromFile(configPath.string());
     assert(cfg.saveTarget == SaveTargetEnum::Json && !cfg.blobConnParams);
@@ -92,7 +94,7 @@ void checkEnvFile() {
     }
     writeFile(configPath, config("\"runtime\":{\"srbCapacityBytes\":128,\"maxMessageBytes\":32}"));
     cfg = DataSinkCfg::fromFile(configPath.string());
-    assert(cfg.runtimeCfg.srbCapacityBytes == 128 && cfg.runtimeCfg.maxMessageBytes == 32);
+    assert(cfg.runtimeCfg.srbCapacityBytes == 128 && cfg.runtimeCfg.maxMsgBytes == 32);
     assert(cfg.prettyPrint().find("srbCapacityBytes=128") != std::string::npos);
     assert(cfg.prettyPrint().find("slabCount") == std::string::npos);
     std::filesystem::remove_all(dir);

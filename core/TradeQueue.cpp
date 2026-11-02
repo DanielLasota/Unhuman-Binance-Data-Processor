@@ -3,30 +3,23 @@
 #include <regex>
 #include <stdexcept>
 
-void TradeQueue::ContinuousListeningStrategy::put(
-    std::string_view msg,
-    std::uint64_t ts,
-    bool cid
-) {
+
+void TradeQueue::ContinuousListeningStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
     if (cid == context.notAcceptedCid)
         return;
     else if (cid == context.acceptedCid)
         context.queue.push_back({msg, ts});
 }
 
-void TradeQueue::SwitchingWsStrategy::put(
-    std::string_view msg,
-    std::uint64_t ts,
-    bool cid
-) {
+void TradeQueue::SwitchingWsStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
     if (cid == context.acceptedCid)
         context.queue.push_back({msg, ts});
     auto currentMsgSigns = getMsgSigns(msg);
     if (currentMsgSigns == context.lastMsgSigns) {
         context.notAcceptedCid = !context.notAcceptedCid;
         context.acceptedCid = !context.acceptedCid;
-        context.didWsSwitch = true;
-        context.setContinuousListeningMode();
+        context.strategy = std::make_shared<ContinuousListeningStrategy>(context);
+        context.didWsSwitch.store(true, std::memory_order_release);
     }
     context.lastMsgSigns = std::move(currentMsgSigns);
 }
@@ -39,15 +32,11 @@ std::string TradeQueue::SwitchingWsStrategy::getMsgSigns(std::string_view msg) {
     return "\"s\":\"" + match[1].str() + "\",\"t\":" + match[2].str();
 }
 
-TradeQueue::TradeQueue(
-    Market market,
-    int pairsN,
-    std::queue<std::string> *globalQueue
-)
-    : srb(globalQueue),
-      pairsAmount(pairsN),
-      marketValue(market),
-      strategy(std::make_shared<ContinuousListeningStrategy>(*this)) {
+TradeQueue::TradeQueue(Market market, int pairsN, std::queue<std::string> *globalQueue):
+    srb(globalQueue),
+    pairsAmount(pairsN),
+    marketValue(market),
+    strategy(std::make_shared<ContinuousListeningStrategy>(*this)) {
     const std::lock_guard lock(instancesMutex);
     if (instances.size() >= 3) {
         throw ClassInstancesAmountLimitException("Cannot create more than 3 instances of TradeQueue");
@@ -70,16 +59,15 @@ void TradeQueue::clearInstances() {
 void TradeQueue::updatePairsN(int) {
 }
 void TradeQueue::setContinuousListeningMode() {
+    const std::lock_guard lock(mutex);
     strategy = std::make_shared<ContinuousListeningStrategy>(*this);
 }
 void TradeQueue::setSwitchingWsMode() {
+    const std::lock_guard lock(mutex);
     strategy = std::make_shared<SwitchingWsStrategy>(*this);
 }
-void TradeQueue::put(
-    std::string_view msg,
-    std::uint64_t ts,
-    bool cid
-) {
+void TradeQueue::put(std::string_view msg, std::uint64_t ts, bool cid) {
+    const std::lock_guard lock(mutex);
     auto currentStrategy = strategy;
     currentStrategy->put(msg, ts, cid);
 }

@@ -5,26 +5,22 @@
 #include <iostream>
 #include <simdjson.h>
 
-SnapshotSrv::SnapshotSrv(
-    const DataSinkCfg &cfg,
-    std::atomic<bool> &stopFlag,
-    std::function<void(std::string_view)> globalQueue
-)
-    : cfg(cfg),
-      stopFlag(stopFlag),
-      globalQueue(std::move(globalQueue)) {
+SnapshotSrv::SnapshotSrv(const DataSinkCfg &cfg, std::atomic<bool> &stopFlag):
+    cfg(cfg),
+    stopFlag(stopFlag) {
 }
 
 std::uint64_t SnapshotSrv::calcNextSnapshotTime() const {
     auto currentTimeS = (epochNs() + 500000000) / 1000000000;
     auto nextMidnightUtcEpochSeconds = currentTimeS / 86400 * 86400 + 86400 + 10;
     auto nextPlannedTimestampOfFetch = currentTimeS + cfg.time.snapshotIntervalSeconds;
-    return nextPlannedTimestampOfFetch > nextMidnightUtcEpochSeconds - 60 ? nextMidnightUtcEpochSeconds : nextPlannedTimestampOfFetch;
+    return nextPlannedTimestampOfFetch > nextMidnightUtcEpochSeconds - 60 ? nextMidnightUtcEpochSeconds
+                                                                          : nextPlannedTimestampOfFetch;
 }
 
 void SnapshotSrv::run() {
     pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
-    if (!cfg.runtimeCfg.snapshots || (cfg.saveTarget == SaveTargetEnum::ListenOnlyForTestPurposes && !globalQueue))
+    if (!cfg.runtimeCfg.snapshots)
         return;
     auto nextSnapshotTime = calcNextSnapshotTime();
     while (!stopFlag.load(std::memory_order_acquire)) {
@@ -79,10 +75,7 @@ void SnapshotSrv::fetchAndSaveSnapshots() {
                 continue;
             }
             auto fName = getBaseOfBlobFileName(ap);
-            if (globalQueue)
-                globalQueue(data);
-            else
-                dataWriter.saveData(data, writerCfg.savePath, fName);
+            dataWriter.saveData(data, writerCfg.savePath, fName);
         }
     }
 }

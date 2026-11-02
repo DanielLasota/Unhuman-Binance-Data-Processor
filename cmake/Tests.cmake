@@ -79,7 +79,7 @@ add_executable(RuntimeTest
     core/StreamSrv.cpp
     data_sink/DataSinkFacade.cpp
     enums/DataSinkCfg.cpp
-    core/SharedRingBuffer.cpp
+    core/SRB.cpp
     core/WebSocket.cpp
     core/Network.cpp
     core/ZipWriter.cpp

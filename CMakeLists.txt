@@ -81,7 +81,7 @@ add_executable(UnhumanBinanceDataProcessor
         core/WebSocket.cpp
         core/ZipWriter.cpp
         core/DataWriter.cpp
-        core/SharedRingBuffer.cpp
+        core/SRB.cpp
         core/TradeQueue.cpp
         core/DifferenceDepthQueue.cpp
         core/ArchiveSegmentStore.cpp
@@ -95,8 +95,6 @@ add_executable(UnhumanBinanceDataProcessor
 
         data_sink/DataSinkFacade.cpp
         data_sink/DataSinkFacade.hpp
-        data_listener/DataListenerFacade.cpp
-        data_listener/DataListenerFacade.hpp
 
         enums/AssetParams.hpp
         enums/Market.hpp

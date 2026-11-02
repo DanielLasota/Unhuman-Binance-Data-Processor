@@ -1,11 +1,11 @@
-#include "core/SharedRingBuffer.hpp"
+#include "core/SRB.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 
-SharedRingBuffer::SharedRingBuffer(
+SRB::SRB(
     const std::size_t capacity,
     const std::size_t maxMsgBytes
 )
@@ -17,7 +17,7 @@ SharedRingBuffer::SharedRingBuffer(
     data = std::make_unique<char[]>(capacity);
 }
 
-void SharedRingBuffer::copyIn(
+void SRB::copyIn(
     const std::size_t pos,
     const char *src,
     const std::size_t ln
@@ -31,7 +31,7 @@ void SharedRingBuffer::copyIn(
         std::memcpy(data.get(), src + first, ln - first);
 }
 
-void SharedRingBuffer::copyOut(
+void SRB::copyOut(
     const std::size_t pos,
     char *destination,
     const std::size_t ln
@@ -48,7 +48,7 @@ void SharedRingBuffer::copyOut(
         std::memcpy(destination + first, data.get(), ln - first);
 }
 
-bool SharedRingBuffer::putNowait(
+bool SRB::putNowait(
     const std::string_view msg,
     const std::uint64_t ts,
     const bool cid
@@ -75,7 +75,7 @@ bool SharedRingBuffer::putNowait(
     return true;
 }
 
-bool SharedRingBuffer::getNowait(
+bool SRB::getNowait(
     std::string &msg,
     std::uint64_t &ts,
     bool &cid

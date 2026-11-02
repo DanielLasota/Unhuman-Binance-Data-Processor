@@ -15,8 +15,6 @@ void ArchiveSegmentStore::append(
     std::string_view payload,
     std::size_t bytes
 ) {
-    if (cfg.saveTarget == SaveTargetEnum::ListenOnlyForTestPurposes)
-        return;
     rotate();
     Key key{market, streamType, std::string(pair)};
     auto &segment = buffers[key];

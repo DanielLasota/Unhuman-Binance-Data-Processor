@@ -3,30 +3,35 @@
 #include <iostream>
 #include <utility>
 
+
 StreamService::StreamService(
     DataSinkCfg cfg,
-    std::array<
-        QueueFlags,
-        6> &queueFlags,
+    QueuePoolDataSink &queuePool,
     std::atomic<bool> &stopFlag,
-    Srbs &srbs,
+    SrbPool &srbPool,
     FailureState &failure
-)
-    : cfg(std::move(cfg)),
-      queueFlags(queueFlags),
-      stopFlag(stopFlag),
-      srbs(srbs),
-      failure(failure) {
+):
+    cfg(std::move(cfg)),
+    queuePool(queuePool),
+    stopFlag(stopFlag),
+    srbPool(srbPool),
+    failure(failure) {
 }
 
 void StreamService::run() {
     try {
         pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
+
         for (const auto m : cfg.instruments.getMarkets()) {
             for (const auto st : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
                 AssetParams ap{m, st, cfg.instruments.getPairs(m), {}};
                 tasks.emplace_back([this, ap] {
-                    streamLoop(ap, queueFlags[apSrbIdx(ap.market, ap.streamType)]);
+                    std::visit(
+                        [&](auto *queue) {
+                            streamLoop(ap, *queue);
+                        },
+                        *queuePool.getQueue(ap.market, ap.streamType)
+                    );
                 });
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
@@ -36,39 +41,27 @@ void StreamService::run() {
         stopFlag.store(true, std::memory_order_release);
     }
 
-    for (auto &task : tasks)
-        if (task.joinable())
-            task.join();
+    for (auto &t : tasks)
+        if (t.joinable())
+            t.join();
 
-    for (auto &srb : srbs)
-        if (srb)
-            srb->producerDone.store(true, std::memory_order_release);
+    for (auto *srb : srbPool.srbs)
+        srb->producerDone.store(true, std::memory_order_release);
 }
 
-void StreamService::streamLoop(
-    const AssetParams &ap,
-    QueueFlags &qFlags
-) {
+template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &queue) {
     const auto i = apSrbIdx(ap.market, ap.streamType);
-    auto &srb = *srbs[i];
+    auto &srb = srbPool.getSrb(ap.market, ap.streamType);
 
     std::unique_ptr<Client> oldCli;
     std::unique_ptr<Client> newCli;
     std::unique_lock overlap(overlapLock, std::defer_lock);
 
-    auto waitForCollector = [&](std::atomic<bool> &request) {
-        request.store(true, std::memory_order_release);
-        while (request.load(std::memory_order_acquire) && !stopFlag.load(std::memory_order_acquire))
-            std::this_thread::sleep_for(std::chrono::microseconds(100));
-        return !stopFlag.load(std::memory_order_acquire);
-    };
-
     auto closeClient = [](Client *cli) {
         if (cli) {
             try {
                 cli->close();
-            } catch (...) {
-            }
+            } catch (...) {}
         }
     };
 
@@ -83,17 +76,12 @@ void StreamService::streamLoop(
         while (!stopFlag.load(std::memory_order_acquire)) {
             try {
                 if (!oldCli) {
-                    if (!waitForCollector(qFlags.reset))
-                        break;
                     oldCli = std::make_unique<Client>(ap, cid, srb, cfg.runtimeCfg);
                     oldCli->run();
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
 
-                if (qFlags.reconnect.load(std::memory_order_acquire))
-                    throw std::runtime_error("WebSocket server requested reconnect or rejected a request");
-
-                if (newCli && qFlags.didWsSwitch.load(std::memory_order_acquire)) {
+                if (newCli && queue.didWsSwitch.exchange(false, std::memory_order_acq_rel)) {
                     oldCli->close();
                     oldCli = std::move(newCli);
                     cid = oldCli->cid;
@@ -114,13 +102,13 @@ void StreamService::streamLoop(
                         throw BufferOverrun("Overlap deadline reached without Python state equality");
                 } else if (oldCli->isOpen() && now >= deadline && overlap.try_lock()) {
                     std::cout << apStr << " started changing ws\n";
-                    if (!waitForCollector(qFlags.setSwitchingWsMode))
-                        break;
-                    if (qFlags.reconnect.load(std::memory_order_acquire))
-                        throw std::runtime_error("WebSocket server error before overlap");
                     newCli = std::make_unique<Client>(ap, !oldCli->cid, srb, cfg.runtimeCfg);
                     newCli->run();
-                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
+
+                    queue.setSwitchingWsMode();
+
+                    deadline =
+                        std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
                 }
 
                 if (!progress)

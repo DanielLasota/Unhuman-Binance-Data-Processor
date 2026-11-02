@@ -109,17 +109,17 @@ void operator delete[](
 
 void checkRing() {
     constexpr std::size_t capacity = 128;
-    constexpr auto maximum = capacity - SharedRingBuffer::metaSize;
+    constexpr auto maximum = capacity - SRB::metaSize;
     for (auto invalid : {std::size_t{0}, std::size_t{1}, std::size_t{127}}) {
         bool rejected = false;
         try {
-            SharedRingBuffer ring(invalid, maximum);
+            SRB ring(invalid, maximum);
         } catch (const std::invalid_argument &) {
             rejected = true;
         }
         assert(rejected);
     }
-    SharedRingBuffer ring(capacity, maximum);
+    SRB ring(capacity, maximum);
     std::string msg;
     std::uint64_t ts = 0;
     bool cid = false;
@@ -152,7 +152,7 @@ void checkRing() {
 void checkPutAllocations() {
     RuntimeCfg runtime;
     runtime.streamUrls[0] = "ws://127.0.0.1/unused";
-    SharedRingBuffer ring(2048, 1024);
+    SRB ring(2048, 1024);
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, runtime);
     std::string msg;
     std::uint64_t ts = 0;
@@ -173,7 +173,7 @@ void checkPutAllocations() {
 void checkConcurrentChannel(
     bool pin
 ) {
-    SharedRingBuffer ring(1024 * 1024, 1024);
+    SRB ring(1024 * 1024, 1024);
     constexpr std::uint64_t count = 400000;
     std::atomic<bool> failed{false};
     std::vector<std::uint64_t> latencies;

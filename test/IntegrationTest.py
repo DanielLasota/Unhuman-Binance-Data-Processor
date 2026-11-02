@@ -378,7 +378,7 @@ def main():
             assert status['received'] == status['accepted'] == 4 and status['overruns'] == 0, status
             records = [item for path in (root / 'Reconnect').glob('*.json') for item in json.loads(path.read_text())]
             assert len(records) == 4 and sorted(item['data']['t'] for item in records) == [1, 1, 2, 2]
-            print('Subscription replies ignored; serverShutdown and rejection trigger reconnects through the collector')
+            print('Subscription replies ignored; Client handles serverShutdown and rejection without collector flags')
             cfg['savePath'] = str(root / 'Rotation')
             cfg['time'] = {'wsLifetimeSeconds': 1, 'fileDurationSeconds': 60}
             cfg['runtime']['streamUrls'] = [ws_url + '/rotate/0', '', '', ws_url + '/rotate/3', '', '']

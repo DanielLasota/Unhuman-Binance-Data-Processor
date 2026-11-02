@@ -7,13 +7,10 @@
 enum class SaveTargetEnum : std::uint8_t {
     Json,
     Zip,
-    Backblaze,
-    ListenOnlyForTestPurposes
+    Backblaze
 };
 
-constexpr std::string_view toString(
-    SaveTargetEnum saveTarget
-) {
+constexpr std::string_view toString(const SaveTargetEnum saveTarget) {
     switch (saveTarget) {
         case SaveTargetEnum::Json:
             return "json";
@@ -21,8 +18,6 @@ constexpr std::string_view toString(
             return "zip";
         case SaveTargetEnum::Backblaze:
             return "backblaze";
-        case SaveTargetEnum::ListenOnlyForTestPurposes:
-            return "listen_only_for_test_purposes";
     }
     throw std::invalid_argument("Invalid SaveTargetEnum value");
 }
