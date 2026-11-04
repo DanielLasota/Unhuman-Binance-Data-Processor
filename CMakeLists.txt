@@ -86,6 +86,8 @@ add_executable(UnhumanBinanceDataProcessor
         core/DepthQueue.cpp
         core/QueueFeeder.cpp
         core/QueueFeeder.hpp
+        core/DataCollector.cpp
+        core/DataCollector.hpp
         core/Client.cpp
         core/StreamSrv.cpp
         core/SnapshotSrv.cpp

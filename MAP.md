@@ -4,17 +4,19 @@ Rules: [AGENTS.md](AGENTS.md). Evidence: [PROJECT_STATE.md](PROJECT_STATE.md). R
 
 Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The user's explicit requirement to preserve Python TQ/DDQ equality predicates overrides its proposed replacement predicates.
 
-## Current feeder stage - 2026-11-03
+## Current pipeline - 2026-11-04
 
-`BinanceDataSink` owns a `unique_ptr<QueueFeeder>` constructed with borrowed queuePool, srbPool and runtimeCfg references. Its existing downstream thread calls `queueFeeder->run()` through the shared error guard. The feeder sets thread affinity and repeats bounded round-robin passes in queueLookup order, transferring at most 64 SRB records per configured queue per pass, including rejected CIDs. Empty rings immediately yield to the next queue. The feeder preserves ingress-nanosecond conversion to Spot microseconds / Futures milliseconds and delegates filtering to `put`.
+`BinanceDataSink` owns QueueFeeder and DataCollector and runs each through its existing thread error guard. QueueFeeder retains its borrowed queuePool, srbPool and runtimeCfg, affinity and bounded round-robin transfer of at most 64 SRB records per configured queue per pass. It converts ingress nanoseconds to Spot microseconds / Futures milliseconds and delegates filtering to put. QMsg owns the accepted JSON string.
 
-`QMsg` owns its JSON string so accepted messages survive the next read. QueueFeeder::run returns only after configured producers finish and their rings are empty; inactive rings are skipped. The facade retains thread creation/joining and failure propagation. Queue output has no concurrent reader in this stage; adding one requires synchronization of its deque access.
+DataCollector borrows cfg, queuePool and its stop flag. Its only operation, run(), waits cfg.time.fileDurationSeconds, takes each queue's current count, consumes that many messages, groups them by market/stream/pair and passes JSON arrays to DataWriter::saveData. Records appended after a queue's count is taken remain for the next cycle. All collection precedes sequential writes; the next interval begins after writing finishes. Empty queues produce no files. Python filenames and receive timestamps are retained; same-second filename reuse fails explicitly. Backblaze uses the existing RAM ZIP upload/retry path and emergency spool on exhausted retries. There is no ArchiveSegmentStore, extra archive worker or size/record rotation in this stage; the legacy archiveSegmentBytes/archiveSegmentRecords settings do not govern this collector.
 
-The user's deleted `DataCollector` and `ArchiveSegmentStore` are not restored. Stream data currently ends in the TQ/depth queues; there is no stream archive worker. The collector/archive-worker descriptions below document the previous implementation. Snapshot and emergency-upload services remain. Existing CTest configuration still refers to deleted collector/archive sources and the former depth source filename; full CTest requires a separate reconciliation of that unfinished refactor.
+Queue get/getNowait, empty, qsize and clear/close share the existing put/strategy mutex. The collector is the sole output consumer. Raw public deque access remains for source-compatible tests and is not safe for concurrent callers. No queue mutex is held while saving/uploading. On shutdown the facade joins ingress and QueueFeeder before setting collectorStopFlag; the collector wakes, drains the final pending messages and exits. Errors propagate through the existing FailureState. Snapshot and emergency services retain their own threads.
+
+The historical collector/archive-worker descriptions below predate this pipeline. Existing RuntimeTest/integration sources still depend on the deleted ArchiveSegmentStore and old collector API; CMake skips those targets while ArchiveSegmentStore.cpp is absent. The current offline harness is documented in PROJECT_STATE.md.
 
 ## Structure
 
-[ClassFlow.mmd](ClassFlow.mmd) shows Client → SRB → SrbToQFeeder → queue for all six market/stream pairs. Clients run only for configured streams; rotation temporarily adds a second client sharing the same SRB. The feeder has no outgoing archive path. Dashed edges are labeled helper/control dependencies; ownership edges are labeled explicitly. Custom transport and remaining storage include WebSocket, URLFactory, the Network function module, DataWriter, ArchiveOutput, ZipWriter, S3Client and SpoolBudget. The WebSocket node represents a separate instance owned by each Client; writer/storage nodes summarize class roles rather than shared singleton objects. The diagram omits configuration types, internal strategies, generic utilities and external dependency internals.
+Current data flow: Client ? SRB ? QueueFeeder ? TradeQueue/DepthQueue ? DataCollector ? DataWriter. Clients run only for configured streams; rotation temporarily adds a second client sharing the same SRB. DataCollector periodically drains all six queues, and DataWriter selects JSON, ZIP or Backblaze output.
 
 | Path | Responsibility / Python counterpart |
 | --- | --- |
@@ -28,7 +30,8 @@ The user's deleted `DataCollector` and `ArchiveSegmentStore` are not restored. S
 | `core/SrbPool.hpp` | Six explicitly initialized SharedRingBuffer members, indexed borrowed pointers and getSrb(market, streamType); owned by BinanceDataSink and shared with the workers |
 | `core/QueuePool.hpp` | QueuePoolDataSink: six explicit named TQ/DDQ fields, queueLookup and getQueue / user-provided Python layout, saving scope only |
 | `core/QueueFeeder.hpp`, `core/QueueFeeder.cpp` | Header declares the constructor, run() and three borrowed references using forward declarations; source defines the constructor and run(), including affinity, bounded round-robin transfer and shutdown draining / Python `_drain_client_srb` |
-| `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates, mutex-protected mode changes/put, atomic didWsSwitch and accepted borrowed views / `trade_queue.py`, `difference_depth_queue.py` |
+| `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates, mutex-protected mode changes/put/reads, atomic didWsSwitch and owned accepted payloads / `trade_queue.py`, `difference_depth_queue.py` |
+| `core/DataCollector.hpp`, `core/DataCollector.cpp` | Periodic queue draining, per-instrument JSON arrays and direct DataWriter calls; final drain after feeder completion / simplified Python DataArchiver grouping |
 | `core/QMsg.hpp` | Owned raw JSON plus compatible receive timestamp |
 | `core/DataWriter.*` | Python `DataWriter` methods; exclusive files, retries, fallback and incremental `ArchiveOutput` |
 | `core/ZipWriter.*` | ZIP64, DEFLATE level 9, CRC and central directory |
@@ -47,6 +50,7 @@ The user's deleted `DataCollector` and `ArchiveSegmentStore` are not restored. S
 | `test/RuntimeTest.cpp` | Configuration, writer/spool and transport harness; timed sink runner for IntegrationTest |
 | `test/SrbTest.cpp`, `test/CollectorTest.cpp` | Byte-ring ownership/concurrency/allocation checks, latency measurement and collector/filter/writer tests, linked into RuntimeTest |
 | `test/ClientBenchmark.cpp` | C++ loopback WebSocket benchmark in `RuntimeTest --benchmark-client`: 10 million prepared trade messages into an undrained SRB; verification after timing |
+| `test/SrbBenchmark.cpp` | Standalone `SrbBenchmark` target / `srbBenchmark` CTest and CLion run configuration; 100 hardcoded synthetic Spot trade JSONs, one complete message per source line, timing only 100 production SRB puts per sample |
 | `test/IntegrationTest.py` | Local WSS/HTTP fixture, ZIP readers, signature verifier and persistence checks |
 | `test/ArchiveUploadTest.py` | Local S3 regression using RuntimeTest: Python names, collisions, rotation, local output, RAM ZIPs, retries, recovery, snapshots, multipart and spool exhaustion |
 | `cmake/Dependencies.cmake` | Version/hash-pinned curl, zlib and simdjson; downloads remain in build output |
@@ -82,6 +86,10 @@ Archive names end at the Python UTC timestamp; session IDs, window/part counters
 Queue registries are mutex-protected. `clearInstances()` forgets registrations even while objects remain alive, matching Python; destruction removes only that object's registration. `globalQueue` optionally supplies a borrowed `std::queue<std::string>*`, exposed as `srb`. This legacy standalone queue argument is unused by QueuePool; filter operations affect only the local queue. The production ingress byte ring remains separate; the collector drains each accepted borrowed view before reusing its receive string. DDQ grants its test class friendship to inspect the original comparison windows without exposing the strategy publicly.
 
 ## Build
+
+`srbBenchmark` runs the `SrbBenchmark` target in Release through `.run/SrbBenchmark.run.xml`. It uses the production 16 MiB SRB, 1,000 warmup rounds and 10,000 measured rounds of the same 100 distinct combined-stream trade messages. Each round starts with an empty ring; the ring positions keep advancing, including wraparound. Two `steady_clock` reads bracket the 100-put loop. Draining, allocation, sorting and console output are outside timing. Output gives minimum, upper median and p99 in nanoseconds for the entire 100-message burst. There is no concurrent reader, network, parsing or per-message clock call; messages and metadata are synthetic, fixed input. Timer overhead, loop overhead, OS scheduling and cache state affect results; nanosecond units do not imply nanosecond accuracy. Use Release without a debugger.
+
+Build with `cmake --build build/cli --config Release --target SrbBenchmark`, then run `ctest --test-dir build/cli -C Release -R '^srbBenchmark$' -V --no-tests=error` after configuring with `BUILD_TESTING=ON`. While `core/ArchiveSegmentStore.cpp` is absent, `cmake/Tests.cmake` reports and skips the legacy runtime/integration section; URL, queue and SRB benchmark targets remain available.
 
 Shared CLion profiles in `.idea/cmake.xml` explicitly enable `BUILD_TESTING=ON` in both Debug and Release. Build the test targets before invoking CTest; CTest itself does not compile executables. The native build directories are `build/clion-debug` and `build/clion-release`, independent of `build/cli`.
 

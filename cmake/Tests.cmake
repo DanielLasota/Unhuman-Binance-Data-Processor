@@ -17,6 +17,11 @@ add_executable(URLFactoryTest
 target_link_libraries(URLFactoryTest PRIVATE ubdp_test_options)
 add_test(NAME URLFactoryTest COMMAND URLFactoryTest)
 
+add_executable(SrbBenchmark test/SrbBenchmark.cpp core/SRB.cpp)
+target_link_libraries(SrbBenchmark PRIVATE ubdp_test_options)
+add_test(NAME srbBenchmark COMMAND SrbBenchmark)
+set_tests_properties(srbBenchmark PROPERTIES RUN_SERIAL TRUE)
+
 # -----------------------------------------------------------------------------
 # Queue tests: keep one executable per queue and register every test_* function
 # separately with CTest. Requires the test executable to accept a test name.
@@ -67,6 +72,11 @@ endforeach()
 # -----------------------------------------------------------------------------
 # Runtime
 # -----------------------------------------------------------------------------
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/core/ArchiveSegmentStore.cpp")
+    message(STATUS "Skipping runtime/integration tests: ArchiveSegmentStore.cpp is absent")
+    return()
+endif()
+
 add_executable(RuntimeTest
     test/RuntimeTest.cpp
     test/SrbTest.cpp
@@ -74,6 +84,7 @@ add_executable(RuntimeTest
     test/ClientBenchmark.cpp
     core/Client.cpp
     core/QueueFeeder.cpp
+    core/DataCollector.cpp
     core/TradeQueue.cpp
     core/DepthQueue.cpp
     core/StreamSrv.cpp

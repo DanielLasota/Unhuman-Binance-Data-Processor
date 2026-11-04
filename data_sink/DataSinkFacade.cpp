@@ -13,11 +13,13 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
 
         queueFeeder = std::make_unique<QueueFeeder>(queuePool, srbPool, this->cfg.runtimeCfg);
         streamSrv = std::make_unique<StreamService>(this->cfg, queuePool, stopFlag, srbPool, failure);
-        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
         if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
             emergencySender =
                 std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.runtimeCfg.retryIntervalSeconds);
+
+        dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, collectorStopFlag);
+        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
         if (this->cfg.showLogo)
             std::cout << '\n' << binanceArchiverLogo << '\n';
@@ -49,6 +51,12 @@ void BinanceDataSink::run() {
     };
 
     try {
+        t5 = std::thread([this, guarded] {
+            guarded([this] {
+                dataCollector->run();
+            });
+        });
+
         t2 = std::thread([this, guarded] {
             guarded([this] {
                 queueFeeder->run();
@@ -96,6 +104,9 @@ void BinanceDataSink::stop() {
         t3.join();
     if (t2.joinable())
         t2.join();
+    collectorStopFlag.store(true, std::memory_order_release);
+    if (t5.joinable())
+        t5.join();
     if (t4.joinable())
         t4.join();
 

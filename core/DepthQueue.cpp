@@ -148,6 +148,7 @@ void DepthQueue::put(const std::string_view msg, const std::uint64_t ts, const b
 }
 
 std::string DepthQueue::get() {
+    const std::lock_guard lock(mutex);
     if (queue.empty())
         throw std::out_of_range("Empty DifferenceDepthQueue");
     auto msg = queue.front();

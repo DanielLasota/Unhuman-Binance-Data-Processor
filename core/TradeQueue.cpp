@@ -74,6 +74,7 @@ void TradeQueue::put(std::string_view msg, std::uint64_t ts, bool cid) {
     currentStrategy->put(msg, ts, cid);
 }
 std::string TradeQueue::get() {
+    const std::lock_guard lock(mutex);
     if (queue.empty())
         throw std::out_of_range("Empty TradeQueue");
     auto message = queue.front();

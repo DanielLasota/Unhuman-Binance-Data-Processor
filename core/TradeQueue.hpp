@@ -58,12 +58,15 @@ class TradeQueue {
         std::string get();
         std::string getNowait();
         bool empty() const {
+            const std::lock_guard lock(mutex);
             return queue.empty();
         }
         std::size_t qsize() const {
+            const std::lock_guard lock(mutex);
             return queue.size();
         }
         void clear() {
+            const std::lock_guard lock(mutex);
             queue.clear();
         }
         void close() {
@@ -79,7 +82,7 @@ class TradeQueue {
         std::string lastMsgSigns;
 
     private:
-        std::mutex mutex;
+        mutable std::mutex mutex;
         inline static std::mutex instancesMutex;
         inline static std::set<const TradeQueue *> instances;
         Market marketValue;

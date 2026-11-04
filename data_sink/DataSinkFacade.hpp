@@ -2,6 +2,7 @@
 
 #include "enums/DataSinkCfg.hpp"
 #include "core/QueueFeeder.hpp"
+#include "core/DataCollector.hpp"
 #include "core/StreamSrv.hpp"
 #include "core/SnapshotSrv.hpp"
 #include "core/EmergencySender.hpp"
@@ -27,6 +28,7 @@ class BinanceDataSink {
         QueuePoolDataSink queuePool;
         SrbPool srbPool;
         std::unique_ptr<QueueFeeder> queueFeeder;
+        std::unique_ptr<DataCollector> dataCollector;
 
         std::unique_ptr<StreamService> streamSrv;
         std::unique_ptr<SnapshotSrv> snapshotSrv;
@@ -36,8 +38,10 @@ class BinanceDataSink {
         std::thread t2;
         std::thread t3;
         std::thread t4;
+        std::thread t5;
 
         std::atomic<bool> stopFlag{false};
+        std::atomic<bool> collectorStopFlag{false};
         FailureState failure;
         mutable std::mutex lifecycle;
         std::atomic<bool> started{false};

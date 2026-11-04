@@ -62,12 +62,15 @@ class DepthQueue {
         std::string get();
         std::string getNowait();
         [[nodiscard]] bool empty() const {
+            const std::lock_guard lock(mutex);
             return queue.empty();
         }
         [[nodiscard]] std::size_t qsize() const {
+            const std::lock_guard lock(mutex);
             return queue.size();
         }
         void close() {
+            const std::lock_guard lock(mutex);
             queue.clear();
         }
 
