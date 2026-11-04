@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/QueuedMessage.hpp"
+#include "core/QMsg.hpp"
 #include "enums/Market.hpp"
 #include <atomic>
 #include <mutex>
@@ -71,7 +71,7 @@ class DepthQueue {
             queue.clear();
         }
 
-        std::deque<QueuedMessage> queue;
+        std::deque<QMsg> queue;
         std::queue<std::string> *srb;
         bool acceptedCid = false;
         bool notAcceptedCid = true;

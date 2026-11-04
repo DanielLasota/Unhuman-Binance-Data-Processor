@@ -29,6 +29,8 @@ Do not modify the Python project as part of porting unless explicitly asked.
 
 ## Threads and performance
 
+- Current feeder stage: QueueFeeder only transfers SRB records to the existing queues with a per-queue limit of 64. It borrows queuePool, srbPool and runtimeCfg; run() owns affinity, the polling loop and shutdown draining. DataSinkFacade owns its unique_ptr and thread, invokes queueFeeder->run() through the existing error guard and joins it. QMsg owns its payload because accepted messages remain queued across feeder reads. Do not restore the removed DataCollector/archive worker or add concurrent queue consumers as part of this stage. Earlier collector/archive requirements below apply when that downstream stage is explicitly restored.
+
 - The intended design uses threads and SRB/SPSC queues. Each SPSC queue has exactly one producer and one consumer.
 - Synchronize data visibility with atomics and appropriate memory ordering; `volatile` is not synchronization. Optimization flags do not fix data races.
 - Do not force non-temporal stores in queues without analyzing data publication and required fences. The current policy is `/Qopt-streaming-stores:never`.

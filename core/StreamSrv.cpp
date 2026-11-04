@@ -26,10 +26,7 @@ void StreamService::run() {
             for (const auto st : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
                 AssetParams ap{m, st, cfg.instruments.getPairs(m), {}};
                 tasks.emplace_back([this, ap] {
-                    std::visit(
-                        [&](auto *queue) {
-                            streamLoop(ap, *queue);
-                        },
+                    std::visit([&](auto *queue) {streamLoop(ap, *queue);},
                         *queuePool.getQueue(ap.market, ap.streamType)
                     );
                 });

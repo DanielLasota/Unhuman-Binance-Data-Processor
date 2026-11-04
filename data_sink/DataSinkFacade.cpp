@@ -11,7 +11,7 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
         this->cfg.validate();
         initializeNetwork();
 
-        dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, stopFlag, srbPool, failure);
+        queueFeeder = std::make_unique<QueueFeeder>(queuePool, srbPool, this->cfg.runtimeCfg);
         streamSrv = std::make_unique<StreamService>(this->cfg, queuePool, stopFlag, srbPool, failure);
         snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
@@ -23,12 +23,13 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
             std::cout << '\n' << binanceArchiverLogo << '\n';
 
         std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
-}
+    }
 
-BinanceDataSink::~BinanceDataSink() {
-    try {
-        stop();
-    } catch (...) {}
+    BinanceDataSink::~BinanceDataSink() {
+        try {
+            stop();
+        } catch (...) {
+        }
 }
 
 void BinanceDataSink::run() {
@@ -50,7 +51,7 @@ void BinanceDataSink::run() {
     try {
         t2 = std::thread([this, guarded] {
             guarded([this] {
-                dataCollector->run();
+                queueFeeder->run();
             });
         });
 

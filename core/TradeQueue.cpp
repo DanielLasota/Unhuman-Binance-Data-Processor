@@ -1,4 +1,6 @@
 #include "core/TradeQueue.hpp"
+
+#include "Exceptions.hpp"
 #include "utils/Runtime.hpp"
 #include <regex>
 #include <stdexcept>
@@ -8,12 +10,12 @@ void TradeQueue::ContinuousListeningStrategy::put(std::string_view msg, std::uin
     if (cid == context.notAcceptedCid)
         return;
     else if (cid == context.acceptedCid)
-        context.queue.push_back({msg, ts});
+        context.queue.push_back({std::string(msg), ts});
 }
 
 void TradeQueue::SwitchingWsStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
     if (cid == context.acceptedCid)
-        context.queue.push_back({msg, ts});
+        context.queue.push_back({std::string(msg), ts});
     auto currentMsgSigns = getMsgSigns(msg);
     if (currentMsgSigns == context.lastMsgSigns) {
         context.notAcceptedCid = !context.notAcceptedCid;

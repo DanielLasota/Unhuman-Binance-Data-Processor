@@ -11,11 +11,10 @@ SnapshotSrv::SnapshotSrv(const DataSinkCfg &cfg, std::atomic<bool> &stopFlag):
 }
 
 std::uint64_t SnapshotSrv::calcNextSnapshotTime() const {
-    auto currentTimeS = (epochNs() + 500000000) / 1000000000;
-    auto nextMidnightUtcEpochSeconds = currentTimeS / 86400 * 86400 + 86400 + 10;
-    auto nextPlannedTimestampOfFetch = currentTimeS + cfg.time.snapshotIntervalSeconds;
-    return nextPlannedTimestampOfFetch > nextMidnightUtcEpochSeconds - 60 ? nextMidnightUtcEpochSeconds
-                                                                          : nextPlannedTimestampOfFetch;
+    const auto currentTimeS = (epochNs() + 500000000) / 1000000000;
+    const auto nextMidnightUtcEpochSeconds = currentTimeS / 86400 * 86400 + 86400 + 10;
+    const auto nextPlannedTsOfFetch = currentTimeS + cfg.time.snapshotIntervalSeconds;
+    return nextPlannedTsOfFetch > nextMidnightUtcEpochSeconds - 60 ? nextMidnightUtcEpochSeconds : nextPlannedTsOfFetch;
 }
 
 void SnapshotSrv::run() {

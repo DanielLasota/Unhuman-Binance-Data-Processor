@@ -3,6 +3,7 @@
 #include "core/DepthQueue.hpp"
 #include "core/TradeQueue.hpp"
 #include "enums/DataSinkCfg.hpp"
+#include "enums/StreamType.hpp"
 #include <map>
 #include <variant>
 

@@ -11,19 +11,19 @@ ArchiveOutput::ArchiveOutput(
     std::string extension
 ):
     filePath(dir / (fName + (extension.empty() ? (compressed ? ".zip" : ".json") : extension))),
-    temporaryPath(filePath.string() + ".part"),
+    tempPath(filePath.string() + ".part"),
     spoolBudget(std::move(spoolBudget)) {
     if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
         throw std::invalid_argument("Invalid archive filename");
     std::filesystem::create_directories(dir);
     if (std::filesystem::exists(filePath))
         throw std::runtime_error("Archive already exists");
-    file.open(temporaryPath, std::ios::out | std::ios::binary | std::ios::noreplace);
+    file.open(tempPath, std::ios::out | std::ios::binary | std::ios::noreplace);
     if (!file)
         throw std::runtime_error("Cannot create archive exclusively");
     file.exceptions(std::ios::badbit | std::ios::failbit);
     if (compressed)
-        archive = std::make_unique<ZipWriter>(fName + ".json", [this](std::string_view bytes) {
+        zipWriter = std::make_unique<ZipWriter>(fName + ".json", [this](std::string_view bytes) {
             writeBytes(bytes);
         });
 }
@@ -38,8 +38,8 @@ void ArchiveOutput::writeBytes(std::string_view bytes) {
 void ArchiveOutput::write(std::string_view data) {
     if (finished)
         throw std::logic_error("Archive already closed");
-    if (archive)
-        archive->write(data);
+    if (zipWriter)
+        zipWriter->write(data);
     else
         writeBytes(data);
 }
@@ -47,12 +47,12 @@ void ArchiveOutput::write(std::string_view data) {
 std::filesystem::path ArchiveOutput::finish() {
     if (finished)
         return filePath;
-    if (archive)
-        archive->finish();
+    if (zipWriter)
+        zipWriter->finish();
     file.flush();
     file.close();
-    std::filesystem::create_hard_link(temporaryPath, filePath);
-    std::filesystem::remove(temporaryPath);
+    std::filesystem::create_hard_link(tempPath, filePath);
+    std::filesystem::remove(tempPath);
     finished = true;
     return filePath;
 }

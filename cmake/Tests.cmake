@@ -23,7 +23,7 @@ add_test(NAME URLFactoryTest COMMAND URLFactoryTest)
 # -----------------------------------------------------------------------------
 set(previous_queue_test "")
 
-foreach(queue_type IN ITEMS TradeQueue DifferenceDepthQueue)
+foreach(queue_type IN ITEMS TradeQueue DepthQueue)
     set(test_target "${queue_type}Test")
     set(test_source "${PROJECT_SOURCE_DIR}/test/${test_target}.cpp")
 
@@ -73,9 +73,9 @@ add_executable(RuntimeTest
     test/CollectorTest.cpp
     test/ClientBenchmark.cpp
     core/Client.cpp
-    core/DataCollector.cpp
+    core/QueueFeeder.cpp
     core/TradeQueue.cpp
-    core/DifferenceDepthQueue.cpp
+    core/DepthQueue.cpp
     core/StreamSrv.cpp
     data_sink/DataSinkFacade.cpp
     enums/DataSinkCfg.cpp

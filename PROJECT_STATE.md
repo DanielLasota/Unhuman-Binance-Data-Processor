@@ -1,5 +1,33 @@
 # Project state
 
+## QueueFeeder header/source split - 2026-11-03
+
+QueueFeeder.hpp now contains forward declarations, constructor/run declarations and its three borrowed reference members. QueueFeeder.cpp contains the constructor and complete run implementation with its implementation includes. Added the source to the application and RuntimeTest CMake source lists. The facade API, 64-record bound, affinity, filtering, timestamp conversion and shutdown behavior are unchanged. Updated MAP.md and the existing offline harness includes/link input; preserved other working-tree edits.
+
+Validation: Intel Debug and Release application builds passed. The QueueFeederRunCheck harness linked against the new QueueFeeder.cpp object and passed in both profiles, covering six-ring backlog draining, FIFO/timestamps/CIDs, live ingress with wraparound and termination with inactive rings open. Both production files pass clang-format; git diff --check passes. Full RuntimeTest/CTest remains blocked by the previously removed collector/archive sources.
+
+## QueueFeeder owns its run loop - 2026-11-03
+
+Moved downstream affinity, bounded round-robin polling and producer-completion/draining into QueueFeeder::run(). It retains at most 64 records per configured queue per pass and borrows queuePool, srbPool and runtimeCfg. The facade owns a unique_ptr and its existing thread now only calls queueFeeder->run() inside the shared error guard. Thread joining and failure propagation remain in the facade. No archive worker or output consumer was added. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md; preserved other working-tree changes and left Python untouched.
+
+Validation: Intel application builds passed in Debug and Release. The offline build/QueueFeederRunCheck.cpp harness passed in both profiles: all six closed rings drained backlogs larger than 64 with exact FIFO, timestamps and CID rejection; a live producer sent 2,000 records through ring wraparound; the worker waited for its open producer and terminated after draining while unused rings remained open. Formatting and git diff --check passed for the edited production files. Existing full runtime/CTest sources still depend on the removed collector/archive classes; no live service or archive test was run.
+
+## Bounded round-robin feeder - 2026-11-02
+
+Added header-only SrbToQFeeder with two pool references and `feed(limit = 64)`. One call visits configured queues in queueLookup order and transfers at most the limit from each corresponding SRB; empty queues yield immediately. Rejected CIDs count against the ingress limit. Existing nanosecond-to-Spot-microsecond/Futures-millisecond conversion remains. BinanceDataSink owns the feeder and invokes it on its existing downstream thread, retaining affinity, failure propagation and draining until configured producers finish. Unused rings do not block completion.
+
+QueuedMessage now owns its string; TQ/depth strategies copy accepted payloads so subsequent SRB reads cannot invalidate queued messages. Filtering and switching predicates are unchanged. Added the missing direct StreamType include to QueuePool. Removed the application's references to the already deleted DataCollector and ArchiveSegmentStore, without restoring them or adding archival behavior. Stream messages currently remain in the queues; no concurrent output consumer exists. Updated MAP.md, IMPLEMENTATION.md, AGENTS.md and ClassFlow.mmd. Preserved the user's deletions and other source edits; Python was only read.
+
+Validation: Intel C++26 application builds passed in Debug and Release using existing build/cli with BUILD_TESTING=OFF. The normal BUILD_TESTING=ON configuration is blocked by prior collector/archive removals and the stale DifferenceDepthQueue.cpp path. Compiled and ran the unchanged original queue suites directly against the new production objects: all 18 trade and 27 depth cases passed in both profiles. An offline harness in build/SrbToQFeederCheck.cpp passed in both profiles, covering six-lane bounded service, zero/default/custom limits, rejected-CID accounting, exact payload/FIFO/timestamps, repeated ring wraparound (8,400 records), closed rings with pending records and inactive-lane skipping. Scripts and logs are under build/FeederBuild* and build/FeederCheck*. Changed feeder/facade/message files pass clang-format; git diff --check passes. No live sink, stream archive integration or performance claim is made.
+
+## Expanded class flow diagram - 2026-11-02
+
+Expanded ClassFlow.mmd to show all six named members in each pool and their matching Client streams. Added custom WebSocket transport, URLFactory, the Network function module, archive output, ZIP compression, S3 upload and shared spool-budget relationships after inspecting their C++ implementations. The diagram preserves the empty working-tree DataCollector caveat and reconstructs only its dashed data paths from HEAD. Updated MAP.md; no production sources were changed. Documentation verification checks pool member names/counts and client-to-ring mapping against source, plus whitespace. No application builds or runtime tests are required for this diagram change.
+
+## Minimal class flow diagram - 2026-11-02
+
+Added ClassFlow.mmd with current class names and simplified service, pool and archive relationships. The working-tree DataCollector is an empty class; its previous receive/filter/archive path is explicitly dashed and based on HEAD. Existing source edits were preserved. Checked relationships against C++ sources and inspected the Python facade without modifying it. Documentation-only change; no builds or runtime tests were run.
+
 ## Sink status and telemetry counters removed - 2026-11-02
 
 Removed BinanceDataSink::status(), its application/test output and the received, receivedBytes, accepted and overruns counters and increments. BufferOverrun still bypasses reconnect handling and propagates as a fatal failure. Collector tests retain exact archive-content and pending-data checks; integration tests inspect saved records, ordering and connection counts without parsing status output. Updated MAP.md and IMPLEMENTATION.md. Existing working-tree edits were preserved; corresponding Python modules were inspected without modification.

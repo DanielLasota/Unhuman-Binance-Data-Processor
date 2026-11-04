@@ -23,9 +23,9 @@ class ArchiveOutput {
 
     private:
         std::filesystem::path filePath;
-        std::filesystem::path temporaryPath;
+        std::filesystem::path tempPath;
         std::ofstream file;
-        std::unique_ptr<ZipWriter> archive;
+        std::unique_ptr<ZipWriter> zipWriter;
         bool finished = false;
         std::shared_ptr<SpoolBudget> spoolBudget;
         void writeBytes(std::string_view bytes);

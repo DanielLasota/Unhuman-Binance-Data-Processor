@@ -1,7 +1,7 @@
 #pragma once
 
 #include "enums/DataSinkCfg.hpp"
-#include "core/DataCollector.hpp"
+#include "core/QueueFeeder.hpp"
 #include "core/StreamSrv.hpp"
 #include "core/SnapshotSrv.hpp"
 #include "core/EmergencySender.hpp"
@@ -23,12 +23,11 @@ class BinanceDataSink {
 
     private:
         DataSinkCfg cfg;
-        std::atomic<bool> stopFlag{false};
+
         QueuePoolDataSink queuePool;
         SrbPool srbPool;
-        FailureState failure;
+        std::unique_ptr<QueueFeeder> queueFeeder;
 
-        std::unique_ptr<DataCollector> dataCollector;
         std::unique_ptr<StreamService> streamSrv;
         std::unique_ptr<SnapshotSrv> snapshotSrv;
         std::unique_ptr<EmergencySender> emergencySender;
@@ -38,6 +37,8 @@ class BinanceDataSink {
         std::thread t3;
         std::thread t4;
 
+        std::atomic<bool> stopFlag{false};
+        FailureState failure;
         mutable std::mutex lifecycle;
         std::atomic<bool> started{false};
 };

@@ -1,7 +1,6 @@
 #pragma once
 
-#include "core/QueuedMessage.hpp"
-#include "core/Exceptions.hpp"
+#include "core/QMsg.hpp"
 #include "enums/Market.hpp"
 #include <atomic>
 #include <mutex>
@@ -19,6 +18,7 @@ class TradeQueue {
                 virtual ~QueueStrategy() = default;
                 virtual void put(std::string_view msg, std::uint64_t ts, bool cid) = 0;
         };
+
         class ContinuousListeningStrategy final : public QueueStrategy {
             public:
                 explicit ContinuousListeningStrategy(TradeQueue &context):
@@ -29,6 +29,7 @@ class TradeQueue {
             private:
                 TradeQueue &context;
         };
+
         class SwitchingWsStrategy final : public QueueStrategy {
             public:
                 explicit SwitchingWsStrategy(TradeQueue &context):
@@ -69,7 +70,7 @@ class TradeQueue {
             clear();
         }
 
-        std::deque<QueuedMessage> queue;
+        std::deque<QMsg> queue;
         std::queue<std::string> *srb;
         bool acceptedCid = false;
         bool notAcceptedCid = true;

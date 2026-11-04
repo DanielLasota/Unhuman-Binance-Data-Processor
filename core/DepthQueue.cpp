@@ -15,7 +15,7 @@ void DepthQueue::ContinuousListeningStrategy::put(
     if (cid != context.acceptedCid)
         return;
 
-    context.queue.push_back({msg, ts});
+    context.queue.push_back({std::string(msg), ts});
 }
 
 void DepthQueue::SwitchingWsStrategy::put(
@@ -24,7 +24,7 @@ void DepthQueue::SwitchingWsStrategy::put(
     const bool cid
 ) {
     if (cid == context.acceptedCid)
-        context.queue.push_back({msg, ts});
+        context.queue.push_back({std::string(msg), ts});
     appendMsgToCompareStruct(cid, context.pairsAmount, msg);
     if (doLastTwoThrowsMatch(context.pairsAmount, twoLastThrows))
         setNewClientIdAsAccepted();

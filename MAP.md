@@ -4,7 +4,17 @@ Rules: [AGENTS.md](AGENTS.md). Evidence: [PROJECT_STATE.md](PROJECT_STATE.md). R
 
 Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The user's explicit requirement to preserve Python TQ/DDQ equality predicates overrides its proposed replacement predicates.
 
+## Current feeder stage - 2026-11-03
+
+`BinanceDataSink` owns a `unique_ptr<QueueFeeder>` constructed with borrowed queuePool, srbPool and runtimeCfg references. Its existing downstream thread calls `queueFeeder->run()` through the shared error guard. The feeder sets thread affinity and repeats bounded round-robin passes in queueLookup order, transferring at most 64 SRB records per configured queue per pass, including rejected CIDs. Empty rings immediately yield to the next queue. The feeder preserves ingress-nanosecond conversion to Spot microseconds / Futures milliseconds and delegates filtering to `put`.
+
+`QMsg` owns its JSON string so accepted messages survive the next read. QueueFeeder::run returns only after configured producers finish and their rings are empty; inactive rings are skipped. The facade retains thread creation/joining and failure propagation. Queue output has no concurrent reader in this stage; adding one requires synchronization of its deque access.
+
+The user's deleted `DataCollector` and `ArchiveSegmentStore` are not restored. Stream data currently ends in the TQ/depth queues; there is no stream archive worker. The collector/archive-worker descriptions below document the previous implementation. Snapshot and emergency-upload services remain. Existing CTest configuration still refers to deleted collector/archive sources and the former depth source filename; full CTest requires a separate reconciliation of that unfinished refactor.
+
 ## Structure
+
+[ClassFlow.mmd](ClassFlow.mmd) shows Client → SRB → SrbToQFeeder → queue for all six market/stream pairs. Clients run only for configured streams; rotation temporarily adds a second client sharing the same SRB. The feeder has no outgoing archive path. Dashed edges are labeled helper/control dependencies; ownership edges are labeled explicitly. Custom transport and remaining storage include WebSocket, URLFactory, the Network function module, DataWriter, ArchiveOutput, ZipWriter, S3Client and SpoolBudget. The WebSocket node represents a separate instance owned by each Client; writer/storage nodes summarize class roles rather than shared singleton objects. The diagram omits configuration types, internal strategies, generic utilities and external dependency internals.
 
 | Path | Responsibility / Python counterpart |
 | --- | --- |
@@ -17,10 +27,9 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 | `core/SharedRingBuffer.*` | One SPSC byte ring, msg/ts/cid API, 13-byte framing, masked indices, release/acquire publication, owned receive string, `apSrbIdx(market, streamType)` lane mapping |
 | `core/SrbPool.hpp` | Six explicitly initialized SharedRingBuffer members, indexed borrowed pointers and getSrb(market, streamType); owned by BinanceDataSink and shared with the workers |
 | `core/QueuePool.hpp` | QueuePoolDataSink: six explicit named TQ/DDQ fields, queueLookup and getQueue / user-provided Python layout, saving scope only |
+| `core/QueueFeeder.hpp`, `core/QueueFeeder.cpp` | Header declares the constructor, run() and three borrowed references using forward declarations; source defines the constructor and run(), including affinity, bounded round-robin transfer and shutdown draining / Python `_drain_client_srb` |
 | `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates, mutex-protected mode changes/put, atomic didWsSwitch and accepted borrowed views / `trade_queue.py`, `difference_depth_queue.py` |
-| `core/QueuedMessage.hpp` | Borrowed raw JSON plus compatible receive timestamp |
-| `core/DataCollector.*` | One-record round-robin polling, existing TQ/DDQ APIs, owning archive deque and separate writer / `data_collector.py` |
-| `core/ArchiveSegmentStore.*` | Per-instrument buffers and timed flush; Python archive names, sequential RAM ZIP/upload, incremental local output / `archive_worker.py` |
+| `core/QMsg.hpp` | Owned raw JSON plus compatible receive timestamp |
 | `core/DataWriter.*` | Python `DataWriter` methods; exclusive files, retries, fallback and incremental `ArchiveOutput` |
 | `core/ZipWriter.*` | ZIP64, DEFLATE level 9, CRC and central directory |
 | `core/SpoolBudget.hpp` | Shared disk reservations for emergency ZIPs and release after recovery upload |
