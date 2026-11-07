@@ -1,5 +1,4 @@
 #include "core/SRB.hpp"
-#include <bit>
 #include "enums/DataSinkCfg.hpp"
 #include "utils/Runtime.hpp"
 #include <sstream>
@@ -12,6 +11,7 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+
 
 namespace {
 std::string_view trim(std::string_view value) {
@@ -104,33 +104,20 @@ std::string DataSinkCfg::prettyPrint() const {
            << "        snapshotIntervalSeconds=" << time.snapshotIntervalSeconds << ",\n"
            << "        wsLifetimeSeconds=" << time.wsLifetimeSeconds << "\n"
            << "    ),\n    saveTarget=" << jsonQuote(toString(saveTarget)) << ",\n"
-           << "    savePath=" << jsonQuote(savePath) << ",\n"
-           << "    showLogo=" << showLogo << ",\n"
            << "    runtime=RuntimeCfg(\n";
+    output << "        savePath=" << jsonQuote(runtimeCfg.savePath) << ",\n";
+    output << "        showLogo=" << runtimeCfg.showLogo << ",\n";
     output << "        srbCapacityBytes=" << runtimeCfg.srbCapacityBytes << ",\n";
-    output << "        maxMessageBytes=" << runtimeCfg.maxMsgBytes << ",\n";
-    output << "        archiveSegmentBytes=" << runtimeCfg.archiveSegmentBytes << ",\n";
-    output << "        archiveSegmentRecords=" << runtimeCfg.archiveSegmentRecords << ",\n";
-    output << "        maxSpoolBytes=" << runtimeCfg.maxSpoolBytes << ",\n";
-    output << "        overlapTimeoutSeconds=" << runtimeCfg.overlapTimeoutSeconds << ",\n";
-    output << "        connectTimeoutSeconds=" << runtimeCfg.connectTimeoutSeconds << ",\n";
-    output << "        retryDelaySeconds=" << runtimeCfg.retryDelaySeconds << ",\n";
-    output << "        retryIntervalSeconds=" << runtimeCfg.retryIntervalSeconds << ",\n";
-    output << "        pinThreads=" << runtimeCfg.pinThreads << ",\n";
+    output << "        overlapTimeoutSeconds=" << runtimeCfg.wsOverlapS << ",\n";
+    output << "        connectTimeoutSeconds=" << runtimeCfg.connTimeOutS << ",\n";
+    output << "        retryDelaySeconds=" << runtimeCfg.uploadRetryIntervalS << ",\n";
+    output << "        retryIntervalSeconds=" << runtimeCfg.emergencyRetryIntervalS << ",\n";
     output << "        snapshots=" << runtimeCfg.snapshots << ",\n";
     output << "        downstreamCpu=" << runtimeCfg.downstreamCpu << ",\n";
     output << "        ingressCpus=[";
     for (std::size_t i = 0; i < runtimeCfg.clientsCpus.size(); ++i)
         output << (i ? ", " : "") << runtimeCfg.clientsCpus[i];
     output << "],\n";
-    const auto writeUrls = [&](std::string_view name, const auto &urls) {
-        output << "        " << name << "=[";
-        for (std::size_t i = 0; i < urls.size(); ++i)
-            output << (i ? ", " : "") << (urls[i].empty() ? "\"default\"" : "\"<configured>\"");
-        output << "],\n";
-    };
-    writeUrls("streamUrls", runtimeCfg.streamUrls);
-    writeUrls("snapshotUrls", runtimeCfg.snapshotUrls);
     output << "        caFile=" << jsonQuote(runtimeCfg.caFile) << "\n    )\n)";
     return output.str();
 }
@@ -157,19 +144,14 @@ void DataSinkCfg::validate() {
     }
     if (time.fileDurationSeconds <= 0 || time.snapshotIntervalSeconds <= 0 || time.wsLifetimeSeconds <= 0)
         throw std::invalid_argument("Time intervals must be positive");
-    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtimeCfg.overlapTimeoutSeconds +
-            runtimeCfg.connectTimeoutSeconds >=
-        86400)
+    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtimeCfg.wsOverlapS + runtimeCfg.connTimeOutS >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
     if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= SRB::metaSize ||
-        runtimeCfg.maxMsgBytes == 0 || runtimeCfg.maxMsgBytes > 64 * 1024 * 1024 ||
-        runtimeCfg.maxMsgBytes > runtimeCfg.srbCapacityBytes - SRB::metaSize ||
-        runtimeCfg.archiveSegmentBytes < runtimeCfg.maxMsgBytes || runtimeCfg.archiveSegmentRecords == 0 ||
-        runtimeCfg.maxSpoolBytes < runtimeCfg.archiveSegmentBytes || runtimeCfg.overlapTimeoutSeconds <= 0 ||
-        runtimeCfg.connectTimeoutSeconds <= 0 || runtimeCfg.retryDelaySeconds < 0 ||
-        runtimeCfg.retryIntervalSeconds <= 0)
+        runtimeCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max() ||
+        runtimeCfg.wsOverlapS <= 0 || runtimeCfg.connTimeOutS <= 0 || runtimeCfg.uploadRetryIntervalS < 0 ||
+        runtimeCfg.emergencyRetryIntervalS <= 0)
         throw std::invalid_argument("Invalid runtime memory or timeout limits");
-    if (savePath.empty())
+    if (runtimeCfg.savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
     if (saveTarget == SaveTargetEnum::Backblaze) {
         if (!blobConnParams)
@@ -187,7 +169,7 @@ void DataSinkCfg::validate() {
             (endpoint.ends_with(".backblazeb2.com") || endpoint.ends_with(".backblazeb2.com/")))
             endpoint.insert(0, "https://");
     }
-    std::filesystem::create_directories(savePath);
+    std::filesystem::create_directories(runtimeCfg.savePath);
 }
 
 DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
@@ -245,8 +227,6 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     }
     if (!found)
         throw std::invalid_argument("Unknown saveTarget");
-    readString(document, "savePath", cfg.savePath);
-    readBool(document, "showLogo", cfg.showLogo);
     simdjson::dom::element runtime;
     if (!document["runtime"].get(runtime)) {
         for (const auto key : {"slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"}) {
@@ -255,34 +235,16 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
                 throw std::invalid_argument(std::string("Removed runtime setting: ") + key + "; use srbCapacityBytes");
         }
         auto &r = cfg.runtimeCfg;
+        readString(runtime, "savePath", r.savePath);
+        readBool(runtime, "showLogo", r.showLogo);
         readInt(runtime, "srbCapacityBytes", r.srbCapacityBytes);
-        readInt(runtime, "maxMessageBytes", r.maxMsgBytes);
-        readInt(runtime, "archiveSegmentBytes", r.archiveSegmentBytes);
-        readInt(runtime, "archiveSegmentRecords", r.archiveSegmentRecords);
-        readInt(runtime, "maxSpoolBytes", r.maxSpoolBytes);
-        readInt(runtime, "overlapTimeoutSeconds", r.overlapTimeoutSeconds);
-        readInt(runtime, "connectTimeoutSeconds", r.connectTimeoutSeconds);
-        readInt(runtime, "retryDelaySeconds", r.retryDelaySeconds);
-        readInt(runtime, "retryIntervalSeconds", r.retryIntervalSeconds);
+        readInt(runtime, "overlapTimeoutSeconds", r.wsOverlapS);
+        readInt(runtime, "connectTimeoutSeconds", r.connTimeOutS);
+        readInt(runtime, "retryDelaySeconds", r.uploadRetryIntervalS);
+        readInt(runtime, "retryIntervalSeconds", r.emergencyRetryIntervalS);
         readInt(runtime, "downstreamCpu", r.downstreamCpu);
-        readBool(runtime, "pinThreads", r.pinThreads);
         readBool(runtime, "snapshots", r.snapshots);
         readString(runtime, "caFile", r.caFile);
-        auto readStrings = [&](const char *key, auto &values) {
-            simdjson::dom::element list;
-            if (runtime[key].get(list) == simdjson::NO_SUCH_FIELD)
-                return;
-            std::size_t i = 0;
-            for (auto value : list.get_array()) {
-                if (i >= values.size())
-                    throw std::invalid_argument(std::string("Too many ") + key);
-                values[i++] = std::string(std::string_view(value.get_string()));
-            }
-            if (i != values.size())
-                throw std::invalid_argument(std::string("Wrong array length: ") + key);
-        };
-        readStrings("streamUrls", r.streamUrls);
-        readStrings("snapshotUrls", r.snapshotUrls);
         simdjson::dom::element cpus;
         if (!runtime["ingressCpus"].get(cpus)) {
             std::size_t i = 0;

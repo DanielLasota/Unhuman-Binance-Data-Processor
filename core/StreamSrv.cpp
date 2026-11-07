@@ -20,13 +20,16 @@ StreamService::StreamService(
 
 void StreamService::run() {
     try {
-        pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
+        pinThread(cfg.runtimeCfg.downstreamCpu);
 
         for (const auto m : cfg.instruments.getMarkets()) {
             for (const auto st : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
                 AssetParams ap{m, st, cfg.instruments.getPairs(m), {}};
                 tasks.emplace_back([this, ap] {
-                    std::visit([&](auto *queue) {streamLoop(ap, *queue);},
+                    std::visit(
+                        [&](auto *queue) {
+                            streamLoop(ap, *queue);
+                        },
                         *queuePool.getQueue(ap.market, ap.streamType)
                     );
                 });
@@ -67,7 +70,7 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
 
     try {
         bool cid = false;
-        pinThread(cfg.runtimeCfg.clientsCpus[i], cfg.runtimeCfg.pinThreads);
+        pinThread(cfg.runtimeCfg.clientsCpus[i]);
 
         std::chrono::steady_clock::time_point deadline{};
 
@@ -106,7 +109,7 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
                     queue.setSwitchingWsMode();
 
                     deadline =
-                        std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.overlapTimeoutSeconds);
+                        std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.wsOverlapS);
                 }
 
                 if (!progress)
@@ -120,7 +123,7 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
                 closeClient(oldCli.get());
                 oldCli.reset();
 
-                sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
+                sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.runtimeCfg.uploadRetryIntervalS));
             }
         }
 

@@ -11,10 +11,9 @@
   },
   "envFile": "C:/Users/daniel/Documents/env/binance1-test.env",
   "saveTarget": "backblaze",
-  "savePath": "../dump/",
-  "showLogo": true,
   "runtime": {
-    "pinThreads": true,
+    "savePath": "../dump/",
+    "showLogo": true,
     "snapshots": false
   }
 }

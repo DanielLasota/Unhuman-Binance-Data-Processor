@@ -7,15 +7,11 @@
 #include <string>
 #include <vector>
 
+
 class WebSocket {
     public:
         using MessageHandler = std::function<void(std::string_view, std::uint64_t)>;
-        WebSocket(
-            const std::string &url,
-            std::size_t maxMessageBytes,
-            const std::string &caFile,
-            int connectTimeoutSeconds
-        );
+        WebSocket(const std::string &url, const std::string &caFile, int connectTimeoutSeconds);
         ~WebSocket();
         WebSocket(const WebSocket &) = delete;
         WebSocket &operator=(const WebSocket &) = delete;
@@ -43,7 +39,6 @@ class WebSocket {
         CURL *handle = nullptr;
         CURLM *multi = nullptr;
         State state = State::Connecting;
-        const std::size_t maxMessageBytes;
         std::string input;
         std::string output;
         std::size_t outputOffset = 0;

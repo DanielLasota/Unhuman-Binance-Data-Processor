@@ -17,7 +17,7 @@ class Client {
         AssetParams ap;
         bool cid;
 
-        Client(const AssetParams &ap, bool cid, SRB &srb, const RuntimeCfg &runtime);
+        Client(const AssetParams &ap, bool cid, SRB &srb, const RuntimeCfg &runTimeCfg);
 
         void run();
 
@@ -34,6 +34,8 @@ class Client {
         }
 
     private:
+        friend class ClientBenchmark;
+
         SRB &srb;
         RuntimeCfg runtime;
         std::unique_ptr<WebSocket> ws;

@@ -13,11 +13,11 @@ DataCollector::DataCollector(const DataSinkCfg &cfg, QueuePool &queuePool, const
 }
 
 void DataCollector::run() {
-    pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
+    pinThread(cfg.runtimeCfg.downstreamCpu);
     DataWriter dataWriter(cfg);
     const auto dir = cfg.saveTarget == SaveTargetEnum::Backblaze
-        ? (std::filesystem::path(cfg.savePath) / "spool").string()
-        : cfg.savePath;
+        ? (std::filesystem::path(cfg.runtimeCfg.savePath) / "spool").string()
+        : cfg.runtimeCfg.savePath;
     std::map<std::tuple<Market, StreamType, std::string>, std::string> lastFileNames;
     bool running;
 

@@ -3,19 +3,19 @@
 #include <simdjson.h>
 #include <iostream>
 
-Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const RuntimeCfg &runtime):
+
+Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const RuntimeCfg &runTimeCfg):
     ap(ap),
     cid(cid),
     srb(srb),
-    runtime(runtime) {
-    auto &overrideUrl = runtime.streamUrls[apSrbIdx(ap.market, ap.streamType)];
-    url = overrideUrl.empty() ? URLFactory::getStreamUrl(ap) : overrideUrl;
+    runtime(runTimeCfg),
+    url(URLFactory::getStreamUrl(ap)) {
 }
 
 void Client::run() {
     if (!ws) {
         std::cout << toString(ap.market) << ' ' << toString(ap.streamType) << " Starting\n";
-        ws = std::make_unique<WebSocket>(url, runtime.maxMsgBytes, runtime.caFile, runtime.connectTimeoutSeconds);
+        ws = std::make_unique<WebSocket>(url, runtime.caFile, runtime.connTimeOutS);
     }
 }
 

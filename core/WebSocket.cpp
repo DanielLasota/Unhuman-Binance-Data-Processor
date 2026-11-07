@@ -8,6 +8,7 @@
 #include <memory>
 #include <stdexcept>
 
+
 namespace {
 std::string lower(std::string_view value) {
     std::string result(value);
@@ -35,13 +36,7 @@ bool containsToken(std::string_view value, std::string_view expected) {
 }
 }
 
-WebSocket::WebSocket(
-    const std::string &url,
-    std::size_t maxMessageBytes,
-    const std::string &caFile,
-    int connectTimeoutSeconds
-):
-    maxMessageBytes(maxMessageBytes),
+WebSocket::WebSocket(const std::string &url, const std::string &caFile, int connectTimeoutSeconds):
     deadline(std::chrono::steady_clock::now() + std::chrono::seconds(connectTimeoutSeconds)) {
     initializeNetwork();
     std::string transportUrl = url;
@@ -80,8 +75,6 @@ WebSocket::WebSocket(
     request = "GET " + path + " HTTP/1.1\r\nHost: " + host +
         "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
         "\r\nSec-WebSocket-Version: 13\r\n\r\n";
-    input.reserve(maxMessageBytes + 65536);
-    fragments.reserve(maxMessageBytes);
     output.reserve(65536);
     handle = curl_easy_init();
     multi = curl_multi_init();
@@ -184,8 +177,6 @@ bool WebSocket::poll(const MessageHandler &handler) {
         if (result != CURLE_OK || count == 0)
             throw std::runtime_error("WebSocket connection lost");
         progress = true;
-        if (input.size() + count > maxMessageBytes + 65536)
-            throw std::runtime_error("WebSocket receive limit exceeded");
         input.append(bytes.data(), count);
         if (state == State::Handshake) {
             auto end = input.find("\r\n\r\n");
@@ -258,7 +249,7 @@ void WebSocket::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
             if ((marker == 126 && length < 126) || (marker == 127 && (length < 65536 || (data[2] & 128))))
                 throw std::runtime_error("Noncanonical WebSocket length");
         }
-        if (length > maxMessageBytes || (opcode >= 8 && (!fin || length > 125)))
+        if (opcode >= 8 && (!fin || length > 125))
             throw std::runtime_error("WebSocket frame exceeds limits");
         if (length > input.size() - offset - header)
             break;
@@ -290,8 +281,6 @@ void WebSocket::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
             } else {
                 if (opcode != 0)
                     fragmentedOpcode = opcode;
-                if (fragments.size() + payload.size() > maxMessageBytes)
-                    throw std::runtime_error("Fragmented message exceeds limit");
                 fragments.append(payload);
                 if (fin) {
                     if (!simdjson::validate_utf8(fragments.data(), fragments.size()))

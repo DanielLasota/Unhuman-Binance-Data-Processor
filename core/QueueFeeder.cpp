@@ -11,7 +11,7 @@ QueueFeeder::QueueFeeder(QueuePool &queuePool, SrbPool &srbPool, const RuntimeCf
 }
 
 void QueueFeeder::run() {
-    pinThread(runtimeCfg.downstreamCpu, runtimeCfg.pinThreads);
+    pinThread(runtimeCfg.downstreamCpu);
     std::string msg;
     std::uint64_t ts;
     bool cid;

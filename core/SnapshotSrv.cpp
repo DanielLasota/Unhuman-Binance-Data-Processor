@@ -19,7 +19,7 @@ std::uint64_t SnapshotSrv::calcNextSnapshotTime() const {
 }
 
 void SnapshotSrv::run() {
-    pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
+    pinThread(cfg.runtimeCfg.downstreamCpu);
     if (!cfg.runtimeCfg.snapshots)
         return;
     auto nextSnapshotTime = calcNextSnapshotTime();
@@ -36,11 +36,7 @@ void SnapshotSrv::run() {
 }
 
 std::string SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) const {
-    auto url = cfg.runtimeCfg.snapshotUrls[static_cast<std::size_t>(ap.market) - 1];
-    if (url.empty())
-        url = URLFactory::getDifferenceDepthSnapshotUrl(ap);
-    else
-        url += (url.find('?') == std::string::npos ? "?symbol=" : "&symbol=") + urlEncode(ap.pairs.at(0));
+    auto url = URLFactory::getDifferenceDepthSnapshotUrl(ap);
     auto requestTs = roundEpochNsToMs(epochNs());
     auto resp = httpRequest(url, "GET", {}, {}, cfg.runtimeCfg.caFile, 10, {}, {}, &stopFlag);
     auto recvTs = roundEpochNsToMs(epochNs());
@@ -58,7 +54,7 @@ std::string SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) co
 void SnapshotSrv::fetchAndSaveSnapshots() {
     DataSinkCfg writerCfg = cfg;
     if (writerCfg.saveTarget == SaveTargetEnum::Backblaze) {
-        writerCfg.savePath = (std::filesystem::path(cfg.savePath) / "spool").string();
+        writerCfg.runtimeCfg.savePath = (std::filesystem::path(cfg.runtimeCfg.savePath) / "spool").string();
     }
     DataWriter dataWriter(writerCfg);
     for (auto market : cfg.instruments.getMarkets()) {
@@ -75,7 +71,7 @@ void SnapshotSrv::fetchAndSaveSnapshots() {
                 continue;
             }
             auto fName = getBaseOfBlobFileName(ap);
-            dataWriter.saveData(data, writerCfg.savePath, fName);
+            dataWriter.saveData(data, writerCfg.runtimeCfg.savePath, fName);
         }
     }
 }

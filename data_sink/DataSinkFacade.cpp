@@ -18,9 +18,9 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
 
         if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
             emergencySender =
-                std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.runtimeCfg.retryIntervalSeconds);
+                std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.runtimeCfg.emergencyRetryIntervalS);
 
-        if (this->cfg.showLogo)
+        if (this->cfg.runtimeCfg.showLogo)
             std::cout << '\n' << binanceArchiverLogo << '\n';
 
         std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
@@ -37,7 +37,7 @@ void BinanceDataSink::run() {
     const std::lock_guard lock(lifecycle);
     if (started)
         throw std::logic_error("BinanceDataSink can only be started once");
-    pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
+    pinThread(cfg.runtimeCfg.downstreamCpu);
     started = true;
 
     auto guarded = [this](auto task) {

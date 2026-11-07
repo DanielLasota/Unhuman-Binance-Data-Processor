@@ -3,16 +3,15 @@
 #include <iostream>
 #include <thread>
 
+
 ArchiveOutput::ArchiveOutput(
     const std::filesystem::path &dir,
     const std::string &fName,
     bool compressed,
-    std::shared_ptr<SpoolBudget> spoolBudget,
     std::string extension
 ):
     filePath(dir / (fName + (extension.empty() ? (compressed ? ".zip" : ".json") : extension))),
-    tempPath(filePath.string() + ".part"),
-    spoolBudget(std::move(spoolBudget)) {
+    tempPath(filePath.string() + ".part") { //todo: rm
     if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
         throw std::invalid_argument("Invalid archive filename");
     std::filesystem::create_directories(dir);
@@ -30,8 +29,6 @@ ArchiveOutput::ArchiveOutput(
 
 ArchiveOutput::~ArchiveOutput() = default;
 void ArchiveOutput::writeBytes(std::string_view bytes) {
-    if (spoolBudget)
-        spoolBudget->reserve(bytes.size());
     file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
 
@@ -80,13 +77,13 @@ void DataWriter::saveData(std::string_view data, const std::string &dir, const s
 }
 
 void DataWriter::writeToJson(std::string_view data, const std::string &dir, const std::string &fName) {
-    ArchiveOutput file(dir, fName, false, cfg.runtimeCfg.spoolBudget);
+    ArchiveOutput file(dir, fName, false);
     file.write(data);
     file.finish();
 }
 
 void DataWriter::writeToZip(std::string_view data, const std::string &dir, const std::string &fName) {
-    ArchiveOutput archive(dir, fName, true, cfg.runtimeCfg.spoolBudget);
+    ArchiveOutput archive(dir, fName, true);
     archive.write(data);
     archive.finish();
 }
@@ -112,10 +109,10 @@ void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, c
         } catch (const std::exception &) {
             std::cout << "Upload failed, attempt " << attempt << '/' << maxRetries << '\n';
             if (attempt < maxRetries)
-                std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
+                std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.uploadRetryIntervalS));
         }
     }
-    ArchiveOutput archive(dir, fName, false, cfg.runtimeCfg.spoolBudget, ".zip");
+    ArchiveOutput archive(dir, fName, false, ".zip");
     archive.write(payload);
     archive.finish();
     std::cout << "Upload retries exhausted; ZIP saved for EmergencySender\n";
@@ -133,9 +130,9 @@ bool DataWriter::uploadExistingFile(const std::filesystem::path &filePath, const
             std::cout << "Archive upload failed, attempt " << attempt << "/5; local ZIP retained\n";
             if (attempt < 5) {
                 if (stopFlag)
-                    sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
+                    sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.runtimeCfg.uploadRetryIntervalS));
                 else
-                    std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.retryDelaySeconds));
+                    std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.uploadRetryIntervalS));
             }
         }
     }

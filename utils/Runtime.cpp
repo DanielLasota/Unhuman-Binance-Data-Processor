@@ -27,9 +27,7 @@ std::uint64_t epochNs() {
 #endif
 }
 
-void pinThread(int cpu, bool enabled) {
-    if (!enabled)
-        return;
+void pinThread(int cpu) {
 #ifdef _WIN32
     if (cpu < 0 || cpu >= 64 || !SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR{1} << cpu)) {
         throw std::runtime_error("Cannot apply configured CPU affinity");

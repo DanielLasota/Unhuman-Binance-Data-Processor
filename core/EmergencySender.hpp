@@ -6,7 +6,7 @@
 
 class EmergencySender {
     public:
-        EmergencySender(DataSinkCfg &cfg, const std::atomic<bool> &stopFlag, int retryIntervalSeconds = 3600);
+        EmergencySender(const DataSinkCfg &cfg, const std::atomic<bool> &stopFlag, int retryIntervalSeconds = 3600);
         void run();
 
     private:

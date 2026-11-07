@@ -109,7 +109,7 @@ int main() {
         R"({"stream":"linkusdt@trade","data":{"e":"trade","E":1793793600013426,"s":"LINKUSDT","t":4098000098,"p":"11.0699","q":"9.26966054","T":1793793600013384,"m":false,"M":true}})",
         R"({"stream":"ltcusdt@trade","data":{"e":"trade","E":1793793600013563,"s":"LTCUSDT","t":4098000099,"p":"67.706","q":"12.27139177","T":1793793600013521,"m":true,"M":true}})",
     };
-    SRB srb(16 * 1024 * 1024, 4 * 1024 * 1024);
+    SRB srb(16 * 1024 * 1024);
     std::array<std::int64_t, 10000> samples;
     std::string msg;
     std::uint64_t ts;

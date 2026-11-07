@@ -5,15 +5,13 @@
 #include <limits>
 #include <stdexcept>
 
-SRB::SRB(const std::size_t capacity, const std::size_t maxMsgBytes):
+
+SRB::SRB(const std::size_t capacity):
     capacity(capacity),
-    mask(capacity - 1),
-    maxMsgBytes(maxMsgBytes) {
-    if (!std::has_single_bit(capacity) || capacity <= metaSize || maxMsgBytes == 0 ||
-        maxMsgBytes > std::numeric_limits<std::uint32_t>::max() || maxMsgBytes > capacity - metaSize)
-        throw std::invalid_argument(
-            "SRB capacity must be a power of two and fit the maximum message plus its metadata"
-        );
+    mask(capacity - 1) {
+    if (!std::has_single_bit(capacity) || capacity <= metaSize ||
+        capacity - metaSize > std::numeric_limits<std::uint32_t>::max())
+        throw std::invalid_argument("SRB capacity must be a power of two between 16 bytes and 4 GiB");
     data = std::make_unique<char[]>(capacity);
 }
 
@@ -41,9 +39,6 @@ void SRB::copyOut(const std::size_t pos, char *destination, const std::size_t ln
 }
 
 bool SRB::putNowait(const std::string_view msg, const std::uint64_t ts, const bool cid) noexcept {
-    if (msg.size() > maxMsgBytes)
-        return false;
-
     const auto pos = write.load(std::memory_order_relaxed);
 
     const auto total = metaSize + msg.size();

@@ -21,7 +21,7 @@ class SRB {
     public:
         static constexpr std::size_t metaSize = sizeof(std::uint8_t) + sizeof(std::uint64_t) + sizeof(std::uint32_t);
 
-        SRB(std::size_t capacity, std::size_t maxMsgBytes);
+        explicit SRB(std::size_t capacity);
 
         bool putNowait(std::string_view msg, std::uint64_t ts, bool cid) noexcept;
 
@@ -45,7 +45,6 @@ class SRB {
 
         const std::size_t capacity;
         const std::size_t mask;
-        const std::size_t maxMsgBytes;
         std::unique_ptr<char[]> data;
 
         alignas(64) std::atomic<std::size_t> write{0};

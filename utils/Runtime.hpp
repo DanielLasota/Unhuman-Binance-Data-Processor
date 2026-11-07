@@ -8,8 +8,9 @@
 #include <string>
 #include <string_view>
 
+
 std::uint64_t epochNs();
-void pinThread(int cpu, bool enabled);
+void pinThread(int cpu);
 bool sleepWithFlagCheck(const std::atomic<bool> &stopFlag, std::chrono::milliseconds duration);
 std::string jsonQuote(std::string_view value);
 std::string withReceiveTimestamp(std::string_view msg, std::uint64_t ts);

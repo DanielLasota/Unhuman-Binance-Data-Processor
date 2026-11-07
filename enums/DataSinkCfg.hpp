@@ -9,13 +9,12 @@
 #include <optional>
 #include <string>
 
+
 struct DataSinkCfg {
         InstrumentMatrix instruments{};
         TimeCfg time{};
         SaveTargetEnum saveTarget = SaveTargetEnum::Json;
         std::optional<BlobConnParams> blobConnParams{};
-        std::string savePath = "../dump/";
-        bool showLogo = true;
         RuntimeCfg runtimeCfg{};
 
         void validate();

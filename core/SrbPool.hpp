@@ -8,12 +8,12 @@
 class SrbPool {
     public:
         explicit SrbPool(const RuntimeCfg &cfg):
-            spotDepthSrb(cfg.srbCapacityBytes, cfg.maxMsgBytes),
-            spotTradeSrb(cfg.srbCapacityBytes, cfg.maxMsgBytes),
-            usdMFuturesDepthSrb(cfg.srbCapacityBytes, cfg.maxMsgBytes),
-            usdMFuturesTradeSrb(cfg.srbCapacityBytes, cfg.maxMsgBytes),
-            coinMFuturesDepthSrb(cfg.srbCapacityBytes, cfg.maxMsgBytes),
-            coinMFuturesTradeSrb(cfg.srbCapacityBytes, cfg.maxMsgBytes) {
+            spotDepthSrb(cfg.srbCapacityBytes),
+            spotTradeSrb(cfg.srbCapacityBytes),
+            usdMFuturesDepthSrb(cfg.srbCapacityBytes),
+            usdMFuturesTradeSrb(cfg.srbCapacityBytes),
+            coinMFuturesDepthSrb(cfg.srbCapacityBytes),
+            coinMFuturesTradeSrb(cfg.srbCapacityBytes) {
         }
 
         SRB spotDepthSrb;

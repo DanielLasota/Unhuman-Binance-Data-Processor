@@ -2,11 +2,11 @@
 
 #include "cloud_storage_clients/S3Client.hpp"
 #include "core/ZipWriter.hpp"
-#include "core/SpoolBudget.hpp"
 #include "enums/DataSinkCfg.hpp"
 #include <filesystem>
 #include <fstream>
 #include <memory>
+
 
 class ArchiveOutput {
     public:
@@ -14,7 +14,6 @@ class ArchiveOutput {
             const std::filesystem::path &dir,
             const std::string &fName,
             bool compressed,
-            std::shared_ptr<SpoolBudget> spoolBudget = {},
             std::string extension = {}
         );
         ~ArchiveOutput();
@@ -27,7 +26,6 @@ class ArchiveOutput {
         std::ofstream file;
         std::unique_ptr<ZipWriter> zipWriter;
         bool finished = false;
-        std::shared_ptr<SpoolBudget> spoolBudget;
         void writeBytes(std::string_view bytes);
 };
 

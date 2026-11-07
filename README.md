@@ -93,14 +93,16 @@ const DataSinkCfg cfg{
         .wsLifetimeSeconds = 60 * 60 * 6
     },
     .saveTarget = SaveTargetEnum::Json,
-    .savePath = "../dump/",
-    .showLogo = true
+    .runtimeCfg = {
+        .savePath = "../dump/",
+        .showLogo = true
+    }
 };
 ```
 
 `InstrumentMatrix` stores three lists of pairs. `TimeCfg` uses seconds.
 `BlobConnParams` holds optional Backblaze connection fields, and `AssetParams` identifies a market, stream, pair list and optional date.
-Configuration validation, directory creation and environment loading are implemented. The runnable JSON example is [bin/Config.example.json](bin/Config.example.json). Ctrl+C drains pending ingress/archive work; cloud work can remain in the bounded local spool for restart. `--run-for 30` limits a run, and `--check-config` validates without starting workers.
+Configuration validation, directory creation and environment loading are implemented. The runnable JSON example is [bin/Config.example.json](bin/Config.example.json). Ctrl+C drains pending ingress/archive work; cloud work can remain in the local spool for restart. `--run-for 30` limits a run, and `--check-config` validates without starting workers.
 
 ## Screenshots
 

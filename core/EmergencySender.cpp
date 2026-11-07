@@ -2,19 +2,16 @@
 #include "utils/Runtime.hpp"
 
 
-EmergencySender::EmergencySender(DataSinkCfg &cfg, const std::atomic<bool> &stopFlag, int retryIntervalSeconds):
+EmergencySender::EmergencySender(const DataSinkCfg &cfg, const std::atomic<bool> &stopFlag, int retryIntervalSeconds):
     cfg(cfg),
     stopFlag(stopFlag),
     client(cfg),
     retryIntervalSeconds(retryIntervalSeconds) {
-    if (!cfg.runtimeCfg.spoolBudget)
-        cfg.runtimeCfg.spoolBudget =
-            std::make_shared<SpoolBudget>(std::filesystem::path(cfg.savePath) / "spool", cfg.runtimeCfg.maxSpoolBytes);
-    this->cfg.runtimeCfg.spoolBudget = cfg.runtimeCfg.spoolBudget;
+    std::filesystem::create_directories(std::filesystem::path(cfg.runtimeCfg.savePath) / "spool");
 }
 
 void EmergencySender::run() {
-    pinThread(cfg.runtimeCfg.downstreamCpu, cfg.runtimeCfg.pinThreads);
+    pinThread(cfg.runtimeCfg.downstreamCpu);
     while (sleepWithFlagCheck(stopFlag, std::chrono::seconds(retryIntervalSeconds))) {
         flushZipDirOnce();
     }
@@ -22,15 +19,13 @@ void EmergencySender::run() {
 }
 
 void EmergencySender::flushZipDirOnce() {
-    for (const auto &entry : std::filesystem::directory_iterator(std::filesystem::path(cfg.savePath) / "spool")) {
+    for (const auto &entry :
+         std::filesystem::directory_iterator(std::filesystem::path(cfg.runtimeCfg.savePath) / "spool")) {
         if (stopFlag.load(std::memory_order_acquire))
             break;
         if (!entry.is_regular_file() || entry.path().extension() != ".zip")
             continue;
-        if (client.uploadExistingFile(entry.path(), &stopFlag)) {
-            const auto bytes = entry.file_size();
-            if (std::filesystem::remove(entry.path()) && cfg.runtimeCfg.spoolBudget)
-                cfg.runtimeCfg.spoolBudget->release(bytes);
-        }
+        if (client.uploadExistingFile(entry.path(), &stopFlag))
+            std::filesystem::remove(entry.path());
     }
 }

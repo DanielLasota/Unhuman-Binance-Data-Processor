@@ -116,7 +116,7 @@ class ClientBenchmark {
             auto recordBytes = SRB::metaSize + payloadBytes;
             auto expectedBytes = count * recordBytes;
             auto capacity = std::bit_ceil(expectedBytes);
-            SRB ring(capacity, payloadBytes);
+            SRB ring(capacity);
             RuntimeCfg runTimeCfg;
             Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
             sockaddr_in address{};
@@ -133,8 +133,8 @@ class ClientBenchmark {
 #endif
             if (getsockname(listener.handle, reinterpret_cast<sockaddr *>(&address), &addressLength))
                 throw std::runtime_error("Benchmark loopback port lookup failed");
-            runTimeCfg.streamUrls[0] = "ws://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/benchmark";
             Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, runTimeCfg);
+            client.url = "ws://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/benchmark";
             FailureState failure;
             std::atomic<bool> start{false};
             std::jthread sender([&](std::stop_token stop) {

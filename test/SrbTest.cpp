@@ -79,13 +79,13 @@ void checkRing() {
     for (auto invalid : {std::size_t{0}, std::size_t{1}, std::size_t{127}}) {
         bool rejected = false;
         try {
-            SRB ring(invalid, maximum);
+            SRB ring(invalid);
         } catch (const std::invalid_argument &) {
             rejected = true;
         }
         assert(rejected);
     }
-    SRB ring(capacity, maximum);
+    SRB ring(capacity);
     std::string msg;
     std::uint64_t ts = 0;
     bool cid = false;
@@ -113,12 +113,20 @@ void checkRing() {
     assert(ring.getNowait(msg, ts, cid) && msg.empty() && ts == 42 && cid);
     assert(ring.getNowait(msg, ts, cid) && msg == "pending" && ts == 43 && !cid);
     assert(!ring.getNowait(msg, ts, cid) && ring.producerDone.load());
+    SRB largeRing(8 * 1024 * 1024);
+    const std::string largePayload(5 * 1024 * 1024, 'y');
+    for (int i = 0; i < 3; ++i) {
+        assert(largeRing.putNowait(largePayload, 99, true));
+        assert(!largeRing.putNowait(largePayload, 100, false));
+        assert(largeRing.getNowait(msg, ts, cid));
+        assert(msg == largePayload && ts == 99 && cid);
+        assert(largeRing.empty());
+    }
 }
 
 void checkPutAllocations() {
     RuntimeCfg runtime;
-    runtime.streamUrls[0] = "ws://127.0.0.1/unused";
-    SRB ring(2048, 1024);
+    SRB ring(2048);
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, runtime);
     std::string msg;
     std::uint64_t ts = 0;
@@ -137,7 +145,7 @@ void checkPutAllocations() {
 }
 
 void checkConcurrentChannel(bool pin) {
-    SRB ring(1024 * 1024, 1024);
+    SRB ring(1024 * 1024);
     constexpr std::uint64_t count = 400000;
     std::atomic<bool> failed{false};
     std::vector<std::uint64_t> latencies;
@@ -147,7 +155,8 @@ void checkConcurrentChannel(bool pin) {
     std::uint64_t payloadBytes = 0;
     auto begin = std::chrono::steady_clock::now();
     std::thread producer([&] {
-        pinThread(1, pin);
+        if (pin)
+            pinThread(1);
         std::array<char, 1024> payload;
         for (std::uint64_t i = 0; i < count; ++i) {
             auto length = static_cast<std::size_t>(64 + i % 960);
@@ -171,7 +180,8 @@ void checkConcurrentChannel(bool pin) {
         ring.close();
     });
     std::thread consumer([&] {
-        pinThread(2, pin);
+        if (pin)
+            pinThread(2);
         std::string msg;
         std::uint64_t ts = 0;
         bool cid = false;
