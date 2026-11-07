@@ -7,11 +7,11 @@ EmergencySender::EmergencySender(const DataSinkCfg &cfg, const std::atomic<bool>
     stopFlag(stopFlag),
     client(cfg),
     retryIntervalSeconds(retryIntervalSeconds) {
-    std::filesystem::create_directories(std::filesystem::path(cfg.runtimeCfg.savePath) / "spool");
+    std::filesystem::create_directories(std::filesystem::path(cfg.sCfg.savePath) / "spool");
 }
 
 void EmergencySender::run() {
-    pinThread(cfg.runtimeCfg.downstreamCpu);
+    pinThread(cfg.sCfg.downstreamCpu);
     while (sleepWithFlagCheck(stopFlag, std::chrono::seconds(retryIntervalSeconds))) {
         flushZipDirOnce();
     }
@@ -20,7 +20,7 @@ void EmergencySender::run() {
 
 void EmergencySender::flushZipDirOnce() {
     for (const auto &entry :
-         std::filesystem::directory_iterator(std::filesystem::path(cfg.runtimeCfg.savePath) / "spool")) {
+         std::filesystem::directory_iterator(std::filesystem::path(cfg.sCfg.savePath) / "spool")) {
         if (stopFlag.load(std::memory_order_acquire))
             break;
         if (!entry.is_regular_file() || entry.path().extension() != ".zip")

@@ -57,7 +57,7 @@ std::filesystem::path ArchiveOutput::finish() {
 DataWriter::DataWriter(const DataSinkCfg &cfg):
     cfg(cfg) {
     if (cfg.saveTarget == SaveTargetEnum::Backblaze)
-        s3Client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile);
+        s3Client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.sCfg.caFile);
 }
 
 void DataWriter::saveData(std::string_view data, const std::string &dir, const std::string &fName) {
@@ -109,7 +109,7 @@ void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, c
         } catch (const std::exception &) {
             std::cout << "Upload failed, attempt " << attempt << '/' << maxRetries << '\n';
             if (attempt < maxRetries)
-                std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.uploadRetryIntervalS));
+                std::this_thread::sleep_for(std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
         }
     }
     ArchiveOutput archive(dir, fName, false, ".zip");
@@ -119,7 +119,7 @@ void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, c
 }
 
 bool DataWriter::uploadExistingFile(const std::filesystem::path &filePath, const std::atomic<bool> *stopFlag) {
-    S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.runtimeCfg.caFile, stopFlag);
+    S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.sCfg.caFile, stopFlag);
     for (int attempt = 1; attempt <= 5; ++attempt) {
         if (stopFlag && stopFlag->load(std::memory_order_acquire))
             return false;
@@ -130,9 +130,9 @@ bool DataWriter::uploadExistingFile(const std::filesystem::path &filePath, const
             std::cout << "Archive upload failed, attempt " << attempt << "/5; local ZIP retained\n";
             if (attempt < 5) {
                 if (stopFlag)
-                    sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.runtimeCfg.uploadRetryIntervalS));
+                    sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
                 else
-                    std::this_thread::sleep_for(std::chrono::seconds(cfg.runtimeCfg.uploadRetryIntervalS));
+                    std::this_thread::sleep_for(std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
             }
         }
     }

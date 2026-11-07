@@ -20,7 +20,7 @@ StreamService::StreamService(
 
 void StreamService::run() {
     try {
-        pinThread(cfg.runtimeCfg.downstreamCpu);
+        pinThread(cfg.sCfg.downstreamCpu);
 
         for (const auto m : cfg.instruments.getMarkets()) {
             for (const auto st : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
@@ -70,14 +70,14 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
 
     try {
         bool cid = false;
-        pinThread(cfg.runtimeCfg.clientsCpus[i]);
+        pinThread(cfg.sCfg.clientsCpus[i]);
 
         std::chrono::steady_clock::time_point deadline{};
 
         while (!stopFlag.load(std::memory_order_acquire)) {
             try {
                 if (!oldCli) {
-                    oldCli = std::make_unique<Client>(ap, cid, srb, cfg.runtimeCfg);
+                    oldCli = std::make_unique<Client>(ap, cid, srb, cfg.sCfg);
                     oldCli->run();
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
@@ -103,13 +103,13 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
                         throw BufferOverrun("Overlap deadline reached without Python state equality");
                 } else if (oldCli->isOpen() && now >= deadline && overlap.try_lock()) {
                     std::cout << apStr << " started changing ws\n";
-                    newCli = std::make_unique<Client>(ap, !oldCli->cid, srb, cfg.runtimeCfg);
+                    newCli = std::make_unique<Client>(ap, !oldCli->cid, srb, cfg.sCfg);
                     newCli->run();
 
                     queue.setSwitchingWsMode();
 
                     deadline =
-                        std::chrono::steady_clock::now() + std::chrono::seconds(cfg.runtimeCfg.wsOverlapS);
+                        std::chrono::steady_clock::now() + std::chrono::seconds(cfg.sCfg.wsOverlapS);
                 }
 
                 if (!progress)
@@ -123,7 +123,7 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
                 closeClient(oldCli.get());
                 oldCli.reset();
 
-                sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.runtimeCfg.uploadRetryIntervalS));
+                sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
             }
         }
 

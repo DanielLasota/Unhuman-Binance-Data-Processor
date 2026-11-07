@@ -4,18 +4,18 @@
 #include <iostream>
 
 
-Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const RuntimeCfg &runTimeCfg):
+Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const specsCfg &sCfg):
     ap(ap),
     cid(cid),
     srb(srb),
-    runtime(runTimeCfg),
+    sCfg(sCfg),
     url(URLFactory::getStreamUrl(ap)) {
 }
 
 void Client::run() {
     if (!ws) {
         std::cout << toString(ap.market) << ' ' << toString(ap.streamType) << " Starting\n";
-        ws = std::make_unique<WebSocket>(url, runtime.caFile, runtime.connTimeOutS);
+        ws = std::make_unique<WebSocket>(url, sCfg.caFile, sCfg.connTimeOutS);
     }
 }
 

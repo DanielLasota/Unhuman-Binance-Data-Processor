@@ -1,19 +1,19 @@
 #pragma once
 
 #include "core/SRB.hpp"
-#include "enums/RuntimeCfg.hpp"
+#include "enums/specsCfg.hpp"
 #include <array>
 
 
 class SrbPool {
     public:
-        explicit SrbPool(const RuntimeCfg &cfg):
-            spotDepthSrb(cfg.srbCapacityBytes),
-            spotTradeSrb(cfg.srbCapacityBytes),
-            usdMFuturesDepthSrb(cfg.srbCapacityBytes),
-            usdMFuturesTradeSrb(cfg.srbCapacityBytes),
-            coinMFuturesDepthSrb(cfg.srbCapacityBytes),
-            coinMFuturesTradeSrb(cfg.srbCapacityBytes) {
+        explicit SrbPool(const specsCfg &sCfg):
+            spotDepthSrb(sCfg.srbCapacityBytes),
+            spotTradeSrb(sCfg.srbCapacityBytes),
+            usdMFuturesDepthSrb(sCfg.srbCapacityBytes),
+            usdMFuturesTradeSrb(sCfg.srbCapacityBytes),
+            coinMFuturesDepthSrb(sCfg.srbCapacityBytes),
+            coinMFuturesTradeSrb(sCfg.srbCapacityBytes) {
         }
 
         SRB spotDepthSrb;

@@ -3,7 +3,7 @@
 #include "core/SRB.hpp"
 #include "core/WebSocket.hpp"
 #include "enums/AssetParams.hpp"
-#include "enums/RuntimeCfg.hpp"
+#include "enums/specsCfg.hpp"
 #include <memory>
 
 
@@ -17,7 +17,7 @@ class Client {
         AssetParams ap;
         bool cid;
 
-        Client(const AssetParams &ap, bool cid, SRB &srb, const RuntimeCfg &runTimeCfg);
+        Client(const AssetParams &ap, bool cid, SRB &srb, const specsCfg &sCfg);
 
         void run();
 
@@ -37,7 +37,7 @@ class Client {
         friend class ClientBenchmark;
 
         SRB &srb;
-        RuntimeCfg runtime;
+        specsCfg sCfg;
         std::unique_ptr<WebSocket> ws;
         std::string url;
 };

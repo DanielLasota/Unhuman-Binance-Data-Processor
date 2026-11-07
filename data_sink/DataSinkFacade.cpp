@@ -7,20 +7,20 @@
 BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
     cfg(cfg),
     queuePool(cfg),
-    srbPool(cfg.runtimeCfg) {
+    srbPool(cfg.sCfg) {
         this->cfg.validate();
         initializeNetwork();
 
-        queueFeeder = std::make_unique<QueueFeeder>(queuePool, srbPool, this->cfg.runtimeCfg);
+        queueFeeder = std::make_unique<QueueFeeder>(queuePool, srbPool, this->cfg.sCfg);
         streamSrv = std::make_unique<StreamService>(this->cfg, queuePool, stopFlag, srbPool, failure);
         dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, collectorStopFlag);
         snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
         if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
             emergencySender =
-                std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.runtimeCfg.emergencyRetryIntervalS);
+                std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.sCfg.emergencyRetryIntervalS);
 
-        if (this->cfg.runtimeCfg.showLogo)
+        if (this->cfg.sCfg.showLogo)
             std::cout << '\n' << binanceArchiverLogo << '\n';
 
         std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
@@ -37,7 +37,7 @@ void BinanceDataSink::run() {
     const std::lock_guard lock(lifecycle);
     if (started)
         throw std::logic_error("BinanceDataSink can only be started once");
-    pinThread(cfg.runtimeCfg.downstreamCpu);
+    pinThread(cfg.sCfg.downstreamCpu);
     started = true;
 
     auto guarded = [this](auto task) {

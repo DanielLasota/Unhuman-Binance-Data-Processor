@@ -4,7 +4,7 @@
 #include "enums/InstrumentMatrix.hpp"
 #include "enums/SaveTargetEnum.hpp"
 #include "enums/TimeCfg.hpp"
-#include "enums/RuntimeCfg.hpp"
+#include "enums/specsCfg.hpp"
 
 #include <optional>
 #include <string>
@@ -15,7 +15,7 @@ struct DataSinkCfg {
         TimeCfg time{};
         SaveTargetEnum saveTarget = SaveTargetEnum::Json;
         std::optional<BlobConnParams> blobConnParams{};
-        RuntimeCfg runtimeCfg{};
+        specsCfg sCfg{};
 
         void validate();
         [[nodiscard]] std::string prettyPrint() const;

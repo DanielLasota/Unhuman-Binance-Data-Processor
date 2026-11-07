@@ -105,20 +105,20 @@ std::string DataSinkCfg::prettyPrint() const {
            << "        wsLifetimeSeconds=" << time.wsLifetimeSeconds << "\n"
            << "    ),\n    saveTarget=" << jsonQuote(toString(saveTarget)) << ",\n"
            << "    runtime=RuntimeCfg(\n";
-    output << "        savePath=" << jsonQuote(runtimeCfg.savePath) << ",\n";
-    output << "        showLogo=" << runtimeCfg.showLogo << ",\n";
-    output << "        srbCapacityBytes=" << runtimeCfg.srbCapacityBytes << ",\n";
-    output << "        overlapTimeoutSeconds=" << runtimeCfg.wsOverlapS << ",\n";
-    output << "        connectTimeoutSeconds=" << runtimeCfg.connTimeOutS << ",\n";
-    output << "        retryDelaySeconds=" << runtimeCfg.uploadRetryIntervalS << ",\n";
-    output << "        retryIntervalSeconds=" << runtimeCfg.emergencyRetryIntervalS << ",\n";
-    output << "        snapshots=" << runtimeCfg.snapshots << ",\n";
-    output << "        downstreamCpu=" << runtimeCfg.downstreamCpu << ",\n";
+    output << "        savePath=" << jsonQuote(sCfg.savePath) << ",\n";
+    output << "        showLogo=" << sCfg.showLogo << ",\n";
+    output << "        srbCapacityBytes=" << sCfg.srbCapacityBytes << ",\n";
+    output << "        overlapTimeoutSeconds=" << sCfg.wsOverlapS << ",\n";
+    output << "        connectTimeoutSeconds=" << sCfg.connTimeOutS << ",\n";
+    output << "        retryDelaySeconds=" << sCfg.uploadRetryIntervalS << ",\n";
+    output << "        retryIntervalSeconds=" << sCfg.emergencyRetryIntervalS << ",\n";
+    output << "        snapshots=" << sCfg.snapshots << ",\n";
+    output << "        downstreamCpu=" << sCfg.downstreamCpu << ",\n";
     output << "        ingressCpus=[";
-    for (std::size_t i = 0; i < runtimeCfg.clientsCpus.size(); ++i)
-        output << (i ? ", " : "") << runtimeCfg.clientsCpus[i];
+    for (std::size_t i = 0; i < sCfg.clientsCpus.size(); ++i)
+        output << (i ? ", " : "") << sCfg.clientsCpus[i];
     output << "],\n";
-    output << "        caFile=" << jsonQuote(runtimeCfg.caFile) << "\n    )\n)";
+    output << "        caFile=" << jsonQuote(sCfg.caFile) << "\n    )\n)";
     return output.str();
 }
 
@@ -144,14 +144,14 @@ void DataSinkCfg::validate() {
     }
     if (time.fileDurationSeconds <= 0 || time.snapshotIntervalSeconds <= 0 || time.wsLifetimeSeconds <= 0)
         throw std::invalid_argument("Time intervals must be positive");
-    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + runtimeCfg.wsOverlapS + runtimeCfg.connTimeOutS >= 86400)
+    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + sCfg.wsOverlapS + sCfg.connTimeOutS >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
-    if (!std::has_single_bit(runtimeCfg.srbCapacityBytes) || runtimeCfg.srbCapacityBytes <= SRB::metaSize ||
-        runtimeCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max() ||
-        runtimeCfg.wsOverlapS <= 0 || runtimeCfg.connTimeOutS <= 0 || runtimeCfg.uploadRetryIntervalS < 0 ||
-        runtimeCfg.emergencyRetryIntervalS <= 0)
+    if (!std::has_single_bit(sCfg.srbCapacityBytes) || sCfg.srbCapacityBytes <= SRB::metaSize ||
+        sCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max() ||
+        sCfg.wsOverlapS <= 0 || sCfg.connTimeOutS <= 0 || sCfg.uploadRetryIntervalS < 0 ||
+        sCfg.emergencyRetryIntervalS <= 0)
         throw std::invalid_argument("Invalid runtime memory or timeout limits");
-    if (runtimeCfg.savePath.empty())
+    if (sCfg.savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
     if (saveTarget == SaveTargetEnum::Backblaze) {
         if (!blobConnParams)
@@ -169,7 +169,7 @@ void DataSinkCfg::validate() {
             (endpoint.ends_with(".backblazeb2.com") || endpoint.ends_with(".backblazeb2.com/")))
             endpoint.insert(0, "https://");
     }
-    std::filesystem::create_directories(runtimeCfg.savePath);
+    std::filesystem::create_directories(sCfg.savePath);
 }
 
 DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
@@ -234,7 +234,7 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
             if (!runtime[key].get(obsolete))
                 throw std::invalid_argument(std::string("Removed runtime setting: ") + key + "; use srbCapacityBytes");
         }
-        auto &r = cfg.runtimeCfg;
+        auto &r = cfg.sCfg;
         readString(runtime, "savePath", r.savePath);
         readBool(runtime, "showLogo", r.showLogo);
         readInt(runtime, "srbCapacityBytes", r.srbCapacityBytes);

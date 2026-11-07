@@ -4,7 +4,7 @@
 #include <string>
 
 
-struct RuntimeCfg {
+struct specsCfg {
         std::string savePath = "../dump/";
         bool showLogo = true;
         bool snapshots = true;
