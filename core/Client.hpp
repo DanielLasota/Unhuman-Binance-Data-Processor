@@ -4,7 +4,9 @@
 #include "core/WebSocket.hpp"
 #include "enums/AssetParams.hpp"
 #include "enums/sCfg.hpp"
+#include "utils/Runtime.hpp"
 #include <memory>
+#include <thread>
 
 
 class BufferOverrun : public std::runtime_error {
@@ -19,25 +21,32 @@ class Client {
 
         Client(const AssetParams &ap, bool cid, SRB &srb, const sCfg &sCfg);
 
-        void run();
+        void run(std::mutex &mutex);
 
         void close();
 
-        bool poll();
+        void rethrowIfFailed() const {
+            failure.rethrow();
+        }
 
         bool putNowait(std::string_view msg, std::uint64_t ts) noexcept {
             return srb.putNowait(msg, ts, cid);
         }
 
         bool isOpen() const {
-            return ws && ws->isOpen();
+            return open.load(std::memory_order_acquire);
         }
 
     private:
         friend class ClientBenchmark;
 
+        bool poll(std::mutex &mutex);
+
         SRB &srb;
         sCfg sCfg;
         std::unique_ptr<WebSocket> ws;
         std::string url;
+        std::atomic<bool> open{false};
+        FailureState failure;
+        std::jthread thread;
 };

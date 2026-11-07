@@ -30,16 +30,16 @@ std::uint64_t epochNs() {
 void pinThread(int cpu) {
 #ifdef _WIN32
     if (cpu < 0 || cpu >= 64 || !SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR{1} << cpu)) {
-        throw std::runtime_error("Cannot apply configured CPU affinity");
+        throw std::invalid_argument("Cannot apply configured CPU affinity");
     }
 #else
     if (cpu < 0 || cpu >= CPU_SETSIZE)
-        throw std::runtime_error("Invalid configured CPU");
+        throw std::invalid_argument("Invalid configured CPU");
     cpu_set_t set;
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);
     if (pthread_setaffinity_np(pthread_self(), sizeof(set), &set))
-        throw std::runtime_error("Cannot apply configured CPU affinity");
+        throw std::invalid_argument("Cannot apply configured CPU affinity");
 #endif
 }
 

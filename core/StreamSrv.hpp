@@ -6,8 +6,6 @@
 #include "enums/DataSinkCfg.hpp"
 #include "utils/Runtime.hpp"
 #include <mutex>
-#include <thread>
-#include <vector>
 
 
 class StreamService {
@@ -29,5 +27,4 @@ class StreamService {
         SrbPool &srbPool;
         FailureState &failure;
         std::mutex overlapLock;
-        std::vector<std::thread> tasks;
 };

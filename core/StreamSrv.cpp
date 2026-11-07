@@ -1,7 +1,9 @@
 #include "core/StreamSrv.hpp"
 #include "utils/Runtime.hpp"
 #include <iostream>
+#include <thread>
 #include <utility>
+#include <vector>
 
 
 StreamService::StreamService(
@@ -19,6 +21,8 @@ StreamService::StreamService(
 }
 
 void StreamService::run() {
+    std::vector<std::thread> tasks;
+
     try {
         pinThread(cfg.sCfg.downstreamCpu);
 
@@ -50,9 +54,9 @@ void StreamService::run() {
 }
 
 template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &queue) {
-    const auto i = apSrbIdx(ap.market, ap.streamType);
     auto &srb = srbPool.getSrb(ap.market, ap.streamType);
 
+    std::mutex mutex;
     std::unique_ptr<Client> oldCli;
     std::unique_ptr<Client> newCli;
     std::unique_lock overlap(overlapLock, std::defer_lock);
@@ -70,7 +74,7 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
 
     try {
         bool cid = false;
-        pinThread(cfg.sCfg.cliCpus[i]);
+        pinThread(cfg.sCfg.downstreamCpu);
 
         std::chrono::steady_clock::time_point deadline{};
 
@@ -78,9 +82,13 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
             try {
                 if (!oldCli) {
                     oldCli = std::make_unique<Client>(ap, cid, srb, cfg.sCfg);
-                    oldCli->run();
+                    oldCli->run(mutex);
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
+
+                oldCli->rethrowIfFailed();
+                if (newCli)
+                    newCli->rethrowIfFailed();
 
                 if (newCli && queue.didWsSwitch.exchange(false, std::memory_order_acq_rel)) {
                     oldCli->close();
@@ -91,11 +99,6 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
                     std::cout << apStr << " websockets switched successfully\n";
                 }
 
-                bool progress = oldCli->poll();
-
-                if (newCli)
-                    progress = newCli->poll() || progress;
-
                 auto now = std::chrono::steady_clock::now();
 
                 if (newCli) {
@@ -104,18 +107,17 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
                 } else if (oldCli->isOpen() && now >= deadline && overlap.try_lock()) {
                     std::cout << apStr << " started changing ws\n";
                     newCli = std::make_unique<Client>(ap, !oldCli->cid, srb, cfg.sCfg);
-                    newCli->run();
-
                     queue.setSwitchingWsMode();
+                    newCli->run(mutex);
 
-                    deadline =
-                        std::chrono::steady_clock::now() + std::chrono::seconds(cfg.sCfg.wsOverlapS);
+                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.sCfg.wsOverlapS);
                 }
 
-                if (!progress)
-                    std::this_thread::sleep_for(std::chrono::microseconds(100));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
             } catch (const BufferOverrun &) {
+                throw;
+            } catch (const std::invalid_argument &) {
                 throw;
             } catch (const std::exception &) {
                 if (overlap.owns_lock())
@@ -127,14 +129,20 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
             }
         }
 
-        for (auto *cli : {oldCli.get(), newCli.get()})
-            closeClient(cli);
-        srb.close();
-
     } catch (...) {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
-        srb.close();
-        srb.producerDone.store(true, std::memory_order_release);
     }
+
+    for (auto *cli : {oldCli.get(), newCli.get()}) {
+        closeClient(cli);
+        try {
+            if (cli)
+                cli->rethrowIfFailed();
+        } catch (...) {
+            failure.capture();
+            stopFlag.store(true, std::memory_order_release);
+        }
+    }
+    srb.close();
 }

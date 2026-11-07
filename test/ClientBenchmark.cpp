@@ -133,6 +133,7 @@ class ClientBenchmark {
 #endif
             if (getsockname(listener.handle, reinterpret_cast<sockaddr *>(&address), &addressLength))
                 throw std::runtime_error("Benchmark loopback port lookup failed");
+            std::mutex mutex;
             Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, sCfg);
             client.url = "ws://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/benchmark";
             FailureState failure;
@@ -178,19 +179,21 @@ class ClientBenchmark {
                     failure.capture();
                 }
             });
-            client.run();
+            client.run(mutex);
             auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
             while (!client.isOpen()) {
                 failure.rethrow();
                 if (std::chrono::steady_clock::now() >= deadline)
                     throw std::runtime_error("Benchmark client handshake timed out");
-                client.poll();
+                client.rethrowIfFailed();
+                std::this_thread::yield();
             }
             auto begin = std::chrono::steady_clock::now();
             start.store(true, std::memory_order_release);
             std::size_t polls = 0;
             while (ring.write.load(std::memory_order_acquire) < expectedBytes) {
-                client.poll();
+                client.rethrowIfFailed();
+                std::this_thread::yield();
                 if (failure.failed())
                     failure.rethrow();
                 if (++polls % 1024 == 0 && std::chrono::steady_clock::now() - begin > std::chrono::minutes(5))
@@ -222,7 +225,7 @@ class ClientBenchmark {
 void benchmarkClient() {
     initializeNetwork();
     std::cout << "Client benchmark: loopback TCP -> WebSocket -> Client::poll -> successful SRB putNowait\n"
-              << "No TLS, TQ/DDQ or concurrent SRB consumer; OS scheduling, no affinity.\n"
+              << "No TLS, TQ/DDQ or concurrent SRB consumer; Client worker uses configured CPU affinity.\n"
               << "Prepared unique trade messages: " << messageCount << "; payload bytes/message: " << payloadBytes
               << '\n'
               << "Timing includes local delivery; excludes preparation, allocation, handshake and verification.\n"
