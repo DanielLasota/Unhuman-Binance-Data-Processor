@@ -9,11 +9,11 @@ class SnapshotSrv {
     public:
         SnapshotSrv(const DataSinkCfg &cfg, std::atomic<bool> &stopFlag);
         void run();
-        void stop();
-        std::string requestSnapshotWithTimestamps(const AssetParams &ap);
+        void stop() const;
 
     private:
-        std::uint64_t calcNextSnapshotTime() const;
+        [[nodiscard]] std::string requestSnapshotWithTimestamps(const AssetParams &ap) const;
+        [[nodiscard]] std::uint64_t calcNextSnapshotTime() const;
         void fetchAndSaveSnapshots();
         DataSinkCfg cfg;
         std::atomic<bool> &stopFlag;

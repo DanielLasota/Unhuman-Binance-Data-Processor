@@ -13,6 +13,7 @@ int main() {
     std::signal(SIGTERM, [](int) {
         stopRequested = 1;
     });
+
     try {
         const auto cfg = DataSinkCfg::fromFile(
             "C:/Users/daniel/CLionProjects/Unhuman-Binance-Data-Processor/bin/Config.example.json"

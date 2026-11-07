@@ -1,5 +1,11 @@
 # Project state
 
+## Facade thread numbering - 2026-11-04
+
+Assigned t1 to dataCollector, t2 to queueFeeder, t3 to streamSrv, t4 to snapshotSrv and t5 to emergencySender. Updated shutdown joins and the startup-failure producer-completion check to match. Collector shutdown still follows feeder completion. Applied repository formatting to DataSinkFacade.cpp and recorded the mapping in MAP.md. Python was inspected only.
+
+Validation: Intel C++26 Debug and Release application builds passed. The existing DataCollectorCheck harness and all 18 trade / 27 depth queue cases passed in both profiles; logs are build/DataSinkFacadeCheckDebug.log and build/DataSinkFacadeCheckRelease.log. A source comparison confirmed only the requested thread renaming and whitespace changes in the facade. clang-format and git diff --check passed. Full runtime/integration tests remain skipped because ArchiveSegmentStore.cpp is absent; no live service was run.
+
 ## Single-line SRB benchmark messages - 2026-11-04
 
 Joined each of the 100 benchmark messages into one raw string literal on one source line, as requested, exceeding the normal 120-column limit. Verified identical payload bytes and order before/after. Intel Debug and Release benchmark builds and CTest passed. The requested array layout takes precedence over clang-format; the column-limit exception is recorded in AGENTS.md.

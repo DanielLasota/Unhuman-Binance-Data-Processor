@@ -20,9 +20,11 @@ void DataCollector::run() {
         : cfg.savePath;
     std::map<std::tuple<Market, StreamType, std::string>, std::string> lastFileNames;
     bool running;
+
     do {
         running = sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.time.fileDurationSeconds));
         std::map<std::tuple<Market, StreamType, std::string>, std::string> buffers;
+
         for (const auto &[key, queue] : queuePool.queueLookup) {
             std::visit(
                 [&](auto *q) {
@@ -38,6 +40,7 @@ void DataCollector::run() {
                 queue
             );
         }
+
         for (auto &[key, data] : buffers) {
             const auto &[market, streamType, pair] = key;
             auto fName = getBaseOfBlobFileName({market, streamType, {pair}, {}});

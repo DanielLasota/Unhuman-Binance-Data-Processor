@@ -6,6 +6,8 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 
 ## Current pipeline - 2026-11-04
 
+DataSinkFacade assigns t1 to dataCollector, t2 to queueFeeder, t3 to streamSrv, t4 to snapshotSrv and t5 to emergencySender (Backblaze only). Shutdown joins t3, t4 and t2, signals collectorStopFlag, then joins t1 and t5. Startup failure checks t3 before marking SRB producers done when StreamService did not start.
+
 `BinanceDataSink` owns QueueFeeder and DataCollector and runs each through its existing thread error guard. QueueFeeder retains its borrowed queuePool, srbPool and runtimeCfg, affinity and bounded round-robin transfer of at most 64 SRB records per configured queue per pass. It converts ingress nanoseconds to Spot microseconds / Futures milliseconds and delegates filtering to put. QMsg owns the accepted JSON string.
 
 DataCollector borrows cfg, queuePool and its stop flag. Its only operation, run(), waits cfg.time.fileDurationSeconds, takes each queue's current count, consumes that many messages, groups them by market/stream/pair and passes JSON arrays to DataWriter::saveData. Records appended after a queue's count is taken remain for the next cycle. All collection precedes sequential writes; the next interval begins after writing finishes. Empty queues produce no files. Python filenames and receive timestamps are retained; same-second filename reuse fails explicitly. Backblaze uses the existing RAM ZIP upload/retry path and emergency spool on exhausted retries. There is no ArchiveSegmentStore, extra archive worker or size/record rotation in this stage; the legacy archiveSegmentBytes/archiveSegmentRecords settings do not govern this collector.

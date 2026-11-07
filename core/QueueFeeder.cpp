@@ -16,10 +16,12 @@ void QueueFeeder::run() {
     std::uint64_t ts;
     bool cid;
     bool allDone;
+
     do {
         allDone = true;
         for (const auto &[key, queue] : queuePool.queueLookup) {
             std::visit(
+
                 [&](auto *q) {
                     if (q->pairsAmount == 0) [[unlikely]]
                         return;

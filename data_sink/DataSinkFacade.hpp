@@ -29,7 +29,6 @@ class BinanceDataSink {
         SrbPool srbPool;
         std::unique_ptr<QueueFeeder> queueFeeder;
         std::unique_ptr<DataCollector> dataCollector;
-
         std::unique_ptr<StreamService> streamSrv;
         std::unique_ptr<SnapshotSrv> snapshotSrv;
         std::unique_ptr<EmergencySender> emergencySender;

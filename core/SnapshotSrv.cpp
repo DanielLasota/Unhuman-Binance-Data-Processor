@@ -34,7 +34,7 @@ void SnapshotSrv::run() {
     }
 }
 
-std::string SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) {
+std::string SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) const {
     auto url = cfg.runtimeCfg.snapshotUrls[static_cast<std::size_t>(ap.market) - 1];
     if (url.empty())
         url = URLFactory::getDifferenceDepthSnapshotUrl(ap);
@@ -79,6 +79,6 @@ void SnapshotSrv::fetchAndSaveSnapshots() {
     }
 }
 
-void SnapshotSrv::stop() {
+void SnapshotSrv::stop() const {
     stopFlag.store(true, std::memory_order_release);
 }

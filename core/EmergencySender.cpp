@@ -28,13 +28,13 @@ void EmergencySender::flushZipDirOnce() {
         if (!entry.is_regular_file() || entry.path().extension() != ".zip")
             continue;
         if (client.uploadExistingFile(entry.path(), &stopFlag)) {
-            auto bytes = entry.file_size();
+            const auto bytes = entry.file_size();
             if (std::filesystem::remove(entry.path()) && cfg.runtimeCfg.spoolBudget)
                 cfg.runtimeCfg.spoolBudget->release(bytes);
         }
     }
 }
 
-void EmergencySender::stop() {
+void EmergencySender::stop() const {
     stopFlag.store(true, std::memory_order_release);
 }

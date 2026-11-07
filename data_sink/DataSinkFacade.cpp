@@ -13,13 +13,12 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
 
         queueFeeder = std::make_unique<QueueFeeder>(queuePool, srbPool, this->cfg.runtimeCfg);
         streamSrv = std::make_unique<StreamService>(this->cfg, queuePool, stopFlag, srbPool, failure);
+        dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, collectorStopFlag);
+        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
         if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
             emergencySender =
                 std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.runtimeCfg.retryIntervalSeconds);
-
-        dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, collectorStopFlag);
-        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
         if (this->cfg.showLogo)
             std::cout << '\n' << binanceArchiverLogo << '\n';
@@ -51,7 +50,7 @@ void BinanceDataSink::run() {
     };
 
     try {
-        t5 = std::thread([this, guarded] {
+        t1 = std::thread([this, guarded] {
             guarded([this] {
                 dataCollector->run();
             });
@@ -63,20 +62,20 @@ void BinanceDataSink::run() {
             });
         });
 
-        t1 = std::thread([this, guarded] {
+        t3 = std::thread([this, guarded] {
             guarded([this] {
                 streamSrv->run();
             });
         });
 
-        t3 = std::thread([this, guarded] {
+        t4 = std::thread([this, guarded] {
             guarded([this] {
                 snapshotSrv->run();
             });
         });
 
         if (emergencySender)
-            t4 = std::thread([this, guarded] {
+            t5 = std::thread([this, guarded] {
                 guarded([this] {
                     emergencySender->run();
                 });
@@ -85,7 +84,7 @@ void BinanceDataSink::run() {
     } catch (...) {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
-        if (!t1.joinable())
+        if (!t3.joinable())
             for (auto *srb : srbPool.srbs)
                 srb->producerDone.store(true, std::memory_order_release);
         throw;
@@ -98,17 +97,17 @@ void BinanceDataSink::stop() {
         return;
     stopFlag.store(true, std::memory_order_release);
 
-    if (t1.joinable())
-        t1.join();
     if (t3.joinable())
         t3.join();
+    if (t4.joinable())
+        t4.join();
     if (t2.joinable())
         t2.join();
     collectorStopFlag.store(true, std::memory_order_release);
+    if (t1.joinable())
+        t1.join();
     if (t5.joinable())
         t5.join();
-    if (t4.joinable())
-        t4.join();
 
     failure.rethrow();
 }
