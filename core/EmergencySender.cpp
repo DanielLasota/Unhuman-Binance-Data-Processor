@@ -2,7 +2,7 @@
 #include "utils/Runtime.hpp"
 
 
-EmergencySender::EmergencySender(DataSinkCfg &cfg, std::atomic<bool> &stopFlag, int retryIntervalSeconds):
+EmergencySender::EmergencySender(DataSinkCfg &cfg, const std::atomic<bool> &stopFlag, int retryIntervalSeconds):
     cfg(cfg),
     stopFlag(stopFlag),
     client(cfg),
@@ -33,8 +33,4 @@ void EmergencySender::flushZipDirOnce() {
                 cfg.runtimeCfg.spoolBudget->release(bytes);
         }
     }
-}
-
-void EmergencySender::stop() const {
-    stopFlag.store(true, std::memory_order_release);
 }

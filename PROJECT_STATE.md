@@ -1,5 +1,11 @@
 # Project state
 
+## Facade-owned shutdown API - 2026-11-07
+
+Removed the unused stop() methods from SnapshotSrv and EmergencySender. Their constructor parameters and members now borrow stopFlag as const atomic references, matching DataCollector's observation-only contract. BinanceDataSink retains requestStop()/stop() and the existing join order; QueueFeeder still drains configured SRBs before collectorStopFlag is signalled. StreamService retains mutable access for failure propagation. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md. Corresponding Python services and facade were inspected without modification.
+
+Validation: Intel C++26 Debug and Release application builds passed. The existing DataCollectorCheck harness passed in both profiles, covering periodic writes, final feeder/collector draining to JSON and ZIP, concurrent queue production and writer failure propagation. All 18 trade and 27 depth regression cases passed in both profiles. Logs are build/ShutdownBuild{Debug,Release}.log and build/ShutdownCheck{Debug,Release}.log. Modified C++ files pass clang-format; git diff --check passes. Full runtime/integration tests remain unavailable because ArchiveSegmentStore.cpp is absent; snapshot HTTP and emergency upload cancellation were not exercised at runtime. No live services were called.
+
 ## Facade thread numbering - 2026-11-04
 
 Assigned t1 to dataCollector, t2 to queueFeeder, t3 to streamSrv, t4 to snapshotSrv and t5 to emergencySender. Updated shutdown joins and the startup-failure producer-completion check to match. Collector shutdown still follows feeder completion. Applied repository formatting to DataSinkFacade.cpp and recorded the mapping in MAP.md. Python was inspected only.

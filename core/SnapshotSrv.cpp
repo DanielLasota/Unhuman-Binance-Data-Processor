@@ -5,7 +5,8 @@
 #include <iostream>
 #include <simdjson.h>
 
-SnapshotSrv::SnapshotSrv(const DataSinkCfg &cfg, std::atomic<bool> &stopFlag):
+
+SnapshotSrv::SnapshotSrv(const DataSinkCfg &cfg, const std::atomic<bool> &stopFlag):
     cfg(cfg),
     stopFlag(stopFlag) {
 }
@@ -77,8 +78,4 @@ void SnapshotSrv::fetchAndSaveSnapshots() {
             dataWriter.saveData(data, writerCfg.savePath, fName);
         }
     }
-}
-
-void SnapshotSrv::stop() const {
-    stopFlag.store(true, std::memory_order_release);
 }
