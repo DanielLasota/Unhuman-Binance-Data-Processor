@@ -6,7 +6,7 @@
 
 StreamService::StreamService(
     DataSinkCfg cfg,
-    QueuePoolDataSink &queuePool,
+    QueuePool &queuePool,
     std::atomic<bool> &stopFlag,
     SrbPool &srbPool,
     FailureState &failure

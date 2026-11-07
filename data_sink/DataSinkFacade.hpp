@@ -25,7 +25,7 @@ class BinanceDataSink {
     private:
         DataSinkCfg cfg;
 
-        QueuePoolDataSink queuePool;
+        QueuePool queuePool;
         SrbPool srbPool;
         std::unique_ptr<QueueFeeder> queueFeeder;
         std::unique_ptr<DataCollector> dataCollector;

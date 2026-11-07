@@ -14,7 +14,7 @@ class StreamService {
     public:
         StreamService(
             DataSinkCfg cfg,
-            QueuePoolDataSink &queuePool,
+            QueuePool &queuePool,
             std::atomic<bool> &stopFlag,
             SrbPool &srbPool,
             FailureState &failure
@@ -24,7 +24,7 @@ class StreamService {
     private:
         template <class Queue> void streamLoop(const AssetParams &ap, Queue &queue);
         DataSinkCfg cfg;
-        QueuePoolDataSink &queuePool;
+        QueuePool &queuePool;
         std::atomic<bool> &stopFlag;
         SrbPool &srbPool;
         FailureState &failure;

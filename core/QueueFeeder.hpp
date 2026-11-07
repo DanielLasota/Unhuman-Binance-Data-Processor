@@ -1,18 +1,18 @@
 #pragma once
 
-class QueuePoolDataSink;
+class QueuePool;
 class SrbPool;
 struct RuntimeCfg;
 
 
 class QueueFeeder {
     public:
-        QueueFeeder(QueuePoolDataSink &queuePool, SrbPool &srbPool, const RuntimeCfg &runtimeCfg);
+        QueueFeeder(QueuePool &queuePool, SrbPool &srbPool, const RuntimeCfg &runtimeCfg);
 
         void run();
 
     private:
-        QueuePoolDataSink &queuePool;
+        QueuePool &queuePool;
         SrbPool &srbPool;
         const RuntimeCfg &runtimeCfg;
 };

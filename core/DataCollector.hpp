@@ -4,15 +4,15 @@
 
 
 struct DataSinkCfg;
-class QueuePoolDataSink;
+class QueuePool;
 
 class DataCollector {
     public:
-        DataCollector(const DataSinkCfg &cfg, QueuePoolDataSink &queuePool, const std::atomic<bool> &stopFlag);
+        DataCollector(const DataSinkCfg &cfg, QueuePool &queuePool, const std::atomic<bool> &stopFlag);
         void run();
 
     private:
         const DataSinkCfg &cfg;
-        QueuePoolDataSink &queuePool;
+        QueuePool &queuePool;
         const std::atomic<bool> &stopFlag;
 };

@@ -8,11 +8,11 @@
 #include <variant>
 
 
-class QueuePoolDataSink {
+class QueuePool {
     public:
         using Queue = std::variant<DepthQueue*, TradeQueue*>;
 
-        explicit QueuePoolDataSink(const DataSinkCfg &cfg):
+        explicit QueuePool(const DataSinkCfg &cfg):
             spotDepthQueue(Market::Spot, static_cast<int>(cfg.instruments.spot.size())),
             spotTradeQueue(Market::Spot, static_cast<int>(cfg.instruments.spot.size())),
             usdMFuturesDepthQueue(Market::UsdMFutures, static_cast<int>(cfg.instruments.usdMFutures.size())),

@@ -6,7 +6,7 @@
 #include <tuple>
 
 
-DataCollector::DataCollector(const DataSinkCfg &cfg, QueuePoolDataSink &queuePool, const std::atomic<bool> &stopFlag):
+DataCollector::DataCollector(const DataSinkCfg &cfg, QueuePool &queuePool, const std::atomic<bool> &stopFlag):
     cfg(cfg),
     queuePool(queuePool),
     stopFlag(stopFlag) {
