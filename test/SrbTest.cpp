@@ -125,7 +125,7 @@ void checkRing() {
 }
 
 void checkPutAllocations() {
-    specsCfg sCfg;
+    sCfg sCfg;
     SRB ring(2048);
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, sCfg);
     std::string msg;

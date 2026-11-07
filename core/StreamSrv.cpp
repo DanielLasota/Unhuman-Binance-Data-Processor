@@ -70,7 +70,7 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
 
     try {
         bool cid = false;
-        pinThread(cfg.sCfg.clientsCpus[i]);
+        pinThread(cfg.sCfg.cliCpus[i]);
 
         std::chrono::steady_clock::time_point deadline{};
 

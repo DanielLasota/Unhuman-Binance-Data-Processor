@@ -4,7 +4,7 @@
 #include "utils/Runtime.hpp"
 
 
-QueueFeeder::QueueFeeder(QueuePool &queuePool, SrbPool &srbPool, const specsCfg &sCfg):
+QueueFeeder::QueueFeeder(QueuePool &queuePool, SrbPool &srbPool, const sCfg &sCfg):
     queuePool(queuePool),
     srbPool(srbPool),
     runtimeCfg(sCfg) {

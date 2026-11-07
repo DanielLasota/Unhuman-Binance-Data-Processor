@@ -1,13 +1,13 @@
 #pragma once
 
 #include "core/SRB.hpp"
-#include "enums/specsCfg.hpp"
+#include "enums/sCfg.hpp"
 #include <array>
 
 
 class SrbPool {
     public:
-        explicit SrbPool(const specsCfg &sCfg):
+        explicit SrbPool(const sCfg &sCfg):
             spotDepthSrb(sCfg.srbCapacityBytes),
             spotTradeSrb(sCfg.srbCapacityBytes),
             usdMFuturesDepthSrb(sCfg.srbCapacityBytes),

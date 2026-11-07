@@ -115,8 +115,8 @@ std::string DataSinkCfg::prettyPrint() const {
     output << "        snapshots=" << sCfg.snapshots << ",\n";
     output << "        downstreamCpu=" << sCfg.downstreamCpu << ",\n";
     output << "        ingressCpus=[";
-    for (std::size_t i = 0; i < sCfg.clientsCpus.size(); ++i)
-        output << (i ? ", " : "") << sCfg.clientsCpus[i];
+    for (std::size_t i = 0; i < sCfg.cliCpus.size(); ++i)
+        output << (i ? ", " : "") << sCfg.cliCpus[i];
     output << "],\n";
     output << "        caFile=" << jsonQuote(sCfg.caFile) << "\n    )\n)";
     return output.str();
@@ -250,11 +250,11 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
             std::size_t i = 0;
             for (auto cpu : cpus.get_array()) {
                 auto number = std::int64_t(cpu.get_int64());
-                if (i >= r.clientsCpus.size() || number < 0 || number > 65535)
+                if (i >= r.cliCpus.size() || number < 0 || number > 65535)
                     throw std::invalid_argument("Invalid ingress CPU");
-                r.clientsCpus[i++] = static_cast<int>(number);
+                r.cliCpus[i++] = static_cast<int>(number);
             }
-            if (i != r.clientsCpus.size())
+            if (i != r.cliCpus.size())
                 throw std::invalid_argument("ingressCpus must contain six entries");
         }
     }

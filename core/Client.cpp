@@ -4,7 +4,7 @@
 #include <iostream>
 
 
-Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const specsCfg &sCfg):
+Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const sCfg &sCfg):
     ap(ap),
     cid(cid),
     srb(srb),

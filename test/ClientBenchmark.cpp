@@ -117,7 +117,7 @@ class ClientBenchmark {
             auto expectedBytes = count * recordBytes;
             auto capacity = std::bit_ceil(expectedBytes);
             SRB ring(capacity);
-            specsCfg sCfg;
+            sCfg sCfg;
             Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
             sockaddr_in address{};
             address.sin_family = AF_INET;

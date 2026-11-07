@@ -21,7 +21,7 @@ class SRB {
     public:
         static constexpr std::size_t metaSize = sizeof(std::uint8_t) + sizeof(std::uint64_t) + sizeof(std::uint32_t);
 
-        explicit SRB(std::size_t capacity);
+        explicit SRB(std::size_t capacity); //todo: add const std::size_t maxMsgBytes
 
         bool putNowait(std::string_view msg, std::uint64_t ts, bool cid) noexcept;
 

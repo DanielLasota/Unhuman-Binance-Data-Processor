@@ -2,17 +2,17 @@
 
 class QueuePool;
 class SrbPool;
-struct specsCfg;
+struct sCfg;
 
 
 class QueueFeeder {
     public:
-        QueueFeeder(QueuePool &queuePool, SrbPool &srbPool, const specsCfg &sCfg);
+        QueueFeeder(QueuePool &queuePool, SrbPool &srbPool, const sCfg &sCfg);
 
         void run();
 
     private:
         QueuePool &queuePool;
         SrbPool &srbPool;
-        const specsCfg &runtimeCfg;
+        const sCfg &runtimeCfg;
 };
