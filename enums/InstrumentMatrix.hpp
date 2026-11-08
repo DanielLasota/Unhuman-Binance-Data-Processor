@@ -5,11 +5,21 @@
 #include <algorithm>
 #include <stdexcept>
 #include "enums/Market.hpp"
+#include "enums/StreamType.hpp"
+#include <map>
+
 
 struct InstrumentMatrix {
         std::vector<std::string> spot{};
         std::vector<std::string> usdMFutures{};
         std::vector<std::string> coinMFutures{};
+        std::map<Market, std::vector<StreamType>> streamTypes;
+
+        std::vector<StreamType> getStreamTypes(Market market) const {
+            const auto it = streamTypes.find(market);
+            return it == streamTypes.end() ? std::vector{StreamType::DifferenceDepthStream, StreamType::TradeStream}
+                                           : it->second;
+        }
 
         std::vector<std::string> &getPairs(Market market) {
             switch (market) {
@@ -31,7 +41,7 @@ struct InstrumentMatrix {
         std::vector<Market> getMarkets() const {
             std::vector<Market> markets;
             for (auto market : {Market::Spot, Market::UsdMFutures, Market::CoinMFutures}) {
-                if (!getPairs(market).empty())
+                if (!getPairs(market).empty() && !getStreamTypes(market).empty())
                     markets.push_back(market);
             }
             return markets;

@@ -7,14 +7,18 @@
 BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
     cfg(cfg),
     queuePool(cfg),
-    srbPool(cfg.sCfg) {
+    srbPool(cfg) {
         this->cfg.validate();
         initializeNetwork();
 
         queueFeeder = std::make_unique<QueueFeeder>(queuePool, srbPool, this->cfg.sCfg);
         streamSrv = std::make_unique<StreamService>(this->cfg, queuePool, stopFlag, srbPool, failure);
         dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, collectorStopFlag);
-        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
+
+        if (this->cfg.sCfg.snapshots && std::ranges::any_of(this->cfg.instruments.getMarkets(), [&](auto market) {
+                return queuePool.getQueue(market, StreamType::DifferenceDepthStream) != nullptr;
+            }))
+            snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
         if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
             emergencySender =
@@ -68,11 +72,12 @@ void BinanceDataSink::run() {
             });
         });
 
-        t4 = std::thread([this, guarded] {
-            guarded([this] {
-                snapshotSrv->run();
+        if (snapshotSrv)
+            t4 = std::thread([this, guarded] {
+                guarded([this] {
+                    snapshotSrv->run();
+                });
             });
-        });
 
         if (emergencySender)
             t5 = std::thread([this, guarded] {
@@ -85,8 +90,8 @@ void BinanceDataSink::run() {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
         if (!t3.joinable())
-            for (auto *srb : srbPool.srbs)
-                srb->producerDone.store(true, std::memory_order_release);
+            for (auto &[key, srb] : srbPool.srbs)
+                srb.close();
         throw;
     }
 }

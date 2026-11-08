@@ -58,6 +58,8 @@ void SnapshotSrv::fetchAndSaveSnapshots() {
     }
     DataWriter dataWriter(writerCfg);
     for (auto market : cfg.instruments.getMarkets()) {
+        if (!std::ranges::contains(cfg.instruments.getStreamTypes(market), StreamType::DifferenceDepthStream))
+            continue;
         for (const auto &p : cfg.instruments.getPairs(market)) {
             if (stopFlag.load(std::memory_order_acquire))
                 return;

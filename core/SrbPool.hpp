@@ -1,38 +1,21 @@
 #pragma once
 
 #include "core/SRB.hpp"
-#include "enums/sCfg.hpp"
-#include <array>
+#include "enums/DataSinkCfg.hpp"
+#include <map>
 
 
 class SrbPool {
     public:
-        explicit SrbPool(const sCfg &sCfg):
-            spotDepthSrb(sCfg.srbCapacityBytes),
-            spotTradeSrb(sCfg.srbCapacityBytes),
-            usdMFuturesDepthSrb(sCfg.srbCapacityBytes),
-            usdMFuturesTradeSrb(sCfg.srbCapacityBytes),
-            coinMFuturesDepthSrb(sCfg.srbCapacityBytes),
-            coinMFuturesTradeSrb(sCfg.srbCapacityBytes) {
+        explicit SrbPool(const DataSinkCfg &cfg) {
+            for (auto market : cfg.instruments.getMarkets())
+                for (auto streamType : cfg.instruments.getStreamTypes(market))
+                    srbs.try_emplace(apSrbIdx(market, streamType), cfg.sCfg.srbCapacityBytes);
         }
 
-        SRB spotDepthSrb;
-        SRB spotTradeSrb;
-        SRB usdMFuturesDepthSrb;
-        SRB usdMFuturesTradeSrb;
-        SRB coinMFuturesDepthSrb;
-        SRB coinMFuturesTradeSrb;
+        std::map<std::size_t, SRB> srbs;
 
-        std::array<SRB *, 6> srbs{
-            &spotTradeSrb,
-            &usdMFuturesTradeSrb,
-            &coinMFuturesTradeSrb,
-            &spotDepthSrb,
-            &usdMFuturesDepthSrb,
-            &coinMFuturesDepthSrb
-        };
-
-        SRB &getSrb(const Market m, const StreamType st) const {
-            return *srbs[apSrbIdx(m, st)];
+        SRB &getSrb(Market market, StreamType streamType) {
+            return srbs.at(apSrbIdx(market, streamType));
         }
 };

@@ -85,8 +85,9 @@ std::string DataSinkCfg::prettyPrint() const {
     std::ostringstream output;
     output.imbue(std::locale::classic());
     output << std::boolalpha << "DataSinkCfg(\n    instruments=InstrumentMatrix(\n";
-    const auto writePairs = [&](std::string_view name, const std::vector<std::string> &pairs) {
-        output << "        " << name << "=[";
+    const auto writePairs = [&](std::string_view name, Market market) {
+        const auto &pairs = instruments.getPairs(market);
+        output << "        " << name << "={pairs: [";
         for (std::size_t i = 0; i < pairs.size(); ++i) {
             if (i)
                 output << ',';
@@ -94,11 +95,15 @@ std::string DataSinkCfg::prettyPrint() const {
         }
         if (!pairs.empty())
             output << "\n        ";
-        output << "],\n";
+        output << "], streamTypes: [";
+        const auto streamTypes = instruments.getStreamTypes(market);
+        for (std::size_t i = 0; i < streamTypes.size(); ++i)
+            output << (i ? ", " : "") << jsonQuote(streamTypes[i] == StreamType::TradeStream ? "Trade" : "Depth");
+        output << "]},\n";
     };
-    writePairs("spot", instruments.spot);
-    writePairs("usdMFutures", instruments.usdMFutures);
-    writePairs("coinMFutures", instruments.coinMFutures);
+    writePairs("spot", Market::Spot);
+    writePairs("usdMFutures", Market::UsdMFutures);
+    writePairs("coinMFutures", Market::CoinMFutures);
     output << "    ),\n    time=TimeCfg(\n"
            << "        fileDurationSeconds=" << time.fileDurationSeconds << ",\n"
            << "        snapshotIntervalSeconds=" << time.snapshotIntervalSeconds << ",\n"
@@ -147,9 +152,8 @@ void DataSinkCfg::validate() {
     if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + sCfg.wsOverlapS + sCfg.connTimeOutS >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
     if (!std::has_single_bit(sCfg.srbCapacityBytes) || sCfg.srbCapacityBytes <= SRB::metaSize ||
-        sCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max() ||
-        sCfg.wsOverlapS <= 0 || sCfg.connTimeOutS <= 0 || sCfg.uploadRetryIntervalS < 0 ||
-        sCfg.emergencyRetryIntervalS <= 0)
+        sCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max() || sCfg.wsOverlapS <= 0 ||
+        sCfg.connTimeOutS <= 0 || sCfg.uploadRetryIntervalS < 0 || sCfg.emergencyRetryIntervalS <= 0)
         throw std::invalid_argument("Invalid runtime memory or timeout limits");
     if (sCfg.savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
@@ -204,11 +208,24 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
          {std::pair{"spot", Market::Spot},
           {"usdMFutures", Market::UsdMFutures},
           {"coinMFutures", Market::CoinMFutures}}) {
-        simdjson::dom::element pairs;
-        if (instruments[key].get(pairs) == simdjson::NO_SUCH_FIELD)
+        simdjson::dom::element item;
+        if (instruments[key].get(item) == simdjson::NO_SUCH_FIELD)
             continue;
+        const auto pairs = item.is_array() ? item : simdjson::dom::element(item["pairs"]);
         for (auto pair : pairs.get_array())
             cfg.instruments.getPairs(market).emplace_back(std::string_view(pair.get_string()));
+        if (item.is_array())
+            continue;
+        auto &streamTypes = cfg.instruments.streamTypes[market];
+        for (auto streamType : item["streamTypes"].get_array()) {
+            const std::string_view name = streamType.get_string();
+            if (name == "Depth")
+                streamTypes.push_back(StreamType::DifferenceDepthStream);
+            else if (name == "Trade")
+                streamTypes.push_back(StreamType::TradeStream);
+            else
+                throw std::invalid_argument("Unknown streamType");
+        }
     }
     simdjson::dom::element time;
     if (!document["time"].get(time)) {

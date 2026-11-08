@@ -26,19 +26,17 @@ void StreamService::run() {
     try {
         pinThread(cfg.sCfg.downstreamCpu);
 
-        for (const auto m : cfg.instruments.getMarkets()) {
-            for (const auto st : {StreamType::DifferenceDepthStream, StreamType::TradeStream}) {
-                AssetParams ap{m, st, cfg.instruments.getPairs(m), {}};
-                tasks.emplace_back([this, ap] {
-                    std::visit(
-                        [&](auto *queue) {
-                            streamLoop(ap, *queue);
-                        },
-                        *queuePool.getQueue(ap.market, ap.streamType)
-                    );
-                });
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            }
+        for (auto &[key, queue] : queuePool.queueLookup) {
+            AssetParams ap{key.first, key.second, cfg.instruments.getPairs(key.first), {}};
+            tasks.emplace_back([this, ap, &queue] {
+                std::visit(
+                    [&](auto &q) {
+                        streamLoop(ap, q);
+                    },
+                    queue
+                );
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     } catch (...) {
         failure.capture();
@@ -49,8 +47,8 @@ void StreamService::run() {
         if (t.joinable())
             t.join();
 
-    for (auto *srb : srbPool.srbs)
-        srb->producerDone.store(true, std::memory_order_release);
+    for (auto &[key, srb] : srbPool.srbs)
+        srb.close();
 }
 
 template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &queue) {

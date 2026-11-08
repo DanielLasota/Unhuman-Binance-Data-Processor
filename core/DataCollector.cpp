@@ -25,11 +25,11 @@ void DataCollector::run() {
         running = sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.time.fileDurationSeconds));
         std::map<std::tuple<Market, StreamType, std::string>, std::string> buffers;
 
-        for (const auto &[key, queue] : queuePool.queueLookup) {
+        for (auto &[key, queue] : queuePool.queueLookup) {
             std::visit(
-                [&](auto *q) {
-                    for (auto remaining = q->qsize(); remaining > 0; --remaining) {
-                        auto msg = q->getNowait();
+                [&](auto &q) {
+                    for (auto remaining = q.qsize(); remaining > 0; --remaining) {
+                        auto msg = q.getNowait();
                         auto pair = streamName(msg);
                         pair = pair.substr(0, pair.find('@'));
                         auto &data = buffers[{key.first, key.second, pair}];

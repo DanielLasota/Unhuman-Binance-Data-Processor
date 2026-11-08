@@ -19,18 +19,15 @@ void QueueFeeder::run() {
 
     do {
         allDone = true;
-        for (const auto &[key, queue] : queuePool.queueLookup) {
+        for (auto &[key, queue] : queuePool.queueLookup) {
             std::visit(
 
-                [&](auto *q) {
-                    if (q->pairsAmount == 0) [[unlikely]]
-                        return;
-
+                [&](auto &q) {
                     auto &srb = srbPool.getSrb(key.first, key.second);
 
                     for (std::size_t i = 0; i < 64 && srb.getNowait(msg, ts, cid); ++i) {
                         ts = key.first == Market::Spot ? roundEpochNsToUs(ts) : roundEpochNsToMs(ts);
-                        q->put(msg, ts, cid);
+                        q.put(msg, ts, cid);
                     }
                     if (!srb.producerDone.load(std::memory_order_acquire) || !srb.empty())
                         allDone = false;

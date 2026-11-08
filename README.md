@@ -100,7 +100,20 @@ const DataSinkCfg cfg{
 };
 ```
 
-`InstrumentMatrix` stores three lists of pairs. `TimeCfg` uses seconds.
+`InstrumentMatrix` stores pair lists and optional per-market streamTypes selections. `TimeCfg` uses seconds.
+
+For Spot trades only, use the following instruments object; omit the other markets:
+
+```json
+"instruments": {
+  "spot": {
+    "pairs": ["btcusdt", "ethusdt"],
+    "streamTypes": ["Trade"]
+  }
+}
+```
+
+This creates one SRB, one TradeQueue and one client/controller pair. Add "Depth" to streamTypes for depth data. Empty pairs or streamTypes disable that market. Legacy arrays of pairs select both streams. Snapshots require runtime.snapshots and a selected Depth stream; Trade-only markets receive no snapshots.
 `BlobConnParams` holds optional Backblaze connection fields, and `AssetParams` identifies a market, stream, pair list and optional date.
 Configuration validation, directory creation and environment loading are implemented. The runnable JSON example is [bin/Config.example.json](bin/Config.example.json). Ctrl+C drains pending ingress/archive work; cloud work can remain in the local spool for restart. `--run-for 30` limits a run, and `--check-config` validates without starting workers.
 

@@ -3,39 +3,29 @@
 #include "core/DepthQueue.hpp"
 #include "core/TradeQueue.hpp"
 #include "enums/DataSinkCfg.hpp"
-#include "enums/StreamType.hpp"
 #include <map>
 #include <variant>
 
 
 class QueuePool {
     public:
-        using Queue = std::variant<DepthQueue*, TradeQueue*>;
+        using Queue = std::variant<DepthQueue, TradeQueue>;
 
-        explicit QueuePool(const DataSinkCfg &cfg):
-            spotDepthQueue(Market::Spot, static_cast<int>(cfg.instruments.spot.size())),
-            spotTradeQueue(Market::Spot, static_cast<int>(cfg.instruments.spot.size())),
-            usdMFuturesDepthQueue(Market::UsdMFutures, static_cast<int>(cfg.instruments.usdMFutures.size())),
-            usdMFuturesTradeQueue(Market::UsdMFutures, static_cast<int>(cfg.instruments.usdMFutures.size())),
-            coinMFuturesDepthQueue(Market::CoinMFutures, static_cast<int>(cfg.instruments.coinMFutures.size())),
-            coinMTradeQueue(Market::CoinMFutures, static_cast<int>(cfg.instruments.coinMFutures.size())) {
+        explicit QueuePool(const DataSinkCfg &cfg) {
+            for (auto market : cfg.instruments.getMarkets()) {
+                const auto pairsN = static_cast<int>(cfg.instruments.getPairs(market).size());
+                for (auto streamType : cfg.instruments.getStreamTypes(market)) {
+                    if (streamType == StreamType::DifferenceDepthStream)
+                        queueLookup
+                            .try_emplace(std::pair{market, streamType}, std::in_place_type<DepthQueue>, market, pairsN);
+                    else
+                        queueLookup
+                            .try_emplace(std::pair{market, streamType}, std::in_place_type<TradeQueue>, market, pairsN);
+                }
+            }
         }
 
-        DepthQueue spotDepthQueue;
-        TradeQueue spotTradeQueue;
-        DepthQueue usdMFuturesDepthQueue;
-        TradeQueue usdMFuturesTradeQueue;
-        DepthQueue coinMFuturesDepthQueue;
-        TradeQueue coinMTradeQueue;
-
-        std::map<std::pair<Market, StreamType>, Queue> queueLookup{
-            {{Market::Spot, StreamType::DifferenceDepthStream}, &spotDepthQueue},
-            {{Market::Spot, StreamType::TradeStream}, &spotTradeQueue},
-            {{Market::UsdMFutures, StreamType::DifferenceDepthStream}, &usdMFuturesDepthQueue},
-            {{Market::UsdMFutures, StreamType::TradeStream}, &usdMFuturesTradeQueue},
-            {{Market::CoinMFutures, StreamType::DifferenceDepthStream}, &coinMFuturesDepthQueue},
-            {{Market::CoinMFutures, StreamType::TradeStream}, &coinMTradeQueue}
-        };
+        std::map<std::pair<Market, StreamType>, Queue> queueLookup;
 
         Queue *getQueue(Market market, StreamType streamType) {
             const auto it = queueLookup.find({market, streamType});
