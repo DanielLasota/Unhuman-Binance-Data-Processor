@@ -131,14 +131,14 @@ Use a separate `savePath` for test and production runs because recovery uploads 
 
 ### Client receive benchmark
 
-Build the existing RuntimeTest target with `BUILD_TESTING=ON` and run Release without a debugger:
+Build the standalone ClientBenchmark target with `BUILD_TESTING=ON` and run Release without a debugger:
 
 ```powershell
-cmake --build build/clion-release --target RuntimeTest
-./build/clion-release/RuntimeTest.exe --benchmark-client
+cmake --build build/clion-release --target ClientBenchmark
+./build/clion-release/ClientBenchmark.exe
 ```
 
-The benchmark and its loopback WebSocket server are entirely C++; execution needs no Python, OpenSSL executable, external endpoint or new library. CTest registers it as `ClientBenchmark`, included in CLion's `All CTest`, with a 600-second timeout and no concurrent CTest entries. It uses normal application compiler options and the actual Client/WebSocket/SRB implementations.
+ClientBenchmark is independent of the skipped legacy runtime/integration targets. The benchmark and its loopback WebSocket server are entirely C++; execution needs no Python, OpenSSL executable, external endpoint or new library. CTest registers it as `ClientBenchmark`, included in CLion's `All CTest`, with a 600-second timeout and no concurrent CTest entries. It uses normal application compiler options and the actual Client/WebSocket/SRB implementations.
 
 Before timing, the fixture prepares all 10 million unfragmented text frames in RAM. Each contains synthetic BTCUSDT trade JSON with a unique consecutive eight-digit trade ID, fixed prices/timestamps and trailing JSON whitespace to reach 224 payload bytes (228 bytes including the WebSocket header). This is one explicit workload, not a representative depth distribution. A 100,000-message warmup precedes three 10-million-message runs; output reports every run and the median/minimum/maximum elapsed time.
 

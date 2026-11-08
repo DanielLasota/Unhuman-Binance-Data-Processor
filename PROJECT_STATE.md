@@ -1,5 +1,13 @@
 # Project state
 
+## Standalone ClientBenchmark configuration - 2026-11-08
+
+The CLion ClientBenchmark configuration referenced RuntimeTest, which is skipped while ArchiveSegmentStore.cpp is absent. Added a standalone optional ClientBenchmark target before that skip, using the existing benchmark and production Client/SRB/WebSocket/network sources. The benchmark now has main() with failure reporting; its workload, timing and verification are unchanged. The Release run configuration targets ClientBenchmark directly without arguments, and CTest retains its 600-second serial entry. No application behavior, new classes or dependencies were introduced.
+
+Also replaced bare icx-cl compiler overrides in the shared CLion profiles with matching absolute Intel 2025.3 icx-cl.exe FILEPATH values. A CLion reload had reset compiler caches, switched Release to Debug and disabled BUILD_TESTING, making test targets disappear again. Final repeated configuration using the CLion compiler arguments preserves both profile types and BUILD_TESTING=ON without compiler-reset messages. Updated MAP.md, IMPLEMENTATION.md and the optional executable list in AGENTS.md.
+
+Validation: Intel Debug and Release application/test builds and all 26 CTest entries per profile passed. The full ClientBenchmark verified 100,000 warmup records and three runs of 10,000,000 records in each profile, including payload/order/timestamp/CID/count and final emptiness. These are local loopback tests, not Binance or cloud tests. The initial profile-labelled runs were repeated after detecting the cache reset; final evidence is build/ClientBenchmarkProfiles.log for Release and build/ClientBenchmarkDebug.log for Debug. Reload evidence is build/ClientBenchmarkReload.log. XML target/profile/argument checks, clang-format and git diff --check passed. Legacy runtime/integration targets remain skipped.
+
 ## Restore CLion Ninja builds - 2026-11-08
 
 Both native CLion build directories lacked build.ninja after incomplete configuration. The Release cache had reached the zlib download, and a direct github.com archive request timed out without receiving data. Switched the three dependency URLs to GitHub's direct codeload.github.com archive endpoints; versions and SHA-256 pins are unchanged. Reconfigured the existing Debug and Release directories with Intel oneAPI and BUILD_TESTING=ON, preserving application source edits and CLion profiles.

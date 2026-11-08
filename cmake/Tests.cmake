@@ -22,6 +22,19 @@ target_link_libraries(SrbBenchmark PRIVATE ubdp_test_options)
 add_test(NAME srbBenchmark COMMAND SrbBenchmark)
 set_tests_properties(srbBenchmark PROPERTIES RUN_SERIAL TRUE)
 
+add_executable(ClientBenchmark
+    test/ClientBenchmark.cpp
+    core/Client.cpp
+    core/SRB.cpp
+    core/WebSocket.cpp
+    core/Network.cpp
+    core/URLFactory.cpp
+    utils/Runtime.cpp
+)
+target_link_libraries(ClientBenchmark PRIVATE ubdp_test_options ${UBDP_RUNTIME_LIBS})
+add_test(NAME ClientBenchmark COMMAND ClientBenchmark)
+set_tests_properties(ClientBenchmark PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
+
 # -----------------------------------------------------------------------------
 # Queue tests: keep one executable per queue and register every test_* function
 # separately with CTest. Requires the test executable to accept a test name.
@@ -81,7 +94,6 @@ add_executable(RuntimeTest
     test/RuntimeTest.cpp
     test/SrbTest.cpp
     test/CollectorTest.cpp
-    test/ClientBenchmark.cpp
     core/Client.cpp
     core/QueueFeeder.cpp
     core/DataCollector.cpp
@@ -109,9 +121,6 @@ target_link_libraries(RuntimeTest PRIVATE
 )
 add_test(NAME RuntimeTest COMMAND RuntimeTest)
 set_tests_properties(RuntimeTest PROPERTIES TIMEOUT 90)
-
-add_test(NAME ClientBenchmark COMMAND RuntimeTest --benchmark-client)
-set_tests_properties(ClientBenchmark PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
 
 # -----------------------------------------------------------------------------
 # Integration

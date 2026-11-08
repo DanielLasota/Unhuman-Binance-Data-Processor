@@ -15,6 +15,7 @@
 #include <unistd.h>
 #endif
 
+
 namespace {
 constexpr std::size_t messageCount = 10000000;
 constexpr std::size_t warmupCount = 100000;
@@ -222,7 +223,7 @@ class ClientBenchmark {
         }
 };
 
-void benchmarkClient() {
+int main() try {
     initializeNetwork();
     std::cout << "Client benchmark: loopback TCP -> WebSocket -> Client::poll -> successful SRB putNowait\n"
               << "No TLS, TQ/DDQ or concurrent SRB consumer; Client worker uses configured CPU affinity.\n"
@@ -245,4 +246,7 @@ void benchmarkClient() {
     std::ranges::sort(seconds);
     std::cout << "Median seconds=" << seconds[1] << " msg/s=" << messageCount / seconds[1]
               << " minSeconds=" << seconds.front() << " maxSeconds=" << seconds.back() << '\n';
+} catch (const std::exception &error) {
+    std::cout << "Client benchmark failed: " << error.what() << '\n';
+    return 1;
 }
