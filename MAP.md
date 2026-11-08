@@ -68,7 +68,7 @@ Current data flow: Client ? SRB ? QueueFeeder ? TradeQueue/DepthQueue ? DataColl
 | `test/SrbBenchmark.cpp` | Standalone `SrbBenchmark` target / `srbBenchmark` CTest and CLion run configuration; 100 hardcoded synthetic Spot trade JSONs, one complete message per source line, timing only 100 production SRB puts per sample |
 | `test/IntegrationTest.py` | Local WSS/HTTP fixture, ZIP readers, signature verifier and persistence checks |
 | `test/ArchiveUploadTest.py` | Local S3 regression using RuntimeTest: Python names, collisions, rotation, local output, RAM ZIPs, retries, recovery, snapshots and multipart (historical suite) |
-| `cmake/Dependencies.cmake` | Version/hash-pinned curl, zlib and simdjson; downloads remain in build output |
+| `cmake/Dependencies.cmake` | Version/hash-pinned curl, zlib and simdjson from direct codeload.github.com archives; downloads remain in build output |
 
 ## Ownership and API
 
@@ -108,7 +108,7 @@ Queue registries are mutex-protected. `clearInstances()` forgets registrations e
 
 Build with `cmake --build build/cli --config Release --target SrbBenchmark`, then run `ctest --test-dir build/cli -C Release -R '^srbBenchmark$' -V --no-tests=error` after configuring with `BUILD_TESTING=ON`. While `core/ArchiveSegmentStore.cpp` is absent, `cmake/Tests.cmake` reports and skips the legacy runtime/integration section; URL, queue and SRB benchmark targets remain available.
 
-Shared CLion profiles in `.idea/cmake.xml` explicitly enable `BUILD_TESTING=ON` in both Debug and Release. Build the test targets before invoking CTest; CTest itself does not compile executables. The native build directories are `build/clion-debug` and `build/clion-release`, independent of `build/cli`.
+Shared CLion profiles in `.idea/cmake.xml` explicitly enable `BUILD_TESTING=ON` in both Debug and Release. Build the test targets before invoking CTest; CTest itself does not compile executables. The native build directories are `build/clion-debug` and `build/clion-release`, independent of `build/cli`. If build.ninja is missing after an interrupted configuration or cache reset, finish CMake configuration before building (Reload CMake Project in CLion); the build command alone does not create it.
 
 The shared `.run/ClientBenchmark.run.xml` configuration runs the existing `RuntimeTest` target with `--benchmark-client`, selects Release and builds the target before launch. Select `ClientBenchmark` in the CLion run menu and use Run for timing.
 

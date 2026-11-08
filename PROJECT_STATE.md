@@ -1,5 +1,11 @@
 # Project state
 
+## Restore CLion Ninja builds - 2026-11-08
+
+Both native CLion build directories lacked build.ninja after incomplete configuration. The Release cache had reached the zlib download, and a direct github.com archive request timed out without receiving data. Switched the three dependency URLs to GitHub's direct codeload.github.com archive endpoints; versions and SHA-256 pins are unchanged. Reconfigured the existing Debug and Release directories with Intel oneAPI and BUILD_TESTING=ON, preserving application source edits and CLion profiles.
+
+Validation: both application builds and all 25 available CTest entries per profile passed. Final caches explicitly contain Debug/Release respectively and BUILD_TESTING=ON; build.ninja exists in both directories. The Release build command now succeeds. Logs: build/RestoreReleaseDirect.log, build/RestoreDebug.log and build/RestoreVerified.log. Full runtime/integration targets remain skipped because ArchiveSegmentStore.cpp is absent. No sink or live network data service was run.
+
 ## Configured market and stream allocation - 2026-11-08
 
 Added per-market JSON objects with pairs and streamTypes (Depth/Trade). Omitted markets and empty lists create no queue, SRB or client. Legacy pair arrays and C++ configurations without stream selections retain both streams. QueuePool and SrbPool each now contain one owning map, replacing six unconditional members and borrowed lookup tables. Objects are constructed in place only for configured entries; duplicate selections create no duplicate instances or controllers. StreamService starts from queueLookup, QueueFeeder no longer checks zero-pair queues, and DataCollector visits concrete variants by reference. Shutdown closes only existing rings. No new classes, structs, dependencies or targets were added, and the Python reference was read without modification.

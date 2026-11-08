@@ -34,9 +34,9 @@ set(ZLIB_BUILD_MINIZIP OFF CACHE BOOL "" FORCE)
 set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
 set(SIMDJSON_DEVELOPER_MODE OFF CACHE BOOL "" FORCE)
 
-FetchContent_Declare(zlib URL https://github.com/madler/zlib/archive/refs/tags/v1.3.2.tar.gz URL_HASH SHA256=b99a0b86c0ba9360ec7e78c4f1e43b1cbdf1e6936c8fa0f6835c0cd694a495a1 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_Declare(curl URL https://github.com/curl/curl/archive/refs/tags/curl-8_23_0.tar.gz URL_HASH SHA256=d0605d5883124ef5ae64c6d2b307e1417c482b362583b57491fdf37d9a99a792 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_Declare(simdjson URL https://github.com/simdjson/simdjson/archive/refs/tags/v5.0.5.tar.gz URL_HASH SHA256=50bb17769e1054ff1bfcd5dbbfcf33544c77f6ebdb31a318436ea0e47f78f571 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_Declare(zlib URL https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.3.2 URL_HASH SHA256=b99a0b86c0ba9360ec7e78c4f1e43b1cbdf1e6936c8fa0f6835c0cd694a495a1 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_Declare(curl URL https://codeload.github.com/curl/curl/tar.gz/refs/tags/curl-8_23_0 URL_HASH SHA256=d0605d5883124ef5ae64c6d2b307e1417c482b362583b57491fdf37d9a99a792 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_Declare(simdjson URL https://codeload.github.com/simdjson/simdjson/tar.gz/refs/tags/v5.0.5 URL_HASH SHA256=50bb17769e1054ff1bfcd5dbbfcf33544c77f6ebdb31a318436ea0e47f78f571 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(zlib curl simdjson)
 endfunction()
 

@@ -1,16 +1,32 @@
 {
   "instruments": {
     "spot": {
-      "pairs": ["btcusdt", "ethusdt"],
-      "streamTypes": ["Depth", "Trade"]
+      "pairs": [
+        "btcusdt",
+        "ethusdt"
+      ],
+      "streamTypes": [
+        "Depth",
+        "Trade"
+      ]
     },
     "usdMFutures": {
-      "pairs": ["btcusdt", "ethusdt"],
-      "streamTypes": ["Depth", "Trade"]
+      "pairs": [
+        "btcusdt",
+        "ethusdt"
+      ],
+      "streamTypes": [
+        "Depth",
+        "Trade"
+      ]
     },
     "coinMFutures": {
-      "pairs": ["btcusd_perp"],
-      "streamTypes": ["Trade"]
+      "pairs": [
+        "btcusd_perp"
+      ],
+      "streamTypes": [
+        "Trade"
+      ]
     }
   },
   "time": {
