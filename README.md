@@ -47,12 +47,12 @@ The rationale and compiler references are in [PROJECT_STATE.md](PROJECT_STATE.md
 
 ### Run
 
-Run from `bin/` so the default `../dump/` path resolves to this repository's output directory:
+The shared CLion application configuration selects Release and runs from `bin/`. For a manual launch, use that same working directory so the default `../dump/` path resolves to this repository's output directory:
 
 ```powershell
 Push-Location bin
 try {
-    & ../build/cli/Release/UnhumanBinanceDataProcessor.exe --config Config.example.json
+    & ../build/cli/Release/UnhumanBinanceDataProcessor.exe
 } finally {
     Pop-Location
 }

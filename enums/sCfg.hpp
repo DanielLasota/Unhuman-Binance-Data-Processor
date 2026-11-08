@@ -9,7 +9,6 @@ struct sCfg {
         bool showLogo = true;
         bool snapshots = true;
         std::size_t srbCapacityBytes = 16 * 1024 * 1024;
-        int wsOverlapS = 240;
         int connTimeOutS = 15;
         int uploadRetryIntervalS = 5;
         int emergencyRetryIntervalS = 3600;

@@ -113,7 +113,6 @@ std::string DataSinkCfg::prettyPrint() const {
     output << "        savePath=" << jsonQuote(sCfg.savePath) << ",\n";
     output << "        showLogo=" << sCfg.showLogo << ",\n";
     output << "        srbCapacityBytes=" << sCfg.srbCapacityBytes << ",\n";
-    output << "        overlapTimeoutSeconds=" << sCfg.wsOverlapS << ",\n";
     output << "        connectTimeoutSeconds=" << sCfg.connTimeOutS << ",\n";
     output << "        retryDelaySeconds=" << sCfg.uploadRetryIntervalS << ",\n";
     output << "        retryIntervalSeconds=" << sCfg.emergencyRetryIntervalS << ",\n";
@@ -149,11 +148,11 @@ void DataSinkCfg::validate() {
     }
     if (time.fileDurationSeconds <= 0 || time.snapshotIntervalSeconds <= 0 || time.wsLifetimeSeconds <= 0)
         throw std::invalid_argument("Time intervals must be positive");
-    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + sCfg.wsOverlapS + sCfg.connTimeOutS >= 86400)
-        throw std::invalid_argument("WebSocket rotation must leave time for overlap before 24 hours");
+    if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + sCfg.connTimeOutS >= 86400)
+        throw std::invalid_argument("WebSocket rotation must leave time for connection setup before 24 hours");
     if (!std::has_single_bit(sCfg.srbCapacityBytes) || sCfg.srbCapacityBytes <= SRB::metaSize ||
-        sCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max() || sCfg.wsOverlapS <= 0 ||
-        sCfg.connTimeOutS <= 0 || sCfg.uploadRetryIntervalS < 0 || sCfg.emergencyRetryIntervalS <= 0)
+        sCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max() || sCfg.connTimeOutS <= 0 ||
+        sCfg.uploadRetryIntervalS < 0 || sCfg.emergencyRetryIntervalS <= 0)
         throw std::invalid_argument("Invalid runtime memory or timeout limits");
     if (sCfg.savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
@@ -255,7 +254,6 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
         readString(runtime, "savePath", r.savePath);
         readBool(runtime, "showLogo", r.showLogo);
         readInt(runtime, "srbCapacityBytes", r.srbCapacityBytes);
-        readInt(runtime, "overlapTimeoutSeconds", r.wsOverlapS);
         readInt(runtime, "connectTimeoutSeconds", r.connTimeOutS);
         readInt(runtime, "retryDelaySeconds", r.uploadRetryIntervalS);
         readInt(runtime, "retryIntervalSeconds", r.emergencyRetryIntervalS);

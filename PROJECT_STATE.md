@@ -1,5 +1,19 @@
 # Project state
 
+## Unlimited WebSocket overlap - 2026-11-08
+
+Removed sCfg.wsOverlapS and the runtime.overlapTimeoutSeconds loader/printed setting. StreamService now uses its deadline only to start a rotation and waits without an overlap timeout for queue.didWsSwitch. Shutdown, client failures, ingress exhaustion and serialized overlap ownership retain their existing handling. Configuration retains the connection-setup allowance before the existing 24-hour boundary, without reserving a fixed overlap duration. Unknown JSON keys remain ignored. Preserved the existing srbMutex rename and read the Python reference without modification. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
+
+Validation: Intel Debug and Release builds passed, along with all 24 selected URL/queue CTest entries per profile. Benchmarks were excluded; no live Binance/cloud service or prolonged WebSocket overlap was run. Log: build/UnlimitedOverlapCheck.log. Changed C++ files pass clang-format, git diff --check passes, and application/configuration/test sources contain no remaining overlap timeout references.
+
+## Project build and run profile audit - 2026-11-08
+
+Audited all shared run configurations, local CLion test selections, both compiler caches, generated compilation commands, CMake File API configurations, executable link options and dependency libraries. UnhumanBinanceDataProcessor.run.xml still selected Debug; changed it to Release and set its working directory to bin/ as documented. Both dedicated benchmark configurations already selected Release. No C++ code or compiler optimization settings were changed by this audit. A concurrent user rename from mutex to srbMutex in StreamSrv.cpp was preserved.
+
+Both native build trees use Intel 2025.3 icx-cl.exe, Ninja and BUILD_TESTING=ON. Release application/test sources have /O3 /QxHost, /MD and no /Od, /RTC1 or debug linking; dependency libraries have /O2 and /MD. Debug consistently uses /Od, /RTC1 and /MDd. Local All CTest and individual queue test configurations intentionally select Debug, so benchmarks run through All CTest are Debug runs. Plain CMake without a selected build type also retains the documented Debug default. Existing legacy runtime/integration targets remain unavailable; no attempt was made to restore that removed pipeline.
+
+Validation: checked all 505 generated compile commands per profile, the six project executable link settings, all three shared run configurations and their build-before-run actions. Replayed the CLion configure arguments, built both profiles and ran all 26 available CTest entries per profile, including the complete ClientBenchmark. Repeated the configuration audit afterward: build types, target availability, compiler paths and flags remained correct. The application itself was not launched, avoiding live Binance/cloud activity. Logs and the local audit script are build/BuildConfigurationAudit*. git diff --check passed. Updated MAP.md, README.md and the lasting run-profile rule in AGENTS.md.
+
 ## Standalone ClientBenchmark configuration - 2026-11-08
 
 The CLion ClientBenchmark configuration referenced RuntimeTest, which is skipped while ArchiveSegmentStore.cpp is absent. Added a standalone optional ClientBenchmark target before that skip, using the existing benchmark and production Client/SRB/WebSocket/network sources. The benchmark now has main() with failure reporting; its workload, timing and verification are unchanged. The Release run configuration targets ClientBenchmark directly without arguments, and CTest retains its 600-second serial entry. No application behavior, new classes or dependencies were introduced.

@@ -54,7 +54,7 @@ void StreamService::run() {
 template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &queue) {
     auto &srb = srbPool.getSrb(ap.market, ap.streamType);
 
-    std::mutex mutex;
+    std::mutex srbMutex;
     std::unique_ptr<Client> oldCli;
     std::unique_ptr<Client> newCli;
     std::unique_lock overlap(overlapLock, std::defer_lock);
@@ -80,7 +80,7 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
             try {
                 if (!oldCli) {
                     oldCli = std::make_unique<Client>(ap, cid, srb, cfg.sCfg);
-                    oldCli->run(mutex);
+                    oldCli->run(srbMutex);
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
 
@@ -99,16 +99,11 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
 
                 auto now = std::chrono::steady_clock::now();
 
-                if (newCli) {
-                    if (now >= deadline)
-                        throw BufferOverrun("Overlap deadline reached without Python state equality");
-                } else if (oldCli->isOpen() && now >= deadline && overlap.try_lock()) {
+                if (!newCli && oldCli->isOpen() && now >= deadline && overlap.try_lock()) {
                     std::cout << apStr << " started changing ws\n";
                     newCli = std::make_unique<Client>(ap, !oldCli->cid, srb, cfg.sCfg);
                     queue.setSwitchingWsMode();
-                    newCli->run(mutex);
-
-                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.sCfg.wsOverlapS);
+                    newCli->run(srbMutex);
                 }
 
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
