@@ -171,11 +171,11 @@ bool WebSocket::poll(const MessageHandler &handler) {
     for (int drain = 0; drain < 32; ++drain) {
         std::size_t count = 0;
         auto result = curl_easy_recv(handle, bytes.data(), bytes.size(), &count);
-        auto ts = epochNs();
         if (result == CURLE_AGAIN)
             break;
         if (result != CURLE_OK || count == 0)
             throw std::runtime_error("WebSocket connection lost");
+        const auto ts = epochNs();
         progress = true;
         input.append(bytes.data(), count);
         if (state == State::Handshake) {

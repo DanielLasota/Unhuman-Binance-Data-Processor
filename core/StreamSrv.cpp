@@ -51,12 +51,12 @@ void StreamService::run() {
         srb.close();
 }
 
-template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &queue) {
+template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &q) {
     auto &srb = srbPool.getSrb(ap.market, ap.streamType);
 
     std::mutex srbMutex;
-    std::unique_ptr<Client> oldCli;
-    std::unique_ptr<Client> newCli;
+    std::unique_ptr<Client> oldC;
+    std::unique_ptr<Client> newC;
     std::unique_lock overlap(overlapLock, std::defer_lock);
 
     auto closeClient = [](Client *cli) {
@@ -78,35 +78,33 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
 
         while (!stopFlag.load(std::memory_order_acquire)) {
             try {
-                if (!oldCli) {
-                    oldCli = std::make_unique<Client>(ap, cid, srb, cfg.sCfg);
-                    oldCli->run(srbMutex);
+                if (!oldC) {
+                    oldC = std::make_unique<Client>(ap, cid, srb, cfg.sCfg);
+                    oldC->run(srbMutex);
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
 
-                oldCli->rethrowIfFailed();
-                if (newCli)
-                    newCli->rethrowIfFailed();
+                oldC->rethrowIfFailed();
+                if (newC)
+                    newC->rethrowIfFailed();
 
-                if (newCli && queue.didWsSwitch.exchange(false, std::memory_order_acq_rel)) {
-                    oldCli->close();
-                    oldCli = std::move(newCli);
-                    cid = oldCli->cid;
+                if (newC && q.didWsSwitch.exchange(false, std::memory_order_acq_rel)) {
+                    oldC->close();
+                    oldC = std::move(newC);
+                    cid = oldC->cid;
                     overlap.unlock();
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                     std::cout << apStr << " websockets switched successfully\n";
                 }
 
-                auto now = std::chrono::steady_clock::now();
-
-                if (!newCli && oldCli->isOpen() && now >= deadline && overlap.try_lock()) {
+                if (!newC && oldC->isOpen() && std::chrono::steady_clock::now() >= deadline && overlap.try_lock()) {
                     std::cout << apStr << " started changing ws\n";
-                    newCli = std::make_unique<Client>(ap, !oldCli->cid, srb, cfg.sCfg);
-                    queue.setSwitchingWsMode();
-                    newCli->run(srbMutex);
+                    newC = std::make_unique<Client>(ap, !oldC->cid, srb, cfg.sCfg);
+                    q.setSwitchingWsMode();
+                    newC->run(srbMutex);
                 }
 
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                std::this_thread::sleep_for(std::chrono::milliseconds(newC ? 10 : 10'000));
 
             } catch (const BufferOverrun &) {
                 throw;
@@ -115,10 +113,10 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
             } catch (const std::exception &) {
                 if (overlap.owns_lock())
                     throw std::runtime_error("Connection failed during overlap; stopped without an unverified cutover");
-                closeClient(oldCli.get());
-                oldCli.reset();
+                closeClient(oldC.get());
+                oldC.reset();
 
-                sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
+                sleepWithFlagCheck(stopFlag, std::chrono::seconds(1));
             }
         }
 
@@ -127,7 +125,7 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
         stopFlag.store(true, std::memory_order_release);
     }
 
-    for (auto *cli : {oldCli.get(), newCli.get()}) {
+    for (auto *cli : {oldC.get(), newC.get()}) {
         closeClient(cli);
         try {
             if (cli)

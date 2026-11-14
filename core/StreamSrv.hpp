@@ -20,7 +20,7 @@ class StreamService {
         void run();
 
     private:
-        template <class Queue> void streamLoop(const AssetParams &ap, Queue &queue);
+        template <class Queue> void streamLoop(const AssetParams &ap, Queue &q);
         DataSinkCfg cfg;
         QueuePool &queuePool;
         std::atomic<bool> &stopFlag;

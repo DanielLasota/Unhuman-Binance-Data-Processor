@@ -10,7 +10,9 @@ Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The
 
 ## Client threads - 2026-11-07
 
-StreamService runs on facade thread t3 and starts up to six streamLoop controller threads, all pinned to cfg.sCfg.downstreamCpu. Each Client owns one std::jthread for connection setup and polling, pinned to cfg.sCfg.cliCpus[apSrbIdx(market, streamType)]. Old/new clients for the same AssetParams share that CPU. Controllers check failure, rotation deadlines and didWsSwitch, sleeping 1 ms between passes; they do not receive messages. The thread vector is local to StreamService::run().
+Client receive threads busy-poll without an idle sleep. WebSocket samples epochNs only after curl_easy_recv returns successful nonempty data, before buffer appending, frame parsing and SRB producer locking. Messages completed by that read share its timestamp; a fragmented message receives the timestamp of the read completing it. CURLE_AGAIN and failed/empty reads do not sample the clock. This records application post-TLS read time rather than kernel/NIC arrival time.
+
+StreamService runs on facade thread t3 and starts up to six streamLoop controller threads, all pinned to cfg.sCfg.downstreamCpu. Each Client owns one std::jthread for connection setup and polling, pinned to cfg.sCfg.cliCpus[apSrbIdx(market, streamType)]. Old/new clients for the same AssetParams share that CPU. Controllers check failure, rotation deadlines and didWsSwitch, sleeping 100 ms between passes without newCli and 1 ms while newCli exists; they do not receive messages. The thread vector is local to StreamService::run().
 
 One local mutex per streamLoop serializes its clients' SRB writes in the receive callback. Socket polling and handshakes stay outside this mutex; Client/SRB putNowait remain unchanged. overlapLock still allows only one candidate across all configured streams, remaining held until the old client joins. The queue enters switching mode before the candidate thread starts. Both clients join before their ring reports producer completion, including failure paths. Client open state is atomic and errors travel through the existing FailureState. Invalid CPU affinity remains fatal rather than triggering connection retries.
 
@@ -57,6 +59,7 @@ Current data flow: Client ? SRB ? QueueFeeder ? TradeQueue/DepthQueue ? DataColl
 | `core/URLFactory.*`, `core/Logo.hpp` | Original URLs and banner |
 | `enums/` | Original enums/configuration names plus `RuntimeCfg` and JSON loader |
 | `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
+| `utils/TimeUtils.hpp` | getUtcIsoTimestamp(): current UTC time formatted as YYYY-MM-DDTHH:MM:SS.sssZ for Client startup output |
 | `test/URLFactoryTest.cpp` | Existing nine URL assertions |
 | `core/Exceptions.hpp` | Source-compatible `ClassInstancesAmountLimitException` for both queue registries |
 | `test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
@@ -82,7 +85,7 @@ Every ingress byte ring has one serialized producer endpoint and QueueFeeder as 
 
 EmergencySender creates savePath/spool and accepts a const configuration reference at construction. Emergency ZIP writes have no application byte budget or shared reservation counter. Recovery deletes each completed ZIP only after a successful upload.
 
-The sink constructor prints the optional logo and `DataSinkCfg::prettyPrint()` before worker startup. The printed effective configuration includes instruments, timing, save settings and runtime limits; blob parameters are omitted. `Client::run/close` print market/stream Starting/Closing; `StreamService` prints rotation start and success after TQ/DDQ reports didWsSwitch and the old client closes. Production console messages use direct `std::cout` with a newline, without a logger, prefixes, levels or application-level output locking. StreamService writes no continuity JSONL files.
+The sink constructor prints the optional logo and `DataSinkCfg::prettyPrint()` before worker startup. The printed effective configuration includes instruments, timing, save settings and runtime limits; blob parameters are omitted. `Client::run/close` print market/stream Starting/Closing; Starting also includes the configured CPU and current UTC timestamp as YYYY-MM-DDTHH:MM:SS.sssZ. `StreamService` prints rotation start and success after TQ/DDQ reports didWsSwitch and the old client closes. Production console messages use direct `std::cout` with a newline, without a logger, prefixes, levels or application-level output locking. StreamService writes no continuity JSONL files.
 
 BinanceDataSink owns QueuePool and SrbPool and lends them to its workers. Each pool has one owning map, populated only for markets with pairs and selected streams. queueLookup maps (market, streamType) to concrete DepthQueue/TradeQueue variants; getQueue returns the entry or nullptr. srbs maps apSrbIdx to SRB; getSrb is used only for configured entries. Map nodes preserve object addresses for the pool lifetime. StreamService starts controllers from queueLookup, QueueFeeder drains the same entries, and DataCollector visits them by reference. Shutdown closes only existing rings. Queue predicates, pair counts, locking and final draining remain unchanged. No new classes or structs were introduced.
 

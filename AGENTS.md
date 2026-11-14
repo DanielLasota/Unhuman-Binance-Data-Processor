@@ -30,6 +30,10 @@ Do not modify the Python project as part of porting unless explicitly asked.
 
 ## Threads and performance
 
+- Client receive threads busy-poll without sleep or yield. WebSocket samples epochNs only after a successful nonempty curl_easy_recv, before parsing or producer locking, and shares that timestamp across messages completed by that read. This is application post-TLS receive time, not a kernel or NIC timestamp.
+
+- Keep streamLoop polling simple: sleep 100 ms without newCli and 1 ms while newCli exists, using the existing client pointer without extra state or configuration.
+
 - Keep worker shutdown coordination in BinanceDataSink: requestStop() signals and stop() joins workers in pipeline order. SnapshotSrv and EmergencySender expose run() and observe the shared stopFlag through const references; do not add service stop() wrappers that set the shared flag. StreamService retains mutable flag access for failure propagation. QueueFeeder finishes by draining configured SRBs after producer completion, and DataCollector uses its separate flag for the final drain.
 
 - Current pipeline: QueueFeeder transfers SRB records to the existing owning queues, with a per-queue limit of 64. DataCollector runs on its own facade thread and collects queued messages every cfg.time.fileDurationSeconds, grouping JSON arrays by market, stream type and pair before calling DataWriter directly. Keep its constructor to cfg, queuePool and stopFlag references and its public API to run(). Use the existing queue mutex for producer and consumer methods. The facade signals collectorStopFlag only after joining QueueFeeder, so the collector performs a final drain. No extra archive worker, transfer queue, SRB consumer, size-based rotation or runtime subscription API belongs to this stage. Earlier collector/archive-worker descriptions below are historical and are superseded by this periodic collector contract.

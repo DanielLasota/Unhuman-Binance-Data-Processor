@@ -232,7 +232,7 @@ int main() try {
               << "Timing includes local delivery; excludes preparation, allocation, handshake and verification.\n"
               << "Memory: approximately 6.2 GiB (prepared frames + 4 GiB SRB). Run Release without debugger.\n"
               << std::flush;
-    auto frames = prepareFrames();
+    const auto frames = prepareFrames();
     ClientBenchmark::run(frames, warmupCount);
     std::cout << "Warmup verified: " << warmupCount << " messages\n" << std::flush;
     std::array<double, 3> seconds;

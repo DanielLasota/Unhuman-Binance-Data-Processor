@@ -1,5 +1,29 @@
 # Project state
 
+## Busy-polling receive timestamps - 2026-11-14
+
+Kept the user's already-active Client busy-poll loop and removed its commented-out idle sleep. WebSocket now samples epochNs only after a successful nonempty curl_easy_recv, before appending input, parsing frames or locking the SRB producer. CURLE_AGAIN, transport failures and empty reads no longer call the clock. Messages completed by one read retain its shared timestamp. No new production fields, classes, structs, configuration or dependencies were added. Preserved other user edits, including StreamService and Client layout changes; read the Python client without modification. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
+
+Validation: Intel Debug and Release builds passed, with all 24 selected URL/queue CTest entries per profile. Full ClientBenchmark passed in both profiles: 100,000 warmup records and three runs of 10,000,000 records, verifying payload/order/timestamp/CID/count and final emptiness. The existing local TLS fixture relinked against the updated Release objects received all 10,000 synthetic messages through Client/SRB. First-to-last receive timestamp span was 0.964 ms; this is a local burst observation, not a controlled performance comparison or proof of resolving the historical 5.8-second Binance lag. The changed WebSocket range passes clang-format and git diff --check passes. Logs: build/ReceivePollingCheck.log, build/ReceivePollingClientDebug.log, build/ReceivePollingClientRelease.log and build/ReceivePollingTls.log. No live Binance/cloud connection was started for this change.
+
+## UTC timestamp helper - 2026-11-14
+
+Extracted startup timestamp formatting into the single inline getUtcIsoTimestamp() function in utils/TimeUtils.hpp. Client calls it directly, preserving the user's timestamp-first output order and UTC millisecond format. No classes, structs, fields or build configuration were added. Read Python utils/time_utils.py without modification and updated MAP.md.
+
+Validation: Debug build passed; Release Client.cpp compilation and ClientBenchmark linking passed. All 24 selected URL/queue CTest entries passed per profile. Release application linking was blocked by the running Release executable (LNK1104); the running process was left untouched. Edited code passes clang-format and git diff --check passes. Logs: build/TimeUtilsCheck.log and build/TimeUtilsVerify.log. No live client was started for verification.
+
+## Client startup UTC timestamp - 2026-11-14
+
+Added current UTC time with millisecond precision (YYYY-MM-DDTHH:MM:SS.sssZ) to the existing Client Starting output using std::format and system_clock floored to milliseconds. Preserved the user's CPU output and other working-tree changes. No fields or helpers were added. Read the current Python core/client.py without modification and updated MAP.md.
+
+Validation: Intel Debug and Release builds and all 24 selected URL/queue CTest entries per profile passed. The edited Client.cpp range passes clang-format and git diff --check passes. Log: build/ClientStartTimestampCheck.log. No live client was started.
+
+## Stream controller sleep interval - 2026-11-14
+
+Changed the existing streamLoop sleep to 100 ms without newCli and 1 ms while newCli exists, using a single conditional expression. No fields, classes, structs, configuration or additional checks were added. Client receiving remains on its own thread; normal-operation failure, shutdown and rotation detection may wait for the remaining 100-ms sleep plus scheduler delay. Read the Python stream_service.py without modification and preserved the user's InstrumentMatrix.hpp changes. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
+
+Validation: Intel Debug and Release builds passed, along with all 24 selected URL/queue CTest entries per profile. StreamSrv.cpp passes clang-format and git diff --check passes. Log: build/StreamLoopSleepCheck.log. No live connection/rotation test or CPU measurement was performed; these checks do not quantify CPU savings or controller response latency.
+
 ## Unlimited WebSocket overlap - 2026-11-08
 
 Removed sCfg.wsOverlapS and the runtime.overlapTimeoutSeconds loader/printed setting. StreamService now uses its deadline only to start a rotation and waits without an overlap timeout for queue.didWsSwitch. Shutdown, client failures, ingress exhaustion and serialized overlap ownership retain their existing handling. Configuration retains the connection-setup allowance before the existing 24-hour boundary, without reserving a fixed overlap duration. Unknown JSON keys remain ignored. Preserved the existing srbMutex rename and read the Python reference without modification. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.

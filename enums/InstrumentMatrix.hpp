@@ -15,7 +15,7 @@ struct InstrumentMatrix {
         std::vector<std::string> coinMFutures{};
         std::map<Market, std::vector<StreamType>> streamTypes;
 
-        std::vector<StreamType> getStreamTypes(Market market) const {
+        [[nodiscard]] std::vector<StreamType> getStreamTypes(const Market market) const {
             const auto it = streamTypes.find(market);
             return it == streamTypes.end() ? std::vector{StreamType::DifferenceDepthStream, StreamType::TradeStream}
                                            : it->second;
@@ -34,11 +34,11 @@ struct InstrumentMatrix {
             }
         }
 
-        const std::vector<std::string> &getPairs(Market market) const {
+        [[nodiscard]] const std::vector<std::string> &getPairs(Market market) const {
             return const_cast<InstrumentMatrix *>(this)->getPairs(market);
         }
 
-        std::vector<Market> getMarkets() const {
+        [[nodiscard]] std::vector<Market> getMarkets() const {
             std::vector<Market> markets;
             for (auto market : {Market::Spot, Market::UsdMFutures, Market::CoinMFutures}) {
                 if (!getPairs(market).empty() && !getStreamTypes(market).empty())

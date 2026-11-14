@@ -1,6 +1,8 @@
 #include "core/Client.hpp"
 #include "core/URLFactory.hpp"
+#include "utils/TimeUtils.hpp"
 #include <simdjson.h>
+#include <chrono>
 #include <iostream>
 
 
@@ -16,32 +18,25 @@ void Client::run(std::mutex &mutex) {
     thread = std::jthread([this, &mutex](std::stop_token stop) {
         try {
             pinThread(sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]);
-            std::cout << toString(ap.market) << ' ' << toString(ap.streamType) << " Starting\n";
+
+            std::cout
+            << getUtcIsoTs() << ' '
+            << toString(ap.market) << ' '
+            << toString(ap.streamType)
+            << " Core: " << sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]
+            << " Starting\n";
+
             ws = std::make_unique<WebSocket>(url, sCfg.caFile, sCfg.connTimeOutS);
             while (!stop.stop_requested()) {
-                const bool progress = poll(mutex); //todo: wyjebac te wszystkie checki z hot pathu
+                poll(mutex); //todo: wyjebac te wszystkie checki z hot pathu
                 //todo: chyba bedzie trzeba wyjebac mutex, chyba bedzie trzeba zrobic tak, ze kazdy cli ma swoj srb.
                 open.store(ws->isOpen(), std::memory_order_release);
-                if (!progress)
-                    std::this_thread::sleep_for(std::chrono::microseconds(100));
             }
         } catch (...) {
             failure.capture();
         }
         open.store(false, std::memory_order_release);
     });
-}
-
-void Client::close() {
-    thread.request_stop();
-    if (thread.joinable())
-        thread.join();
-    if (ws) {
-        std::cout << toString(ap.market) << ' ' << toString(ap.streamType) << " Closing\n";
-        ws->close();
-    }
-    ws.reset();
-    failure.rethrow();
 }
 
 bool Client::poll(std::mutex &mutex) {
@@ -63,4 +58,16 @@ bool Client::poll(std::mutex &mutex) {
         throw std::runtime_error("WebSocket closed by peer");
 
     return progress;
+}
+
+void Client::close() {
+    thread.request_stop();
+    if (thread.joinable())
+        thread.join();
+    if (ws) {
+        std::cout << toString(ap.market) << ' ' << toString(ap.streamType) << " Closing\n";
+        ws->close();
+    }
+    ws.reset();
+    failure.rethrow();
 }
