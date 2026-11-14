@@ -1,0 +1,88 @@
+%% v0.2 proposal. Requires additional CPU/hosts. Throughput is unmeasured.
+flowchart TB
+    B["Binance WSS — subscriptions partitioned by measured load"]
+    CTRL["Housekeeping / StreamSupervisor<br/>control and health only; not every payload"]
+    subgraph L1["Lane 1 — state owned by symbol"]
+        C1["IngressWorker 1<br/>dedicated RX CPU<br/>old + new on same thread"]
+        P1["placex 1<br/>SPSC BatchRef"]
+        V1["ValidatorShard 1<br/>ADDITIONAL CPU<br/>metadata + TQ state"]
+        S1["ArchiveSegmentStore 1<br/>refs + payload lifetime"]
+        C1 --> P1 --> V1 --> S1
+        V1 -. recycle after completion .-> C1
+    end
+    B --> C1
+    CTRL -.-> C1
+    S1 --> ARCH
+    subgraph L2["Lane 2 — state owned by symbol"]
+        C2["IngressWorker 2<br/>dedicated RX CPU<br/>old + new on same thread"]
+        P2["placex 2<br/>SPSC BatchRef"]
+        V2["ValidatorShard 2<br/>ADDITIONAL CPU<br/>metadata + TQ state"]
+        S2["ArchiveSegmentStore 2<br/>refs + payload lifetime"]
+        C2 --> P2 --> V2 --> S2
+        V2 -. recycle after completion .-> C2
+    end
+    B --> C2
+    CTRL -.-> C2
+    S2 --> ARCH
+    subgraph L3["Lane 3 — state owned by symbol"]
+        C3["IngressWorker 3<br/>dedicated RX CPU<br/>old + new on same thread"]
+        P3["placex 3<br/>SPSC BatchRef"]
+        V3["ValidatorShard 3<br/>ADDITIONAL CPU<br/>metadata + TQ state"]
+        S3["ArchiveSegmentStore 3<br/>refs + payload lifetime"]
+        C3 --> P3 --> V3 --> S3
+        V3 -. recycle after completion .-> C3
+    end
+    B --> C3
+    CTRL -.-> C3
+    S3 --> ARCH
+    subgraph L4["Lane 4 — state owned by symbol"]
+        C4["IngressWorker 4<br/>dedicated RX CPU<br/>old + new on same thread"]
+        P4["placex 4<br/>SPSC BatchRef"]
+        V4["ValidatorShard 4<br/>ADDITIONAL CPU<br/>metadata + DDQ state"]
+        S4["ArchiveSegmentStore 4<br/>refs + payload lifetime"]
+        C4 --> P4 --> V4 --> S4
+        V4 -. recycle after completion .-> C4
+    end
+    B --> C4
+    CTRL -.-> C4
+    S4 --> ARCH
+    subgraph L5["Lane 5 — state owned by symbol"]
+        C5["IngressWorker 5<br/>dedicated RX CPU<br/>old + new on same thread"]
+        P5["placex 5<br/>SPSC BatchRef"]
+        V5["ValidatorShard 5<br/>ADDITIONAL CPU<br/>metadata + DDQ state"]
+        S5["ArchiveSegmentStore 5<br/>refs + payload lifetime"]
+        C5 --> P5 --> V5 --> S5
+        V5 -. recycle after completion .-> C5
+    end
+    B --> C5
+    CTRL -.-> C5
+    S5 --> ARCH
+    subgraph L6["Lane 6 — state owned by symbol"]
+        C6["IngressWorker 6<br/>dedicated RX CPU<br/>old + new on same thread"]
+        P6["placex 6<br/>SPSC BatchRef"]
+        V6["ValidatorShard 6<br/>ADDITIONAL CPU<br/>metadata + DDQ state"]
+        S6["ArchiveSegmentStore 6<br/>refs + payload lifetime"]
+        C6 --> P6 --> V6 --> S6
+        V6 -. recycle after completion .-> C6
+    end
+    B --> C6
+    CTRL -.-> C6
+    S6 --> ARCH
+    ARCH["Parallel JSON / ZIP workers<br/>ADDITIONAL CPU or hosts<br/>segment-level dispatch"]
+    UP["Parallel B2 upload + bounded retry"]
+    OUT["Committed B2 objects"]
+    ARCH --> UP --> OUT
+    NOTE["No central per-message bottleneck<br/>100M/s remains an end-to-end benchmark target"]
+    ARCH -.-> NOTE
+
+    classDef rx fill:#12394b,stroke:#69d6f2,color:#eef8fc;
+    classDef channel fill:#253b3a,stroke:#83d9b3,color:#eef8fc;
+    classDef state fill:#30254b,stroke:#b5a0f4,color:#eef8fc;
+    classDef storage fill:#373323,stroke:#dec681,color:#eef8fc;
+    classDef warning fill:#482b29,stroke:#f4a486,color:#fff1eb;
+
+    class C1,C2,C3,C4,C5,C6 rx;
+    class P1,P2,P3,P4,P5,P6 channel;
+    class V1,V2,V3,V4,V5,V6 state;
+    class S1,S2,S3,S4,S5,S6,ARCH,UP storage;
+    class NOTE warning;

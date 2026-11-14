@@ -1,8 +1,13 @@
 <component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="UnhumanBinanceDataProcessor" type="CMakeRunConfiguration" factoryName="Application" PROGRAM_PARAMS="" PROJECT_NAME="UnhumanBinanceDataProcessor" TARGET_NAME="UnhumanBinanceDataProcessor" CONFIG_NAME="Release" RUN_TARGET_PROJECT_NAME="UnhumanBinanceDataProcessor" RUN_TARGET_NAME="UnhumanBinanceDataProcessor">
-    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/bin" />
-    <method v="2">
-      <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
-    </method>
-  </configuration>
+    <configuration default="false" name="UnhumanBinanceDataProcessor" type="CMakeRunConfiguration"
+                   factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false"
+                   EMULATE_TERMINAL="true" WORKING_DIR="file://$PROJECT_DIR$/bin" PASS_PARENT_ENVS_2="true"
+                   PROJECT_NAME="UnhumanBinanceDataProcessor" TARGET_NAME="UnhumanBinanceDataProcessor"
+                   CONFIG_NAME="Release" RUN_TARGET_PROJECT_NAME="UnhumanBinanceDataProcessor"
+                   RUN_TARGET_NAME="UnhumanBinanceDataProcessor">
+        <method v="2">
+            <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask"
+                    enabled="true"/>
+        </method>
+    </configuration>
 </component>

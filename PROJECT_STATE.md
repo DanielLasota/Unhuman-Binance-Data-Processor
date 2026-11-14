@@ -1,6 +1,420 @@
 # Project state
 
-Status: 2026-10-25. Initial stages of the Python-to-C++ port.
+## Busy-polling receive timestamps - 2026-11-14
+
+Kept the user's already-active Client busy-poll loop and removed its commented-out idle sleep. WebSocket now samples epochNs only after a successful nonempty curl_easy_recv, before appending input, parsing frames or locking the SRB producer. CURLE_AGAIN, transport failures and empty reads no longer call the clock. Messages completed by one read retain its shared timestamp. No new production fields, classes, structs, configuration or dependencies were added. Preserved other user edits, including StreamService and Client layout changes; read the Python client without modification. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
+
+Validation: Intel Debug and Release builds passed, with all 24 selected URL/queue CTest entries per profile. Full ClientBenchmark passed in both profiles: 100,000 warmup records and three runs of 10,000,000 records, verifying payload/order/timestamp/CID/count and final emptiness. The existing local TLS fixture relinked against the updated Release objects received all 10,000 synthetic messages through Client/SRB. First-to-last receive timestamp span was 0.964 ms; this is a local burst observation, not a controlled performance comparison or proof of resolving the historical 5.8-second Binance lag. The changed WebSocket range passes clang-format and git diff --check passes. Logs: build/ReceivePollingCheck.log, build/ReceivePollingClientDebug.log, build/ReceivePollingClientRelease.log and build/ReceivePollingTls.log. No live Binance/cloud connection was started for this change.
+
+## UTC timestamp helper - 2026-11-14
+
+Extracted startup timestamp formatting into the single inline getUtcIsoTimestamp() function in utils/TimeUtils.hpp. Client calls it directly, preserving the user's timestamp-first output order and UTC millisecond format. No classes, structs, fields or build configuration were added. Read Python utils/time_utils.py without modification and updated MAP.md.
+
+Validation: Debug build passed; Release Client.cpp compilation and ClientBenchmark linking passed. All 24 selected URL/queue CTest entries passed per profile. Release application linking was blocked by the running Release executable (LNK1104); the running process was left untouched. Edited code passes clang-format and git diff --check passes. Logs: build/TimeUtilsCheck.log and build/TimeUtilsVerify.log. No live client was started for verification.
+
+## Client startup UTC timestamp - 2026-11-14
+
+Added current UTC time with millisecond precision (YYYY-MM-DDTHH:MM:SS.sssZ) to the existing Client Starting output using std::format and system_clock floored to milliseconds. Preserved the user's CPU output and other working-tree changes. No fields or helpers were added. Read the current Python core/client.py without modification and updated MAP.md.
+
+Validation: Intel Debug and Release builds and all 24 selected URL/queue CTest entries per profile passed. The edited Client.cpp range passes clang-format and git diff --check passes. Log: build/ClientStartTimestampCheck.log. No live client was started.
+
+## Stream controller sleep interval - 2026-11-14
+
+Changed the existing streamLoop sleep to 100 ms without newCli and 1 ms while newCli exists, using a single conditional expression. No fields, classes, structs, configuration or additional checks were added. Client receiving remains on its own thread; normal-operation failure, shutdown and rotation detection may wait for the remaining 100-ms sleep plus scheduler delay. Read the Python stream_service.py without modification and preserved the user's InstrumentMatrix.hpp changes. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
+
+Validation: Intel Debug and Release builds passed, along with all 24 selected URL/queue CTest entries per profile. StreamSrv.cpp passes clang-format and git diff --check passes. Log: build/StreamLoopSleepCheck.log. No live connection/rotation test or CPU measurement was performed; these checks do not quantify CPU savings or controller response latency.
+
+## Unlimited WebSocket overlap - 2026-11-08
+
+Removed sCfg.wsOverlapS and the runtime.overlapTimeoutSeconds loader/printed setting. StreamService now uses its deadline only to start a rotation and waits without an overlap timeout for queue.didWsSwitch. Shutdown, client failures, ingress exhaustion and serialized overlap ownership retain their existing handling. Configuration retains the connection-setup allowance before the existing 24-hour boundary, without reserving a fixed overlap duration. Unknown JSON keys remain ignored. Preserved the existing srbMutex rename and read the Python reference without modification. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
+
+Validation: Intel Debug and Release builds passed, along with all 24 selected URL/queue CTest entries per profile. Benchmarks were excluded; no live Binance/cloud service or prolonged WebSocket overlap was run. Log: build/UnlimitedOverlapCheck.log. Changed C++ files pass clang-format, git diff --check passes, and application/configuration/test sources contain no remaining overlap timeout references.
+
+## Project build and run profile audit - 2026-11-08
+
+Audited all shared run configurations, local CLion test selections, both compiler caches, generated compilation commands, CMake File API configurations, executable link options and dependency libraries. UnhumanBinanceDataProcessor.run.xml still selected Debug; changed it to Release and set its working directory to bin/ as documented. Both dedicated benchmark configurations already selected Release. No C++ code or compiler optimization settings were changed by this audit. A concurrent user rename from mutex to srbMutex in StreamSrv.cpp was preserved.
+
+Both native build trees use Intel 2025.3 icx-cl.exe, Ninja and BUILD_TESTING=ON. Release application/test sources have /O3 /QxHost, /MD and no /Od, /RTC1 or debug linking; dependency libraries have /O2 and /MD. Debug consistently uses /Od, /RTC1 and /MDd. Local All CTest and individual queue test configurations intentionally select Debug, so benchmarks run through All CTest are Debug runs. Plain CMake without a selected build type also retains the documented Debug default. Existing legacy runtime/integration targets remain unavailable; no attempt was made to restore that removed pipeline.
+
+Validation: checked all 505 generated compile commands per profile, the six project executable link settings, all three shared run configurations and their build-before-run actions. Replayed the CLion configure arguments, built both profiles and ran all 26 available CTest entries per profile, including the complete ClientBenchmark. Repeated the configuration audit afterward: build types, target availability, compiler paths and flags remained correct. The application itself was not launched, avoiding live Binance/cloud activity. Logs and the local audit script are build/BuildConfigurationAudit*. git diff --check passed. Updated MAP.md, README.md and the lasting run-profile rule in AGENTS.md.
+
+## Standalone ClientBenchmark configuration - 2026-11-08
+
+The CLion ClientBenchmark configuration referenced RuntimeTest, which is skipped while ArchiveSegmentStore.cpp is absent. Added a standalone optional ClientBenchmark target before that skip, using the existing benchmark and production Client/SRB/WebSocket/network sources. The benchmark now has main() with failure reporting; its workload, timing and verification are unchanged. The Release run configuration targets ClientBenchmark directly without arguments, and CTest retains its 600-second serial entry. No application behavior, new classes or dependencies were introduced.
+
+Also replaced bare icx-cl compiler overrides in the shared CLion profiles with matching absolute Intel 2025.3 icx-cl.exe FILEPATH values. A CLion reload had reset compiler caches, switched Release to Debug and disabled BUILD_TESTING, making test targets disappear again. Final repeated configuration using the CLion compiler arguments preserves both profile types and BUILD_TESTING=ON without compiler-reset messages. Updated MAP.md, IMPLEMENTATION.md and the optional executable list in AGENTS.md.
+
+Validation: Intel Debug and Release application/test builds and all 26 CTest entries per profile passed. The full ClientBenchmark verified 100,000 warmup records and three runs of 10,000,000 records in each profile, including payload/order/timestamp/CID/count and final emptiness. These are local loopback tests, not Binance or cloud tests. The initial profile-labelled runs were repeated after detecting the cache reset; final evidence is build/ClientBenchmarkProfiles.log for Release and build/ClientBenchmarkDebug.log for Debug. Reload evidence is build/ClientBenchmarkReload.log. XML target/profile/argument checks, clang-format and git diff --check passed. Legacy runtime/integration targets remain skipped.
+
+## Restore CLion Ninja builds - 2026-11-08
+
+Both native CLion build directories lacked build.ninja after incomplete configuration. The Release cache had reached the zlib download, and a direct github.com archive request timed out without receiving data. Switched the three dependency URLs to GitHub's direct codeload.github.com archive endpoints; versions and SHA-256 pins are unchanged. Reconfigured the existing Debug and Release directories with Intel oneAPI and BUILD_TESTING=ON, preserving application source edits and CLion profiles.
+
+Validation: both application builds and all 25 available CTest entries per profile passed. Final caches explicitly contain Debug/Release respectively and BUILD_TESTING=ON; build.ninja exists in both directories. The Release build command now succeeds. Logs: build/RestoreReleaseDirect.log, build/RestoreDebug.log and build/RestoreVerified.log. Full runtime/integration targets remain skipped because ArchiveSegmentStore.cpp is absent. No sink or live network data service was run.
+
+## Configured market and stream allocation - 2026-11-08
+
+Added per-market JSON objects with pairs and streamTypes (Depth/Trade). Omitted markets and empty lists create no queue, SRB or client. Legacy pair arrays and C++ configurations without stream selections retain both streams. QueuePool and SrbPool each now contain one owning map, replacing six unconditional members and borrowed lookup tables. Objects are constructed in place only for configured entries; duplicate selections create no duplicate instances or controllers. StreamService starts from queueLookup, QueueFeeder no longer checks zero-pair queues, and DataCollector visits concrete variants by reference. Shutdown closes only existing rings. No new classes, structs, dependencies or targets were added, and the Python reference was read without modification.
+
+SnapshotSrv and its facade thread are constructed only when snapshots are enabled and a Depth stream exists. Snapshot requests skip markets without Depth. EmergencySender remains Backblaze-only. Updated the example, README.md, MAP.md, IMPLEMENTATION.md and AGENTS.md. At the default ring capacity, Spot/Trade allocates 16 MiB of ring storage, one market with both streams allocates 32 MiB, and the supplied five-stream example allocates 80 MiB instead of 96 MiB. These figures exclude queue and other application memory.
+
+Validation: Intel C++26 Debug and Release builds passed. All 25 available CTest entries and the complete 18-trade/27-depth suites passed in both profiles. The offline build/ConfiguredPoolsCheck.cpp harness passed all 63 nonempty stream selections per profile: exact queue/SRB counts, registry cleanup, missing lookups, bounded feeder backlog, CID rejection, FIFO/timestamp conversion, exact JSON final-drain records, legacy arrays, empty lists, duplicate selections, invalid configurations and 10,000 concurrent records through repeated ring wraparound. build/ConfiguredPoolsLifecycle.cpp additionally passed 12 single-stream facade cases per profile, checking snapshot instance/thread selection, absent JSON emergency workers, producer completion and cleanup. The lifecycle harness uses compiler-only private access without changing production APIs. Logs/scripts are build/ConfiguredPools*. Changed C++ files pass clang-format and git diff --check passes. Runtime/integration CMake targets remain skipped because ArchiveSegmentStore.cpp is absent; no Binance, snapshot HTTP or cloud request was made. No performance measurement is claimed.
+
+## Client receive threads with downstream controllers - 2026-11-07
+
+StreamService retains its facade thread and up to six streamLoop controller threads, now all pinned to cfg.sCfg.downstreamCpu. Each Client owns a std::jthread for connection setup and receiving on its configured cliCpus entry. Old/new clients share that CPU; overlapLock still permits only one AssetParams to rotate at a time. Controllers inspect failures, deadlines and didWsSwitch with a 1-ms pause, without socket polling. Moved the service thread vector from a member into run(). No new class, struct, ring or transport layer was added.
+
+Each streamLoop owns one mutex shared by its clients, held only around putNowait in the receive callback. This serializes the existing SRB producer endpoint despite client-thread preemption; the SRB and Client::putNowait implementations remain unchanged. Switching mode is installed before the candidate thread starts. Client open state is atomic, errors use FailureState, and close joins before socket cleanup. Controllers join both clients before publishing producer completion, then check worker errors again to retain late shutdown failures. CPU-affinity errors now use std::invalid_argument to preserve fatal setup behavior across worker error propagation. Qualified the existing sCfg constructor type to resolve its member-name hiding without renaming it. The corresponding current Python stream_service.py, stream_listener.py and facade were read without modification.
+
+Validation: Intel C++26 Debug and Release application builds passed. Local WebSocket harnesses measured actual OS thread affinity: one service thread plus six controllers on downstream CPU 0, six clients on their six configured CPUs, and exactly one extra client on its old client's CPU during overlap. Both profiles passed 20,200 exact records through a shared ring with per-CID FIFO, wraparound and final draining; repeated successful trade/depth rotations; same-CID reconnect; shutdown during pending overlap; overlap timeout/failure; fatal ring exhaustion; and invalid-affinity propagation. All 25 available CTest entries and the complete 18-trade/27-depth suites passed per profile. The updated ClientBenchmark compiled in both profiles; a reduced offline copy verified a 1,000-message warmup and three 10,000-message runs per profile, without claiming performance results. The full 10-million-message benchmark was not run. Harnesses and logs are build/ClientControl*. Changed client/service/benchmark files pass clang-format; git diff --check passes. Full runtime/integration targets remain skipped because ArchiveSegmentStore.cpp is absent. No live Binance or cloud service was called.
+
+## Save path and logo moved into RuntimeCfg - 2026-11-07
+
+Moved savePath and showLogo from DataSinkCfg into RuntimeCfg, preserving defaults ../dump/ and true. Updated collector, snapshot, emergency recovery and facade uses, configuration validation/printing, JSON loading, the example and test fixtures. JSON now reads runtime.savePath and runtime.showLogo only. Updated README.md, MAP.md and IMPLEMENTATION.md. Existing timeout names and values were preserved; the Python reference was read without modification.
+
+Validation: Intel C++26 Debug and Release builds and all 25 available CTest entries per profile passed. An extracted copy of the existing configuration/environment regression passed in both profiles, including nested path/logo loading and creation of the selected output directory. The existing DataCollectorCheck harness passed periodic/final JSON and ZIP output, concurrent production and writer-failure cases in both profiles using runtimeCfg.savePath. Modified Python fixtures and example JSON parse successfully; changed C++ passes clang-format and git diff --check passes. Logs/harnesses are build/RuntimePath*. Full runtime/integration targets remain skipped because ArchiveSegmentStore.cpp is absent. No live services were called.
+
+## Unused archive record limit removed - 2026-11-07
+
+Removed archiveSegmentRecords from RuntimeCfg, JSON loading, validation and configuration printing. Removed obsolete fixture settings and the historical collision scenario that depended on record-count rotation. The periodic collector still writes on fileDurationSeconds and shutdown; same-second filename protection remains. Updated MAP.md and IMPLEMENTATION.md. Preserved the user's runtime timeout renames and values; Python reference configuration was read without modification.
+
+Validation: Intel C++26 Debug and Release builds passed, including the current timeout field names. All 25 available CTest entries passed in each profile. Modified Python fixtures parse successfully, modified C++ passes clang-format, git diff --check passes, and no archiveSegmentRecords references remain in application or test sources. Full runtime/integration targets remain unavailable because ArchiveSegmentStore.cpp is absent.
+
+## Runtime configuration simplification - 2026-11-07
+
+Removed maxMsgBytes (JSON maxMessageBytes), archiveSegmentBytes, maxSpoolBytes, pinThreads, streamUrls, snapshotUrls and spoolBudget from RuntimeCfg, loading and printing. Removed SpoolBudget and its writer/recovery reservations. EmergencySender now accepts const configuration and only creates the spool directory. Worker affinity is unconditional; stream and snapshot addresses come from URLFactory. WebSocket data messages/fragments have no configurable size cap. SRB retains free-space rejection and its 13-byte framing; capacity validation keeps fitting payloads representable by the existing uint32 length (16-byte through 4-GiB power-of-two rings). archiveSegmentRecords was not requested and remains unused by the periodic collector. Updated API callers, regression sources and documentation; Python reference sources were read without modification.
+
+Validation: Intel C++26 Debug and Release application builds passed, as did all 25 currently registered CTest entries per profile. The complete queue executables additionally passed all 18 trade and 27 depth cases in both profiles. RuntimeSimplifyCheck passed existing SRB full/empty, wraparound, ownership, pending-close, zero-allocation and 400,000-record concurrent FIFO checks; added 5-MiB payload coverage through repeated wraparound/full rejection and checked actual thread affinity. Local WebSocket fixtures delivered exact 5-MiB unfragmented and fragmented messages. Local S3 fixtures verified five failed attempts, completed ZIP fallback beside an existing 65-MiB spool file, ZIP CRC/content, signed recovery upload and deletion only after success. DataCollectorCheck passed periodic and final JSON/ZIP draining, concurrent producers and writer failures in both profiles. Logs and offline harnesses are under build/RuntimeSimplify*. Modified C++ passes clang-format (excluding the established benchmark-message line exception); git diff --check passes.
+
+Full RuntimeTest/integration targets remain skipped because ArchiveSegmentStore.cpp is absent. Their historical stream/snapshot URL-override fixtures require revision before reuse; ClientBenchmark now sets its private loopback URL through test friendship. The 10-million-message client benchmark and live Binance/Backblaze services were not run. Existing offline collector harness names were aligned with the current QueuePool name before verification. After the successful validation above, concurrent user edits renamed runtime timeout fields. Before the user asked to retain ownership of those edits, emergencyRetryIntervalS was aligned in RuntimeCfg and the facade, preserving the JSON key. Subsequent build attempts overlapped further user saves and failed on temporarily missing renamed members; no final-build claim applies to that concurrent refactor. Remaining naming edits are left to the user.
+
+## Facade-owned shutdown API - 2026-11-07
+
+Removed the unused stop() methods from SnapshotSrv and EmergencySender. Their constructor parameters and members now borrow stopFlag as const atomic references, matching DataCollector's observation-only contract. BinanceDataSink retains requestStop()/stop() and the existing join order; QueueFeeder still drains configured SRBs before collectorStopFlag is signalled. StreamService retains mutable access for failure propagation. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md. Corresponding Python services and facade were inspected without modification.
+
+Validation: Intel C++26 Debug and Release application builds passed. The existing DataCollectorCheck harness passed in both profiles, covering periodic writes, final feeder/collector draining to JSON and ZIP, concurrent queue production and writer failure propagation. All 18 trade and 27 depth regression cases passed in both profiles. Logs are build/ShutdownBuild{Debug,Release}.log and build/ShutdownCheck{Debug,Release}.log. Modified C++ files pass clang-format; git diff --check passes. Full runtime/integration tests remain unavailable because ArchiveSegmentStore.cpp is absent; snapshot HTTP and emergency upload cancellation were not exercised at runtime. No live services were called.
+
+## Facade thread numbering - 2026-11-04
+
+Assigned t1 to dataCollector, t2 to queueFeeder, t3 to streamSrv, t4 to snapshotSrv and t5 to emergencySender. Updated shutdown joins and the startup-failure producer-completion check to match. Collector shutdown still follows feeder completion. Applied repository formatting to DataSinkFacade.cpp and recorded the mapping in MAP.md. Python was inspected only.
+
+Validation: Intel C++26 Debug and Release application builds passed. The existing DataCollectorCheck harness and all 18 trade / 27 depth queue cases passed in both profiles; logs are build/DataSinkFacadeCheckDebug.log and build/DataSinkFacadeCheckRelease.log. A source comparison confirmed only the requested thread renaming and whitespace changes in the facade. clang-format and git diff --check passed. Full runtime/integration tests remain skipped because ArchiveSegmentStore.cpp is absent; no live service was run.
+
+## Single-line SRB benchmark messages - 2026-11-04
+
+Joined each of the 100 benchmark messages into one raw string literal on one source line, as requested, exceeding the normal 120-column limit. Verified identical payload bytes and order before/after. Intel Debug and Release benchmark builds and CTest passed. The requested array layout takes precedence over clang-format; the column-limit exception is recorded in AGENTS.md.
+
+## Periodic DataCollector - 2026-11-04
+
+Added core/DataCollector.hpp/.cpp with only cfg, queuePool and stopFlag reference members, a constructor and run(). The worker waits cfg.time.fileDurationSeconds, drains each queue's captured count, groups messages into per-market/stream/pair JSON arrays and calls DataWriter directly. The next interval begins after writing completes. Empty cycles create no files. Python basenames, receive timestamp units, same-second collision rejection and Backblaze RAM ZIP/retry/emergency-spool behavior remain. No archive worker or ArchiveSegmentStore was restored; this time-based collector does not use the legacy archiveSegmentBytes/archiveSegmentRecords settings.
+
+DataSinkFacade owns the collector and its thread, uses the shared error guard, and signals its dedicated collectorStopFlag only after QueueFeeder joins. This permits the final drain to include pending SRB records. Queue get/getNowait, empty, qsize and clear/close now share the existing producer mutex. EmergencySender initializes the shared spool budget before constructing snapshot/collector writers. Updated CMake source lists, MAP.md, IMPLEMENTATION.md and the current AGENTS.md contract. Python sources were read only. Concurrent SrbBenchmark/CMake changes and IDE staging were preserved.
+
+Validation: Intel C++26 Debug and Release application builds passed. The offline build/DataCollectorCheck.cpp harness passed in both profiles: no early flush, twelve per-instrument outputs across six queues, exact JSON bytes/FIFO/timestamps, empty final cycles, final draining of 12,000 SRB records through ring wraparound, JSON and ZIP output, concurrent queue producers during periodic collection and writer-error propagation. Independent Python checks verified ZIP CRC/entry names and all 12,000 archived records, plus exact order/count/timestamps for 9,600 records spanning periodic concurrent-queue writes. All 18 trade and 27 depth source regression cases passed in both profiles. Logs are build/DataCollectorBuild.log and build/DataCollectorCheck{Debug,Release}.log. New collector/facade files pass clang-format and git diff --check passes. Historical RuntimeTest/integration sources still require the removed ArchiveSegmentStore and old collector API; the concurrently updated CMake skips those targets. No live Binance or Backblaze request and no performance measurement was run.
+
+## Minimal SRB insertion benchmark - 2026-11-04
+
+Added `test/SrbBenchmark.cpp`, the optional `SrbBenchmark` executable, `srbBenchmark` CTest entry and matching Release CLion run configuration. The fixture contains exactly 100 hardcoded, distinct synthetic Spot combined-stream trade JSONs across ten symbols. It measures the production `SRB::putNowait` loop using two steady-clock reads per 100-message burst, with 1,000 warmup rounds and 10,000 measured rounds. The existing 16 MiB ring is drained outside timing; no concurrent consumer, network, parsing, per-message clock call or benchmark-specific checks are in the measured loop. Minimum, upper median and p99 describe the whole burst, including loop and timer overhead. The same ring advances through wraparound between rounds.
+
+The existing CMake runtime section still references the absent ArchiveSegmentStore.cpp. Added an explicit status message and early return before that section when the file is absent, keeping URL, queue and benchmark targets configurable without restoring the removed implementation. Preserved the user's CMake and collector/queue/facade edits. Updated MAP.md and the optional-target list in AGENTS.md; Python was inspected only.
+
+Validation: Intel C++26 Debug and Release benchmark builds and the exact `srbBenchmark` CTest selection passed. An independent fixture audit parsed all 100 JSONs, checked uniqueness and stream/symbol agreement, and confirmed 166–172 payload bytes per message, 18,182 bytes including SRB metadata per burst, safely within the configured capacity and message limit. Formatting and whitespace checks passed. Final Release run: minimum 1,100 ns, median 1,400 ns, p99 1,900 ns per 100 puts; Debug: 4,600 / 5,600 / 9,400 ns. These are local burst measurements with OS scheduling and reused input, not end-to-end throughput or one-nanosecond accuracy. Full runtime/integration tests remain unavailable during the existing refactor.
+
+## QueueFeeder header/source split - 2026-11-03
+
+QueueFeeder.hpp now contains forward declarations, constructor/run declarations and its three borrowed reference members. QueueFeeder.cpp contains the constructor and complete run implementation with its implementation includes. Added the source to the application and RuntimeTest CMake source lists. The facade API, 64-record bound, affinity, filtering, timestamp conversion and shutdown behavior are unchanged. Updated MAP.md and the existing offline harness includes/link input; preserved other working-tree edits.
+
+Validation: Intel Debug and Release application builds passed. The QueueFeederRunCheck harness linked against the new QueueFeeder.cpp object and passed in both profiles, covering six-ring backlog draining, FIFO/timestamps/CIDs, live ingress with wraparound and termination with inactive rings open. Both production files pass clang-format; git diff --check passes. Full RuntimeTest/CTest remains blocked by the previously removed collector/archive sources.
+
+## QueueFeeder owns its run loop - 2026-11-03
+
+Moved downstream affinity, bounded round-robin polling and producer-completion/draining into QueueFeeder::run(). It retains at most 64 records per configured queue per pass and borrows queuePool, srbPool and runtimeCfg. The facade owns a unique_ptr and its existing thread now only calls queueFeeder->run() inside the shared error guard. Thread joining and failure propagation remain in the facade. No archive worker or output consumer was added. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md; preserved other working-tree changes and left Python untouched.
+
+Validation: Intel application builds passed in Debug and Release. The offline build/QueueFeederRunCheck.cpp harness passed in both profiles: all six closed rings drained backlogs larger than 64 with exact FIFO, timestamps and CID rejection; a live producer sent 2,000 records through ring wraparound; the worker waited for its open producer and terminated after draining while unused rings remained open. Formatting and git diff --check passed for the edited production files. Existing full runtime/CTest sources still depend on the removed collector/archive classes; no live service or archive test was run.
+
+## Bounded round-robin feeder - 2026-11-02
+
+Added header-only SrbToQFeeder with two pool references and `feed(limit = 64)`. One call visits configured queues in queueLookup order and transfers at most the limit from each corresponding SRB; empty queues yield immediately. Rejected CIDs count against the ingress limit. Existing nanosecond-to-Spot-microsecond/Futures-millisecond conversion remains. BinanceDataSink owns the feeder and invokes it on its existing downstream thread, retaining affinity, failure propagation and draining until configured producers finish. Unused rings do not block completion.
+
+QueuedMessage now owns its string; TQ/depth strategies copy accepted payloads so subsequent SRB reads cannot invalidate queued messages. Filtering and switching predicates are unchanged. Added the missing direct StreamType include to QueuePool. Removed the application's references to the already deleted DataCollector and ArchiveSegmentStore, without restoring them or adding archival behavior. Stream messages currently remain in the queues; no concurrent output consumer exists. Updated MAP.md, IMPLEMENTATION.md, AGENTS.md and ClassFlow.mmd. Preserved the user's deletions and other source edits; Python was only read.
+
+Validation: Intel C++26 application builds passed in Debug and Release using existing build/cli with BUILD_TESTING=OFF. The normal BUILD_TESTING=ON configuration is blocked by prior collector/archive removals and the stale DifferenceDepthQueue.cpp path. Compiled and ran the unchanged original queue suites directly against the new production objects: all 18 trade and 27 depth cases passed in both profiles. An offline harness in build/SrbToQFeederCheck.cpp passed in both profiles, covering six-lane bounded service, zero/default/custom limits, rejected-CID accounting, exact payload/FIFO/timestamps, repeated ring wraparound (8,400 records), closed rings with pending records and inactive-lane skipping. Scripts and logs are under build/FeederBuild* and build/FeederCheck*. Changed feeder/facade/message files pass clang-format; git diff --check passes. No live sink, stream archive integration or performance claim is made.
+
+## Expanded class flow diagram - 2026-11-02
+
+Expanded ClassFlow.mmd to show all six named members in each pool and their matching Client streams. Added custom WebSocket transport, URLFactory, the Network function module, archive output, ZIP compression, S3 upload and shared spool-budget relationships after inspecting their C++ implementations. The diagram preserves the empty working-tree DataCollector caveat and reconstructs only its dashed data paths from HEAD. Updated MAP.md; no production sources were changed. Documentation verification checks pool member names/counts and client-to-ring mapping against source, plus whitespace. No application builds or runtime tests are required for this diagram change.
+
+## Minimal class flow diagram - 2026-11-02
+
+Added ClassFlow.mmd with current class names and simplified service, pool and archive relationships. The working-tree DataCollector is an empty class; its previous receive/filter/archive path is explicitly dashed and based on HEAD. Existing source edits were preserved. Checked relationships against C++ sources and inspected the Python facade without modifying it. Documentation-only change; no builds or runtime tests were run.
+
+## Sink status and telemetry counters removed - 2026-11-02
+
+Removed BinanceDataSink::status(), its application/test output and the received, receivedBytes, accepted and overruns counters and increments. BufferOverrun still bypasses reconnect handling and propagates as a fatal failure. Collector tests retain exact archive-content and pending-data checks; integration tests inspect saved records, ordering and connection counts without parsing status output. Updated MAP.md and IMPLEMENTATION.md. Existing working-tree edits were preserved; corresponding Python modules were inspected without modification.
+
+Validation: Intel Debug and Release application/test builds succeeded. RuntimeTest passed in both profiles. IntegrationTest verified 600 saved records for each JSON, ZIP and Backblaze scenario in both profiles, then reproduced the pre-existing reconnect NO_SUCH_FIELD failure; later rotation checks were not reached. StreamSrv and CollectorTest passed clang-format validation; git diff --check passed. No live service calls or performance measurements were run.
+
+## Shared EmergencySender stop flag - 2026-11-02
+
+At the user's subsequent request, EmergencySender now borrows BinanceDataSink::stopFlag by reference, sharing shutdown with the other services. No uploaderStopFlag or private flag remains. Emergency recovery is cancelled when shutdown is requested; final archive/snapshot fallback files remain for the next run. The sink retains thread join order and no longer separately calls EmergencySender::stop(). Updated MAP.md, IMPLEMENTATION.md and existing recovery test calls.
+
+Validation: Intel Debug and Release application/test builds succeeded; RuntimeTest and ArchiveUploadTest passed in both profiles (2/2 each). The unrelated reconnect integration failure recorded below was not retested. Python was not modified.
+
+## EmergencySender owns its stop flag - 2026-11-02
+
+Moved the emergency uploader's atomic stopFlag into EmergencySender and removed the constructor flag reference and BinanceDataSink::uploaderStopFlag. The sink calls EmergencySender::stop() after joining ingress, snapshot and collector workers, preserving shutdown order and cancellation of recovery requests/waits. Updated the existing recovery test runner and MAP.md. The Python facade was inspected; the current Python checkout has no emergency_sender.py source, and was not modified.
+
+Validation: Intel Debug application/test builds passed. RuntimeTest and ArchiveUploadTest passed. IntegrationTest verified JSON, ZIP and Backblaze archive/shutdown scenarios, then failed in the reconnect fixture with NO_SUCH_FIELD. Release application built and changed test sources compiled, but linking RuntimeTest was blocked by an already-running Release RuntimeTest.exe; that process was left untouched, and Release tests were not run. Modified production C++ files passed clang-format validation; git diff --check passed.
+
+## Access section indentation - 2026-11-01
+
+Enabled IndentAccessModifiers and removed the ignored AccessModifierOffset setting. Access labels now sit four spaces inside the class and their members four spaces deeper, including nested classes. Updated MAP.md and AGENTS.md; source files and existing working-tree changes were preserved.
+
+Validation: bundled CLion clang-format accepted the configuration. In-memory formatting of DifferenceDepthQueue.hpp verified outer/nested public labels, private member indentation and an identical second pass. No C++ or CMake files changed, so application builds were not needed.
+
+## Explicit SrbPool ownership - 2026-11-01
+
+Added core/SrbPool.hpp with six explicitly initialized SharedRingBuffer members, an indexed array of borrowed pointers and getSrb(market, streamType). Removed the old Srbs ownership alias and per-ring allocation loop from BinanceDataSink. The sink now owns SrbPool and passes it by reference to StreamService and DataCollector; buffers exist before workers start and remain alive until workers join. All six buffers are allocated, including inactive markets: 96 MiB at the default capacity. Only configured markets start clients, contribute status entries and are polled; unused buffers do not block collector completion. Client/SRB putNowait and release/acquire publication are unchanged.
+
+Adapted collector fixtures to the production pool and added six-buffer mapping/FIFO/timestamp/CID and close/drain checks. The Spot-only backlog fixture leaves inactive buffers open and verifies successful collector shutdown. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md. Preserved concurrent queue-field, initializer-format and RuntimeCfg::maxMsgBytes changes; the JSON maxMessageBytes key remains unchanged. Reapplied pool wiring after a concurrent facade save restored its previous allocation loop. The Python project was inspected but not modified.
+
+Validation: native Intel Debug and Release builds succeeded. Both profiles passed all 49 CTest entries selected with ClientBenchmark excluded (Debug 43.36 s, Release 36.94 s). After the final facade reconciliation, both builds and RuntimeTest/IntegrationTest passed again (2/2 per profile). Source hashes remained unchanged through that final verification. New/edited C++ files and StreamSrv's modified range passed clang-format validation; git diff --check passed. No live service calls or standalone performance benchmark were run.
+
+## Constructor initializer formatting - 2026-11-01
+
+Set BreakConstructorInitializers to AfterColon, ConstructorInitializerIndentWidth to 4 and SpaceBeforeCtorInitializerColon to false. Retained one initializer per line, attached function braces and the 120-column limit, as selected by the user. Updated MAP.md and AGENTS.md; existing source edits were preserved.
+
+Validation: bundled CLion clang-format accepted the configuration. Formatting QueuePool.hpp in memory verified the colon placement, initializer indentation, attached getQueue brace, 120-column limit and identical second pass. No C++ or CMake files changed, so application builds were not needed.
+
+## Explicit QueuePoolDataSink fields - 2026-11-01
+
+Rewrote QueuePool.hpp to match the user's supplied explicit layout: one QueuePoolDataSink class, six named concrete queues and queueLookup pointing to those fields. Removed pool inheritance, the construction loop and stored cfg. Retained the constructor configuration argument only to supply existing TQ/DDQ pair counts. Lookup uses a standard variant of borrowed typed pointers; missing keys return nullptr. Updated the sink, stream service and collector to use the same pool and its queueLookup. Queue members prevent copying/moving, keeping lookup pointers stable. Filtering, rotation, transport and saving-only behavior are unchanged.
+
+Updated existing pool/collector checks to exercise the new lookup, verify each named field's identity and retain independent-output, reconstruction and saved-file assertions. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md. The Python checkout was inspected but left unchanged; the user's supplied layout governs this revision.
+
+Validation: native Intel Debug and Release builds succeeded. All 49 CTest entries selected with ClientBenchmark excluded passed in both profiles (Debug 44.12 s, Release 37.93 s), including RuntimeTest and local archive/WSS integration. Modified C++ files passed clang-format validation; git diff --check passed. No live service calls or standalone performance benchmark were run.
+
+## Python QueuePool and saving-only scope - 2026-11-01
+
+Replaced Lane with the approved QueuePool/DataSinkQueuePool structure from the current Python checkout. One map keyed by (market, streamType) owns all six concrete TQ/DDQ instances; getQueue returns an existing entry or nullptr. A standard variant represents the Python union without a new queue interface. The pool supplies startup pair counts to the existing constructors. BinanceDataSink owns the pool and shares it with StreamService and DataCollector; only configured lanes allocate SRBs. Client -> SRB -> DataCollector -> TQ/DDQ, direct mode changes, atomic completion, source equality predicates, boolean CIDs and the archive worker remain intact.
+
+At the user's subsequent request, restricted this repository to saving. Removed DataListenerFacade, Observer, stream/snapshot callbacks, the listen_only_for_test_purposes enum/configuration value and the archive discard path. QueuePool has no globalQueue or ListenerQueuePool; snapshot output always uses DataWriter. JSON, ZIP and Backblaze remain supported. The legacy standalone TQ/DDQ custom-transport argument and all 45 original queue cases remain unchanged. No listener repository was created and the Python project was not modified.
+
+Collector regressions now compare actual saved JSON bytes, including ordering, timestamps and exact counts. Added pool checks for inactive markets, missing keys, independent queue output and destruction/reconstruction. Replaced the callback-stalled writer fixture with a 2,000-record backlog/archive check; writer failure now uses a file where an output directory is required. Existing integration coverage retains its stalled local upload fixture. Added rejection of the removed listener save target. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md; preserved unrelated working-tree edits.
+
+Validation: native Intel Debug and Release application/test builds succeeded after CMake regeneration. Both profiles passed all 49 CTest entries selected with ClientBenchmark excluded (Debug 43.37 s, Release 37.31 s), including the original 45 queue cases, RuntimeTest, ArchiveUploadTest and full IntegrationTest. Relevant C++ files passed clang-format validation and git diff --check passed. No live Binance/cloud traffic or standalone performance benchmark was run.
+
+## Client server reply handling restored - 2026-11-01
+
+Restored the commented-out non-stream reply handler in Client::poll with explicit user approval. Successful replies are consumed before SRB; serverShutdown, rejection and malformed non-stream JSON propagate to StreamService's existing reconnect path. DataCollector no longer receives those replies or fails on their missing stream field. Direct mutex-protected TQ/DDQ switching, queue-owned didWsSwitch and the allocation-free Client/SRB putNowait path remain unchanged. Removed the temporary working-tree exception from IMPLEMENTATION.md and clarified the Client contract in MAP.md. Preserved other working-tree edits and left the Python project unchanged.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both profiles passed all 49 CTest entries selected with ClientBenchmark excluded, including the original 45 queue cases, RuntimeTest, ArchiveUploadTest and the unmodified full IntegrationTest. The reconnect fixture confirms ignored successful replies, exactly one reconnect per Spot trade/depth lane on serverShutdown/rejection and all four expected archived records. Repeated local WSS rotations also passed. Changed Client lines passed clang-format validation; git diff --check passed. No live Binance/cloud traffic or standalone performance benchmark was run.
+
+## Direct queue methods with mutex-protected switching - 2026-11-01
+
+Implemented the approved direct StreamService-to-TQ/DDQ interface. Removed QueueFlags.hpp, the request flag, flag pointers and the fourth queue constructor argument. Each queue now owns atomic didWsSwitch; streamLoop receives the concrete queue by reference, calls setSwitchingWsMode directly and consumes completion with an acquire/release exchange. One ordinary mutex per queue protects put and both public strategy setters, plus DDQ's compatibility updatePairsN. Automatic transitions install the continuous strategy under the existing put lock without recursively locking the mutex. The local shared_ptr keeps the executing strategy alive. Original equality predicates, boolean CIDs and all 45 original queue test cases are preserved.
+
+Moved the existing Lane data struct to Lane.hpp and its six-entry ownership array to BinanceDataSink, which constructs queues before sharing them with StreamService and DataCollector. DataCollector now only borrows lanes and forwards messages. Moved apSrbIdx to SharedRingBuffer.hpp; SRB/Client putNowait, archive formats, reconnect CID retention and shutdown draining are unchanged. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md. Preserved concurrent formatter/documentation edits and the commented-out response handling in Client.cpp. The Python reference was read and left unchanged.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both full CTest selections excluding ClientBenchmark passed 48/49 entries: the 45 original queue cases, URLFactoryTest, RuntimeTest and ArchiveUploadTest passed. RuntimeTest now additionally checks direct mode changes and concurrent setters/put with 1,000 exact messages per queue, followed by a successful cutover; existing six-lane repeated rotations, pending shutdown, stalled writer and failure checks passed. IntegrationTest failed in both profiles at the reconnect fixture with NO_SUCH_FIELD because the concurrently disabled Client reply filter forwards non-stream replies to DataCollector. A temporary copy under build/ omitted only that reconnect block; all its remaining checks, including repeated local WSS trade/depth rotations and ordered archives without duplicates, passed in both profiles. The repository integration test was not weakened. Modified C++ files passed clang-format validation and git diff --check passed. No live Binance/cloud traffic, sanitizer run or standalone performance benchmark was performed.
+
+## Compact template arguments and 120-column formatting - 2026-11-01
+
+Changed ColumnLimit to 120, BinPackParameters to OnePerLine and MaxEmptyLinesToKeep to 2. The bundled AlwaysOnePerLine mode also split template arguments; OnePerLine keeps short std::array types compact, while short function signatures can now fit on one line. Two empty lines after includes are preserved when supplied, not inserted automatically. Added a shared EditorConfig line length and local CLion right/soft margins of 120. Updated MAP.md and AGENTS.md; existing source edits were preserved.
+
+Validation: bundled CLion clang-format 22 accepted the configuration; representative short/long signatures and include spacing passed formatting and idempotence checks. CLion project XML parsed successfully; git diff --check passed. No C++ or CMake changes were made, so application builds were not needed. The live IDE margin was not visually verified.
+
+## Direct TQ/DDQ rotation flags and simpler collector - 2026-11-01
+
+Removed waitForCollector, reconnect/reset flags and drained-ring acknowledgements at the user's request. QueueFlags now contains only setSwitchingWsMode and didWsSwitch. TQ/DDQ consume requests in put and publish switch completion directly through their optional QueueFlags pointer; the original equality predicates, compatibility API and all 45 source test cases remain unchanged. StreamService consumes completion and replaces reconnecting clients with the same CID without resetting the queue. Client::poll now handles server replies directly, outside the unchanged allocation-free putNowait path. Moved the Srbs alias to SharedRingBuffer.hpp so StreamSrv.hpp no longer includes DataCollector.hpp.
+
+Rewrote DataCollector's processing and archive loops around direct receive/filter/forward operations, reducing DataCollector.cpp from 214 to 139 lines. Removed its runtime flag reference, updateQueue, switching state, server reply handling and unnecessary archive-message availability state. It retains metadata validation, immediate materialization of borrowed filter messages, the unbounded owning archive deque, the separate archive worker, idle rotation, failure propagation and shutdown draining. Rotation requests now apply at the next put even with existing SRB backlog; IMPLEMENTATION.md records the loss of a drained connection boundary with reused boolean CIDs. Updated MAP.md and AGENTS.md. The reference Python project was read and left unchanged.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both profiles passed all 49 CTest entries selected with ClientBenchmark excluded, including the original 45 queue cases, RuntimeTest, IntegrationTest and ArchiveUploadTest. Collector regressions exercise direct flag exchange without DataCollector, four CID rotations on all six lanes with pending data, stop with a pending rotation, a stalled writer, metadata/writer failures and idle archives. Local WSS integration verifies direct Client-triggered reconnects and repeated trade/depth rotations with ordered archives without duplicates. Modified C++ files passed clang-format validation; git diff --check passed. No live Binance/cloud traffic or standalone performance benchmark was run.
+
+## Direct per-lane queue flags - 2026-10-31
+
+Removed QueueFlagsPool and its unused configuration constructor/getFlags lookup. QueueFlags.hpp retains the four atomic boolean requests/acknowledgements and apSrbIdx mapping. BinanceDataSink owns a fixed six-entry QueueFlags array shared by reference with StreamService and DataCollector. Each streamLoop receives its own QueueFlags reference; the collector selects the matching flags directly by SRB index. Collector ownership of TQ/DDQ strategy changes, drained-ring acknowledgements, release/acquire ordering, CID preservation, reconnect and shutdown behavior are unchanged. Adapted the existing collector regressions and updated MAP.md, IMPLEMENTATION.md and AGENTS.md. Preserved the user's DataCollector member renames; the reference Python project was read but not modified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both profiles passed RuntimeTest, IntegrationTest and all 45 original queue cases (47/47 each), covering all six lanes, repeated rotations/resets, pending records, shutdown while waiting for acknowledgement and local WSS cutovers with ordered, duplicate-free archives. Modified C++ files/ranges passed clang-format validation; git diff --check passed. No live Binance/cloud traffic or standalone performance benchmark was run.
+
+## Stream loop simplification - 2026-10-31
+
+Removed the write-only isWsOverlapping flag from StreamService; overlapLock continues to serialize rotations. Replaced nextRotation and overlapDeadline with one deadline selected by the presence of newCli. Extracted the repeated best-effort client close into a local closeClient helper for reconnect cleanup and normal shutdown. Cutover still propagates old-client close failures, and collector acknowledgements, CID preservation, handshake checks and fatal overrun/overlap handling remain unchanged. Updated MAP.md and IMPLEMENTATION.md. The reference Python project was read but not modified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. RuntimeTest and IntegrationTest passed in both profiles (2/2 each), covering collector reset/rotation, stop while waiting for acknowledgement, local WSS reconnects and repeated trade/depth rotations with ordered, duplicate-free archives. Modified C++ files passed clang-format validation; git diff --check passed. No live Binance/cloud traffic or performance benchmark was run.
+
+## Formatter spacing and single-parameter signatures - 2026-10-31
+
+Set MaxEmptyLinesToKeep to 1 and disabled forced parameter breaks in function definitions. Single-parameter functions and constructors stay compact, while AlwaysOnePerLine retains vertical signatures with multiple parameters. Updated MAP.md and AGENTS.md. Existing source edits were preserved.
+
+Validation: the bundled clang-format processed function and constructor declarations/definitions and collapsed repeated empty lines; a second pass was identical. No C++ or CMake changes were made, so no application build was needed.
+
+## QueueFlags CID removed - 2026-10-31
+
+Removed QueueFlags::cid and its StreamService assignment. Collector reset now preserves the queue's acceptedCid/notAcceptedCid instead of overwriting them from shared flags. Clients and filters start with accepted CID false, completed rotations synchronize the change through didWsSwitch, and reconnect retains the current CID. The drained-ring reset request/acknowledgement and release/acquire ordering remain unchanged. Extended CollectorTest to reset at startup and after each of four rotations on all six lanes, checking accepted/rejected messages for both CID values and draining pending server replies. Replaced the test-only CID change through reset with a repeated reset preserving the active CID. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md; preserved existing working-tree edits and left the reference Python project unchanged.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both profiles passed RuntimeTest, IntegrationTest and all 45 original queue cases (47/47 each). Modified C++ ranges passed clang-format; git diff --check passed. No live Binance/cloud traffic or standalone performance benchmark was run.
+
+## Direct console output and removal of continuity files - 2026-10-31
+
+Replaced all remaining console logger calls with direct `std::cout` and removed Logger.hpp, its level enum, formatting and output mutex. Removed StreamService's event lambda, all its calls and the continuity JSONL file stream. Simplified the resulting failure cleanup around the noexcept SRB close. Rotation, reconnect acknowledgements, failure propagation and archive writing remain unchanged. The integration regression now checks that rotation creates no JSONL files while retaining connection-count and ordered, duplicate-free archive checks. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md. The reference Python project remains unmodified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. URLFactoryTest, RuntimeTest, ArchiveUploadTest and IntegrationTest passed in both profiles (4/4 each), exercising local WSS rotations/reconnects, snapshots, archives, upload retries and recovery. Changed-range clang-format and git diff --check passed. No benchmark or live Binance/cloud traffic was run.
+
+## Runtime subscription updates removed - 2026-10-31
+
+Removed runtime subscription updates at the user's request. BinanceDataSink, StreamService and Client no longer expose subscription update methods. Removed the pending command queues, their mutex and validation, the subscription-change reconnect path, empty-lane waiting and the WebSocket text sender used only by Client subscription commands. Stream and snapshot instruments now remain fixed at startup; InstrumentMatrix still supports preparing configuration before construction. Preserved the concurrently restored original command enum and TQ/DDQ compatibility methods; they have no runtime subscription-change caller.
+
+QueueFlags no longer carries pairs, and reconnect resets retain the collector's configured pair list and count. The drained-ring handshake, CID publication, rotation, reconnect and shutdown behavior remain in place. The collector regression now exercises resets with unchanged instruments and both CID values instead of changing/removing/readding instruments. The original 45 queue cases and filtering/equality predicates are unchanged. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md; the reference Python project remains unmodified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both profiles passed all 49 CTest entries selected with ClientBenchmark excluded, including RuntimeTest, ArchiveUploadTest and IntegrationTest. After preserving the user's restored compatibility methods and enum, both profiles were rebuilt and passed RuntimeTest plus all 45 original queue cases again (46/46 each). The final source scan found no remaining subscription update API, pending command queue or subscription-change reconnect path. Changed-range clang-format and git diff --check passed. No performance benchmark or live Binance/cloud traffic was run.
+
+## Plain msg/ts/cid transport and boolean connection control - 2026-10-31
+
+Implemented the user's simplification across SRB, Client, StreamService, DataCollector, configuration validation and tests. Removed RecordKind, connection generation fields/counters, MessageHeader, the transport Message wrapper and putControl. SRB now exposes putNowait(msg, ts, cid) and getNowait(msg, ts, cid); get fills output references. Its internal framing is 13 bytes (CID, receive epoch nanoseconds and payload length), copied field by field without struct padding. The preallocated ring, full-ring failure, release/acquire publication and copy-before-reclamation remain intact. Client/SRB put performs no allocation, parsing, clock call, logging, I/O, lock or wait.
+
+QueueFlagsPool now uses boolean rotation/reconnect/reset requests and acknowledgements. StreamService pauses lane polling while the collector drains the existing ring and acknowledges a mode/reset request. Reset parameters (pairs and CID) are published through release/acquire ordering; new socket messages cannot overtake old backlog or reset state. The collector clears the previous rotation acknowledgement before resuming ingress, ignores post-cutover server replies from the rejected CID, and reports errors during overlap explicitly. Waiting ingress stops on the global stop flag. Continuity logs retain timestamp/event and omit the removed connection counter. TQ/DDQ strategies and all 45 original queue cases, archive formats, worker topology, configuration defaults and the reference Python project are unchanged.
+
+Validation: native Intel Debug and Release application/test builds succeeded. Both full 50-entry CTest suites passed, including ClientBenchmark, ArchiveUploadTest and IntegrationTest. RuntimeTest covers full/empty/max-size/variable-wrap rings, pending records at close, 400,000 concurrent ordered records, zero allocations across 10,000 successful/full Client puts, six-lane repeated CID rotations, drained subscription/reconnect resets, removal/readdition of the last instrument, stalled archive writes, worker failures and shutdown while ingress waits for a reset. IntegrationTest now additionally verifies repeated live WSS trade/depth rotations with CID reuse, committed cutovers and ordered archived records without duplicates. After the final rejected-CID server-reply guard, both builds and RuntimeTest/IntegrationTest passed again in both profiles. Formatting and git diff --check passed. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md. No real Binance/cloud traffic, Linux run or performance improvement claim is part of this change.
+
+## Map synchronized with current identifiers and CPU defaults - 2026-10-31
+
+Updated MAP.md for `apSrbIdx`, `Srbs`, `DataSinkCfg::runtimeCfg` and `RuntimeCfg::clientsCpus`, including the unchanged JSON keys and current default logical CPU IDs 2, 4, 6, 8, 10 and 12. Documented the available-CPU requirement when pinning is enabled. This documentation update does not change runtime behavior.
+
+Validation: checked the map against the current source and ran `git diff --check`. The preceding review passed all 50 CTest entries in both native Debug and Release profiles; no tests were rerun for this documentation-only update.
+
+## Spool budget initialized by EmergencySender - 2026-10-30
+
+Moved shared spool-budget creation from BinanceDataSink into EmergencySender. Its constructor now accepts a mutable DataSinkCfg, initializes a missing budget and shares it with its own configuration copy while retaining an existing budget. The sink constructs EmergencySender before the collector and snapshot service so their configuration copies use the same counter. Archive/recovery test runners now initialize their budgets through EmergencySender too. Preserved the user's runtimeCfg, thread-name and other in-progress changes; Python was read but not modified.
+
+Validation: native Intel Debug and Release application/test builds succeeded. RuntimeTest, ArchiveUploadTest and IntegrationTest passed in both profiles, covering fallback ZIPs, startup spool accounting, budget exhaustion, recovery, snapshots and the complete local sink. EmergencySender formatting and `git diff --check` passed. No live cloud traffic or benchmark run was needed for this ownership change.
+
+## ClientBenchmark included in All CTest - 2026-10-30
+
+Registered `ClientBenchmark` in CTest using the existing `RuntimeTest --benchmark-client` command. CLion's existing `All CTest` suite now includes it. The test has a 600-second timeout and `RUN_SERIAL` enabled to avoid concurrent CTest workloads during its approximately 6.2 GiB allocation and timing. No benchmark implementation or Python changes were needed.
+
+Validation: native Intel Debug and Release builds succeeded; both generated CTest suites contain 50 entries with the expected benchmark command, timeout and serial property. The new CTest entry passed in Debug (22.57 seconds) and Release (22.98 seconds). These are complete test durations, not measured message throughput. An initial Release configure encountered a transient Ninja recompaction permission error; rerunning succeeded. Other test entries were not rerun for this registration-only change. `git diff --check` passed; the live CLion GUI was not exercised.
+
+## CLion ClientBenchmark run configuration - 2026-10-29
+
+Added a shared `ClientBenchmark` CMake application run configuration alongside the existing application configuration. It selects Release, builds RuntimeTest before launch and passes `--benchmark-client`. Validated XML, target/profile/argument mapping and git diff --check. No CMake or C++ changes were required for this configuration addition; the benchmark was already validated in both profiles as recorded below. The live CLion GUI was not exercised.
+
+## C++ Client receive benchmark - 2026-10-29
+
+Added `test/ClientBenchmark.cpp` to the existing RuntimeTest executable, invoked with `--benchmark-client`. The fixture prepares 10 million unique 224-byte trade JSON payloads as WebSocket frames in RAM, warms up with 100,000 messages, then measures three complete transfers through the production TCP/WebSocket/Client path into SRB. A 4 GiB test ring holds every record without a concurrent consumer; no silent full-ring rejection is counted as processing. Timing ends after the poll containing the last successful publication. Full payload/order/header/count verification and draining happen after timing. The test needs approximately 6.2 GiB RAM plus overhead. No new target, dependency, Python code, production behavior, default capacity or application CLI change was added. A single test-friend declaration gives the benchmark read access to SRB publication position once per poll without adding production message counters or callbacks.
+
+Validation: Intel application/test builds succeeded in both native Debug and Release profiles; RuntimeTest CTest passed in both. Each profile completed the warmup and all three 10-million-message benchmark runs with exact ordered payloads, valid headers, zero dropped records and an empty final ring. Formatting and git diff --check passed. Other CTest entries were not rerun for this benchmark-only addition; Linux was not built or executed.
+
+Final Release measurement on Windows x64 / Intel Core i9-13980HX / Intel oneAPI 2025.3.1, using OS scheduling without affinity: 6.836752 s, 6.474812 s, 5.600463 s. Median: 6.474812 s, 1,544,446 messages/s, 329.93 payload MiB/s. The Debug run also verified all records (3.391594 s, 2.834728 s, 2.935257 s); those times are not an optimization comparison. Sender throughput, scheduling and background/thermal conditions were not isolated, so these results do not establish an intrinsic Client CPU limit or a Release/Debug speed ranking. The benchmark includes local TCP delivery, WebSocket parsing/UTF-8 validation, production timestamps and SRB copies, excludes setup/handshake/verification, and does not include TLS, TQ/DDQ, a concurrent reader or archiving. Run Release without a debugger and with other workloads idle; retain all three results rather than reporting only the fastest. Scope and invocation are documented in IMPLEMENTATION.md and MAP.md.
+
+## Minimal byte-ring transport and collector redesign - 2026-10-28
+
+Implemented the approved redesign: one 16 MiB SPSC byte ring per market/stream lane, shared by old/new Client objects on their existing ingress thread. Removed Slab, MsgRef, BatchRef, separate SpscRingBuffer, batching, recycle/completion queues and free lists. SharedRingBuffer now uses a preallocated byte array, masked indices and release/acquire publication; its put path and the new Client forwarding method allocate nothing and perform no JSON parsing, clock call, logging, I/O, locking or waiting. Full rings return false and fail ingress explicitly rather than overwriting unread bytes.
+
+The collector busy-polls one record per lane per pass, copies into a reusable owning receive string, invokes the unchanged TQ/DDQ strategies and immediately drains their existing getNowait methods. Accepted strings enter one mutex-protected, intentionally unbounded std::deque owned by the collector. The existing archive thread removes individual messages and releases the mutex before all writes/uploads/observer calls. Its timed condition-variable wait preserves idle rotation. ArchiveSegmentStore accepts already timestamped JSON and the original raw-size-plus-32 accounting cost, retaining format, units and segment boundaries. Shutdown drains the rings, filters and deque before flushing/joining; writer failure propagates without waiting for producers to close their rings. Server reply parsing moved from Client into the collector; generation-specific signals preserve reconnect behavior and errors during overlap fail explicitly.
+
+Replaced slab/batch/drain configuration with srbCapacityBytes; obsolete JSON settings are rejected. Receive/byte counters moved to the collector and now count consumed stream messages, ingress owns overrun counts, and slab high-water telemetry was removed. Client changes are limited to forwarding; the TQ/DDQ implementations and their original 45 tests, WebSocket, EmergencySender, SnapshotSrv, application entry point and reference Python project are unchanged. The unbounded archive deque can exhaust process memory under prolonged slow uploads; that is the explicitly selected v1 policy, independent of the bounded ingress and disk spool.
+
+Validation: Intel Debug and Release application/test builds succeeded; both passed all 49 CTest entries. Extended RuntimeTest with byte-ring full/empty/max-size/variable-wrap checks, source-buffer reuse, 400,000 concurrent records, and thread-local allocation interception proving zero allocations across 10,000 Client put/full-SRB cycles and control publication. Collector tests verify all six lanes, unchanged trade/depth equality switching, cancellation, reconnect, stale generations, subscription changes, exact timestamped output, a blocked writer while 2,000 records drain into its deque, writer/overlap failure shutdown, and idle JSON rotation. Configuration tests check valid capacity, removed settings and invalid power-of-two/message bounds. Updated tests were rerun after the final fixture/configuration additions.
+
+Re-enabled IntegrationTest through a timed sink runner in RuntimeTest without changing the application CLI. The loopback fixture verifies 600 records across six WSS lanes for each JSON/ZIP/Backblaze target, fragments, 300 KB messages, snapshots, ZIP/CRC, independent SigV4, multipart abort/cancellation and retries. It additionally keeps sockets open after serverShutdown/rejection and verifies exactly one collector-triggered reconnect per Spot trade/depth lane, ignored subscription acknowledgements and four archived records across the two generations. ArchiveUploadTest retains the existing archive naming, collision, timestamp, RAM-upload/retry/spool recovery and snapshot regressions. No real Binance or authenticated cloud traffic was used.
+
+A separate pinned Release run of RuntimeTest --benchmark transferred 400,000 records / 217,297,600 payload bytes in 0.181947 s (2.19844M records/s). Sampled successful put p50/p99 were 100/200 ns; receive p50/p99 were 439,600/9,714,100 ns. This includes clock instrumentation, payload copy/checks, full-ring producer retries and deliberate consumer pauses. It is an in-memory diagnostic baseline, not end-to-end sink throughput, a comparison with the previous differently instrumented benchmark, or a fastest-queue claim. Formatting and git diff --check passed. Linux, production soak and live cloud behavior remain unverified.
+
+## Channel index helper rename - 2026-10-27
+
+Renamed the channel index helper to `apChannelIdx` at the user's request, including all callers in QueueFlagsPool, Client, StreamService, DataCollector and BinanceDataSink. Index mapping and runtime behavior remain unchanged. Consulted the Python queue flags module without modifying it.
+
+Validation: Intel Debug and Release builds and RuntimeTest passed in both profiles; `git diff --check` passed.
+
+## Plain Python archive names and removal of manifests - 2026-10-26
+
+Removed random archive session IDs, numbered windows/parts and all archive manifest generation/upload/recovery code. Stream archives now use the original Python basename ending at the UTC second timestamp; their ZIP entries use that same basename plus `.json`. Removed manifest-only receive/generation fields, the part map, metadata serialization, the writer's metadata argument/upload state, local `manifest_*.jsonl` files and EmergencySender's `uploads.jsonl` receipts. EmergencySender now uploads and removes standalone ZIPs, including existing old-format ZIP names without sidecars. Existing bucket objects and local files were not deleted or renamed.
+
+Retained RAM ZIP creation, five attempts with identical bytes, disk fallback only after exhausted retries, delayed recovery, disk budgets and archive byte/record limits. The archive keeps its last filename per key and explicitly rejects a repeated same-second name to prevent overwriting that archiver's prior cloud object. Second-resolution names are not unique across separate processes/restarts. Timed rotation now schedules the next flush from completion time, as Python does. Client/stream threads, collector, queues and shutdown ownership are unchanged; no crash dump was added. Python source remains unmodified.
+
+Validation: Intel Debug and Release application/test builds succeeded and each passed all 48 registered CTest entries. Updated ArchiveUploadTest verifies exact Python filename shape, no extra objects/files, all ten records across two instrument archives with receive timestamps, local JSON/ZIP output, same-second collision rejection, timed rotation (four ZIPs/twelve records), byte-identical retries/fallback, failed recovery retention, successful deletion, old-name ZIP recovery without sidecars, snapshots, multipart upload/abort/recovery, spool exhaustion and absence of destructor dumps. Removed obsolete manifest assertions from the historical IntegrationTest runner; its incompatible application CLI remains untested. Formatting and `git diff --check` passed. No live Binance/Backblaze operation, Linux run or performance claim is part of this validation.
+
+## Backblaze ZIPs in RAM with emergency-only disk fallback - 2026-10-26
+
+Changed Backblaze stream archives and snapshots to upload completed ZIPs directly from RAM. The existing archive worker collects owned per-instrument JSON until a time/byte/record boundary, then compresses and uploads segments sequentially. DataWriter compresses once, retries using the same ZIP bytes up to five times and only writes them to `savePath/spool` after exhausted upload retries. Stream manifests also upload from RAM; manifest failure retains the ZIP and sidecar for recovery. Successful primary uploads create no local archive or manifest files. Local JSON/ZIP targets retain incremental disk output.
+
+EmergencySender now waits `retryIntervalSeconds` before each recovery pass, including startup, matching Python. Failed recovery retains files; successful ZIP and required manifest uploads remove them and release disk reservations. Memory and file uploads share the existing single/multipart implementation, including completion-body checks and abort. Client threads, StreamService, collector, SPSC queues, ownership and application lifecycle were not changed. No crash-time memory dump or destructor-triggered archive flush was added. The reference Python project was not modified.
+
+The tradeoff is explicit: Backblaze JSON segments now occupy RAM per active instrument/stream, plus the currently compressed ZIP and independent snapshot data. Primary uploads/retries occupy the archive/snapshot worker and may delay shutdown; a long outage may exhaust the unchanged ingress queues and trigger their explicit failure. These limits and the emergency disk budget are documented in IMPLEMENTATION.md.
+
+Validation: Intel Debug and Release application/test builds succeeded; both passed all 48 registered CTest entries. Added ArchiveUploadTest using the existing RuntimeTest executable and a loopback S3 fixture with independent SigV4 verification. It checks six sequential stream parts across two instruments, all ten records and receive timestamps, ZIP CRC/JSON, no local archive/manifest files during successful uploads or retry, byte-identical retries/fallback, five-attempt exhaustion, exclusive fallback publication, delayed recovery and removal, failed recovery retention, manifest failure after successful ZIP upload, spool exhaustion, snapshot success/fallback, ZIPs above 8 MiB with multipart assembly, HTTP-200 completion errors with five aborts, and recovery using file multipart upload. Destroying an unflushed store creates no files or requests. EmergencySender shutdown interrupts its interval wait. No real authenticated B2 upload, Linux/Vultr run, throughput measurement or production soak was performed.
+
+## Configuration-selected environment file - 2026-10-26
+
+Added optional JSON `envFile` support to `DataSinkCfg::fromFile`. The example selects `C:/Users/daniel/Documents/env/binance1-test.env`; `saveTarget` remains `json`. Relative file paths resolve against the JSON directory. The reader loads the four original Backblaze variables directly into blob parameters without changing process environment variables or printing secrets. Explicit JSON endpoint/bucket values take precedence over file values; process variables fill missing fields. Unreadable/malformed files fail explicitly. Backblaze validation adds HTTPS to bare B2 S3 hostnames, matching the existing local credential files. Parsing details and precedence are documented in IMPLEMENTATION.md.
+
+Extended the existing RuntimeTest executable with configuration behavior checks and a network-free `--check-config` mode; its CMake source list now includes DataSinkCfg.cpp. Intel Debug and Release application/test builds succeeded, and each passed all 47 offline CTest entries. Checks cover relative/absolute paths, UTF-8 BOM, CRLF, comments, export, literal quoted credentials, duplicate assignments, JSON overrides, malformed/missing files, empty secrets, repeat validation, unchanged process environment and omission of secrets from configuration/error output. Both variants also passed with a competing parent-process access key, confirming file precedence. Formatting and `git diff --check` passed.
+
+Both actual `binance1-test.env` and `binance1-prod.env` passed configuration loading and S3 client construction in both variants, using temporary Backblaze configurations under ignored build output. No network requests or uploads were made, so bucket permissions and credential validity against Backblaze remain unverified. Neither environment file nor the Python project was modified. A concurrent user change setting `runtime.snapshots` to false in the example was preserved.
+
+## Python-style console logging - 2026-10-26
+
+Follow-up: added a TODO at `logMessage` to move formatting/output off ingress threads, use nonblocking event handoff with an explicit overflow policy, and measure receive-path overhead so logging does not block Client reception. This is a comment-only follow-up; runtime behavior is unchanged and no rebuild was needed.
+
+Added a dependency-free console logger matching Python's UTC `YYYY-MM-DDTHH:MM:SS.mmmZ [source         @  PID] LEVEL -- message` layout. INFO uses stdout, preserving normal CLion banner coloring; WARNING/ERROR use stderr. A shared mutex serializes complete records, including multiline logo/config output. Service labels replace Python process names while the PID identifies the actual single C++ process. This change adds no file logger or log rotation.
+
+The sink logs its optional logo and pretty-printed validated configuration, including runtime settings. Blob connection parameters remain omitted, matching Python's `repr=False`; endpoint override values are masked. Clients log market/stream Starting and Closing. Stream rotation logs `started changing ws` and `websockets switched successfully` after the existing generation acknowledgement and old-client close. Existing continuity, writer, snapshot, URL-warning and main output now uses the same logger. Queue predicates, ownership and archive formats are unchanged. The current main's signal handlers, wait loop and failure handling were preserved.
+
+Validation: Intel Debug and Release application/test builds succeeded, and each passed all 47 offline CTest entries. A temporary harness in ignored `build/logging-check/` linked each configuration's production objects and exercised six local loopback WebSocket feeds with one-second rotation. Both runs verified start/close balance, successful rotation for all six lanes, graceful sink stop, positive accepted counts (1,781 Debug / 1,759 Release), no overruns and no worker failure. Output checks verified UTC timestamps against wall time, actual PID, severity/stream routing, 160 concurrent multiline records without interleaving, logo enabled/disabled, configuration output and omission of credential sentinels/endpoint URLs. This was a local listen-only fixture, not a live Binance, archive-performance or cloud test. Formatting and `git diff --check` passed. Python source was not modified.
+
+## Missing CLion test executables - 2026-10-26
+
+Both native CLion caches had `BUILD_TESTING=OFF` while stale CTest registrations remained. `URLFactoryTest.exe` was absent, and `build/clion-release` also had `CMAKE_BUILD_TYPE=Debug`. Added explicit `-DBUILD_TESTING=ON` to both shared profiles, reconfigured each native directory with its correct build type and built the application plus all four regression executables. No C++ or Python source changes were needed.
+
+Validation: Debug and Release builds succeeded; each native directory passed all 47 offline CTest entries, including URLFactoryTest. The existing incompatible CLI-based IntegrationTest was excluded as documented below. Verified cache values, shared-profile XML and `git diff --check`. Reload the CMake project in CLion to pick up the shared profile changes; the live GUI was not exercised.
+
+## Deterministic multiline declaration formatting - 2026-10-26
+
+Changed `.clang-format` to four-space indentation and continuation indentation, matching the Python reference's spaces rather than literal tabs. Adjusted access modifiers to remain aligned with the enclosing class. Set `ColumnLimit: 10000` instead of zero: with the bundled JetBrains clang-format 22.0.0git, zero preserved the first declaration parameter on the opening line despite `BinPackParameters: AlwaysOnePerLine` and `AlignAfterOpenBracket: BlockIndent`. The high nonzero limit produces the requested separate parameter and closing-parenthesis lines without imposing a normal line-length limit.
+
+Validation: all three supplied constructor layouts produced the exact expected four-space output for both `.hpp` and `.cpp`; a second formatting pass preserved each result. The actual `data_sink/DataSinkFacade.hpp` parsed successfully without rewriting it. `git diff --check` passed. No source files, Python files or build settings were changed; compilation was not needed for this formatter-only change.
+
+## Exact Python queue test port - 2026-10-26
+
+Added all 18 cases from Python `test_trade_queue.py::TestTradeQueue` and all 27 cases from `test_difference_depth_queue.py::TestDifferenceDepthQueue`, including the original 1,000-run benchmark. The C++ files retain every original `test_*` name, typo, test order, assertion and scenario. CTest exposes the class-qualified names individually, with ordered dependencies; running either executable without arguments executes its whole suite in source order. No new testing framework or dependency was added.
+
+Input data was extracted directly from the source syntax tree. An independent comparison of the resulting C++ literals verified 64 TQ JSON strings (23,266 bytes) and 271 DDQ JSON strings (217,251 bytes), byte for byte, including original indentation and trailing whitespace. This includes all 129 event-timestamp samples. All 102 source assertions and six expected-exception checks are present. The audit also checked method declaration order, executable registration order and CTest names/order against Python. Source quirks, such as repeatedly compacting the same message in the DDQ full-window test, are retained.
+
+Reference files under `C:/Users/daniel/PycharmProjects/Binance-Data-Processor/binance_data_processor/test`:
+
+- `test_trade_queue.py`: SHA-256 `6044c9f3e0310e4bb944945747d897dd7a4bf80235fc00199d391a96d8f77708`.
+- `test_difference_depth_queue.py`: SHA-256 `73867e0e601ccaf8b8df7df1c80bc27196789a659c1ada1b072c6542a8ceaa5e`.
+
+The first C++ run exposed the existing `clearInstances()` incompatibility: 39 cases failed because the C++ implementation rejected clearing registrations with live objects. Both queues now keep mutex-protected address registries, allow the Python reset operation and unregister only their own address on destruction. Added the source exception type and optional borrowed `globalQueue`/`srb` identity used by the custom-transport tests. The data filtering and switching predicates needed no changes. C++ ownership differences and test-helper adaptations are documented in IMPLEMENTATION.md.
+
+Validation on the existing Intel oneAPI toolchain:
+
+- The original Python tests passed: 45/45, using the reference virtual environment with bytecode and pytest cache writes disabled. The Python project was not edited.
+- Debug and Release application/test builds succeeded without compiler warnings; queue tests compile with `/WX`, and `/UNDEBUG` follows `/DNDEBUG` in Release.
+- Debug and Release each passed 47/47 selected CTest entries: all 45 queue cases plus URLFactoryTest and RuntimeTest. The latter exercises full/empty/wraparound, concurrent payload ownership and partial final batches.
+- Both queue executables also passed their entire suites in one process in each configuration, exercising registry cleanup between cases. Parallel CTest (`-j 4`) preserved the exact 45-case start order in both configurations.
+- Formatting and `git diff --check` passed. Changes to `core/Logo.hpp` and `data_sink/DataSinkFacade.cpp` appeared independently during the work and were preserved.
+
+The existing IntegrationTest was excluded because it requires the removed command-line configuration/timed-run interface. No live network, cloud, production soak or new throughput claim is part of this validation. The source benchmark checks the same six messages and assertions over 1,000 iterations; its timing is not an end-to-end sink benchmark.
+
+From the initialized compiler terminal, configure and build as documented below, then run just these 45 cases:
+
+```powershell
+ctest --test-dir build/cli -C Debug -L 'TradeQueue|DifferenceDepthQueue' --output-on-failure --no-tests=error
+ctest --test-dir build/cli -C Release -L 'TradeQueue|DifferenceDepthQueue' --output-on-failure --no-tests=error
+```
+
+To include the existing offline regression executables, use `-E '^IntegrationTest$'` instead of the label filter. Tests are self-contained: neither the reference Python checkout nor generated files in `build/queue-port` are required to compile or run them.
+
+## Header formatting fix — 2026-10-26
+
+Corrected the local formatter executable path in both `.idea/editor.xml` and `.idea/codeStyles/Project.xml`; both pointed to the `.clang-format` style file instead of CLion's bundled `clang-format.exe`. The existing C++ style also covers `.hpp` headers without additional extension rules. Both local settings files remain ignored by Git.
+
+Validation: both XML files parse, a deliberately unformatted sample produces identical output for `.hpp` and `.cpp`, the formatted header passes `--dry-run --Werror`, and the formatter processes `core/QueuedMessage.hpp` successfully. Source files were not rewritten. No build settings changed; no compilation or live CLion GUI validation was performed.
+
+Status: 2026-10-26. The v0.2 FIXED-7 sink/listener pipeline is implemented. Historical scaffold work is retained below.
 The user has changed the target's requested language standard from C++20 to C++26.
 Working rules: [AGENTS.md](AGENTS.md). Structure and contracts: [MAP.md](MAP.md).
 
@@ -15,10 +429,7 @@ Working rules: [AGENTS.md](AGENTS.md). Structure and contracts: [MAP.md](MAP.md)
 - Intel oneAPI `icx-cl`, C++26 requested by CMake, system `Threads::Threads` target.
 - PascalCase/camelCase rules, preservation of Python names and a preference for simple code.
 
-This is a set of data declarations and a minimal entry point.
-WebSockets, REST, worker threads, SRB/SPSC queues, persistence, uploads and complete sink/listener facades are not implemented.
-Most Python helper methods, configuration validation, environment loading and automatic output-directory creation have not been ported. The URL factory validates its basic inputs.
-There is no scraper. The source Python project remains unchanged.
+The list above describes the initial scaffold. Current implementation includes WebSocket/TLS transport, REST snapshots, worker threads, SPSC/slab ownership, streaming JSON/ZIP64, bounded Backblaze upload/retry and sink/listener facades. Configuration validation, environment loading and output-directory creation are implemented. See [IMPLEMENTATION.md](IMPLEMENTATION.md) and the v0.2 evidence section below. There is no scraper; it is outside the architecture's scope. The source Python project remains unchanged.
 
 ## Building
 
@@ -56,6 +467,15 @@ Use **Settings → Build, Execution, Deployment → CMake** to inspect the enabl
 Select the **UnhumanBinanceDataProcessor** CMake run configuration and choose its build profile; the temporary **Main.cpp** entry runs a single file and does not represent this CMake target.
 
 The native CLion profiles use Ninja with separate `build/clion-debug` and `build/clion-release` directories.
+Both shared profiles explicitly enable `BUILD_TESTING=ON`. Build the test targets before running CTest; configuring alone does not produce the executables. In an initialized compiler terminal, the URL regression can be rebuilt and run with:
+
+```powershell
+cmake --build build/clion-debug --target URLFactoryTest
+ctest --test-dir build/clion-debug -R '^URLFactoryTest$' --output-on-failure --no-tests=error
+cmake --build build/clion-release --target URLFactoryTest
+ctest --test-dir build/clion-release -R '^URLFactoryTest$' --output-on-failure --no-tests=error
+```
+
 There is no project preset file to import. CLI builds use `build/cli` independently of the IDE profiles.
 Other machines need a toolchain named `Intel C++`, or an updated toolchain selection in the profiles.
 
@@ -203,7 +623,55 @@ Known limitation: `BlockIndent` places a multiline closing `) {` at the declarat
 
 The local `.idea/editor.xml` selected a custom formatter executable but pointed to the repository's `.clang-format` configuration file. Corrected that executable path to CLion's bundled Windows x64 `clang-format.exe`. The executable runs, accepts the current style file and formats a header successfully. Local editor settings remain ignored by Git; source files and the user's style edits were preserved. The user also confirmed the closing `) {` aligned with the declaration.
 
-## Next steps
+## Architecture v0.2 implementation — 2026-10-25
 
-Port subsequent modules according to the user's next instructions.
-Before implementing SRB/SPSC, define the full-buffer, record-publication and thread-shutdown contracts.
+Read the complete design decisions/model and the corresponding Python sink, stream, client, collector, queues, writer, archiver, snapshots, emergency sender, S3, listener and configuration modules. Implemented the FIXED-7 baseline in one process with six ingress owners and bounded downstream handoff. The user's TQ/DDQ predicate requirement explicitly supersedes the architecture's proposed replacement acceptance rules. No TQ/DDQ tests were written or executed.
+
+The implementation includes custom RFC 6455 upgrade/frame/fragment/control handling over curl's TCP/TLS connect-only adapter; preallocated normal/large slabs; batch SPSC plus completion/recycle queues; source-compatible filters; ordered generational rotation control; explicit disconnect/overrun/deadline records; incremental JSON/ZIP64; per-window parts/manifests; shared strict spool byte reservations; SigV4 single/multipart upload, abort, retry and cancellation; REST snapshots; observer facade; CLI/configuration and graceful shutdown. Exact contracts and limits are in [IMPLEMENTATION.md](IMPLEMENTATION.md).
+
+Dependencies are pinned by version and archive SHA-256: curl tag `curl-8_23_0` (its source reports `8.23.0-DEV`), zlib `v1.3.2`, simdjson `v5.0.5`. They build with the existing Intel toolchain. Windows TLS uses Schannel; crypto primitives use BCrypt. No external WebSocket library is used. Test-only prerequisites are Python and OpenSSL for generating a local certificate. Both CLion profiles explicitly select `icx-cl` for C and C++; the single application run configuration loads `Config.example.json`.
+
+Validation on Windows x64 / i9-13980HX (24 physical cores, 32 logical processors), Intel oneAPI 2025.3.1, CMake 4.1.2:
+
+- Debug and Release builds and all three CTest entries passed: URLFactoryTest, RuntimeTest, IntegrationTest. Current own-source compilation emits no warnings; test targets use warnings as errors and retain assertions in Release.
+- SPSC checks cover full/empty, wraparound, caller ownership on failed put, large slab exhaustion, payload lifetime, partial final batches and 400,000 concurrently transferred variable-sized records. The consumer reads/verifies every payload byte and deliberately pauses.
+- Local integration uses real WSS/TLS and tests trusted and untrusted certificates, incorrect upgrades, invalid masked/RSV/continuation/control/length/UTF-8/close frames, interleaved ping, fragmented messages and a 70,000-byte transport message.
+- Six local WSS lanes each deliver 100 records, including one 300,000-byte field per lane, through actual JSON, ZIP and Backblaze-fixture runs. Output is opened with Python's independent JSON/ZIP readers; record counts, CRCs, timestamps, snapshots, part manifests and clean shutdown are checked.
+- A local S3 fixture independently verifies AWS SigV4 headers and payload hashes, receives a multipart file larger than 9 MiB, verifies part assembly, injects a retryable failure, and checks abort on an error body returned with HTTP 200. This is a labelled fixture, not a real B2 account upload.
+- Additional cancellation verification stalls a multipart PUT and checks termination within five seconds. The integration runner then resumes any completed spool files retained during application shutdown and verifies their remote objects/manifests. A fixture assumption that shutdown must empty the spool was corrected to this explicit recovery contract.
+- Both native CLion profile commands configured, built and ran `--check-config` successfully with testing disabled, retaining one application target. All nine Python files listed in the supplied architecture source manifest still match their SHA-256 hashes. Formatting and `git diff --check` passed. No source Python file or supplied architecture artifact was edited.
+- A preliminary pinned Release in-memory measurement on logical CPUs 1/2 transferred 400,000 records / 217,297,600 payload bytes in 0.164922 s: approximately 2.43M records/s and 1.32 GB/s. Sampled p50 was 57,000 ns and p99 11,095,700 ns, including deliberate consumer pauses. This measures payload copy/read/check, not descriptor-only throughput or WebSockets; no competitive baseline or fastest-queue claim is made. Reproduce with `build/cli/Release/RuntimeTest.exe --benchmark`.
+- An 8-second live Binance listen-only smoke received/accepted 410 messages with zero overruns. A follow-up 20-second run confirmed all six feeds: Spot trade 1,147; USD-M trade 532; COIN-M trade 48; Spot depth 192; USD-M depth 189; COIN-M depth 174. Total 2,282 messages / 1,364,249 payload bytes; zero overruns and no worker failure. Rotation was not exercised.
+- A final six-second live ZIP run accepted 164 records and flushed five ZIP files at shutdown. Independent Python ZIP/CRC/JSON reading confirmed exactly 164 archived records and no remaining `.part` files. COIN-M trade was silent during this shorter run; its live reception was established by the earlier 20-second run.
+
+Remaining validation boundaries: no TQ/DDQ rotation tests by user request, no real authenticated B2 bucket, no Linux build/runtime (WSL is unavailable), no kernel/NIC timestamp provenance, no production soak or competitive queue benchmark. These are not presented as validated. SCALE-OUT and bypass remain the design's later measured alternatives. No 100M/s guarantee is asserted.
+
+Build from a terminal initialized for Intel and MSVC:
+
+```powershell
+$env:CC = "icx-cl"
+$env:CXX = "icx-cl"
+cmake -S . -B build/cli -G "Ninja Multi-Config" -DBUILD_TESTING=ON
+cmake --build build/cli --config Debug
+ctest --test-dir build/cli -C Debug --output-on-failure --no-tests=error
+cmake --build build/cli --config Release
+ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
+```
+
+## No-argument startup and console banner ? 2026-10-26
+
+Preserved the user's simplified `main()` and explicit configuration path. Added a signal-controlled wait so the asynchronous sink remains alive, explicit `stop()` to flush/join and propagate worker failures, and a nonzero exit on exceptions. Ctrl+C stops collection; final counters print after successful shutdown. CLion uses `bin/` as its working directory for the relative output path. No CLI options are supported.
+
+Replaced the oversized Python banner with compact ASCII branding and wrote it to stdout so CLion does not treat the banner as error output. Python remains unchanged.
+
+Validation: Intel Debug and Release builds passed. Separate eight-second no-argument live Binance runs received and archived 1,542 and 1,152 records respectively, across all six lanes, with zero overruns. Both handled an actual Windows console Ctrl+C event, closed their JSON files, and exited with code 0. Independent Python JSON reads counted exactly the accepted records. No rotation or cloud upload was exercised. The existing IntegrationTest runner still requires the removed CLI configuration/timed-run interface and was not run; its historical results above do not validate this entry point.
+
+## Minimal main - 2026-10-26
+
+At the user's request, removed signal handlers, exception handling and status output from main. It loads the same configuration, starts the sink and sleeps for one second while it is running, without a time limit. A worker-triggered stop leaves the loop and calls `stop()` to propagate failures. External process termination no longer performs the previously tested graceful Ctrl+C shutdown.
+
+Validation: Debug and Release built successfully and each remained running during a three-second no-argument smoke check, then was forcibly terminated. This check does not validate graceful shutdown or archive completion.
+
+## Original banner retained - 2026-10-26
+
+The original Python ASCII banner is restored in the working tree. Retained stdout output in the sink constructor, avoiding CLion stderr coloring. Debug and Release builds passed; captured application output confirmed the complete banner on stdout in both variants. The wide banner still needs sufficient console width or a smaller monospace font.

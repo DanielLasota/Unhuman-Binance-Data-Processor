@@ -1,0 +1,144 @@
+#include "core/DataWriter.hpp"
+#include "utils/Runtime.hpp"
+#include <iostream>
+#include <thread>
+
+
+ArchiveOutput::ArchiveOutput(
+    const std::filesystem::path &dir,
+    const std::string &fName,
+    bool compressed,
+    std::string extension
+):
+    filePath(dir / (fName + (extension.empty() ? (compressed ? ".zip" : ".json") : extension))),
+    tempPath(filePath.string() + ".part") { //todo: rm
+    if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
+        throw std::invalid_argument("Invalid archive filename");
+    std::filesystem::create_directories(dir);
+    if (std::filesystem::exists(filePath))
+        throw std::runtime_error("Archive already exists");
+    file.open(tempPath, std::ios::out | std::ios::binary | std::ios::noreplace);
+    if (!file)
+        throw std::runtime_error("Cannot create archive exclusively");
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    if (compressed)
+        zipWriter = std::make_unique<ZipWriter>(fName + ".json", [this](std::string_view bytes) {
+            writeBytes(bytes);
+        });
+}
+
+ArchiveOutput::~ArchiveOutput() = default;
+void ArchiveOutput::writeBytes(std::string_view bytes) {
+    file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+void ArchiveOutput::write(std::string_view data) {
+    if (finished)
+        throw std::logic_error("Archive already closed");
+    if (zipWriter)
+        zipWriter->write(data);
+    else
+        writeBytes(data);
+}
+
+std::filesystem::path ArchiveOutput::finish() {
+    if (finished)
+        return filePath;
+    if (zipWriter)
+        zipWriter->finish();
+    file.flush();
+    file.close();
+    std::filesystem::create_hard_link(tempPath, filePath);
+    std::filesystem::remove(tempPath);
+    finished = true;
+    return filePath;
+}
+
+DataWriter::DataWriter(const DataSinkCfg &cfg):
+    cfg(cfg) {
+    if (cfg.saveTarget == SaveTargetEnum::Backblaze)
+        s3Client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.sCfg.caFile);
+}
+
+void DataWriter::saveData(std::string_view data, const std::string &dir, const std::string &fName) {
+    switch (cfg.saveTarget) {
+        case SaveTargetEnum::Json:
+            writeToJson(data, dir, fName);
+            break;
+        case SaveTargetEnum::Zip:
+            writeToZip(data, dir, fName);
+            break;
+        case SaveTargetEnum::Backblaze:
+            sendZippedJson(data, dir, fName);
+            break;
+        default:
+            throw std::invalid_argument("Unsupported save target");
+    }
+}
+
+void DataWriter::writeToJson(std::string_view data, const std::string &dir, const std::string &fName) {
+    ArchiveOutput file(dir, fName, false);
+    file.write(data);
+    file.finish();
+}
+
+void DataWriter::writeToZip(std::string_view data, const std::string &dir, const std::string &fName) {
+    ArchiveOutput archive(dir, fName, true);
+    archive.write(data);
+    archive.finish();
+}
+
+void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, const std::string &fName) {
+    if (!s3Client)
+        throw std::logic_error("Backblaze client is not configured");
+    if (fName.empty() || fName.find_first_of("/\\") != std::string::npos)
+        throw std::invalid_argument("Invalid archive filename");
+    std::string payload;
+    {
+        ZipWriter archive(fName + ".json", [&](std::string_view bytes) {
+            payload.append(bytes);
+        });
+        archive.write(data);
+        archive.finish();
+    }
+    constexpr int maxRetries = 5;
+    for (int attempt = 1; attempt <= maxRetries; ++attempt) {
+        try {
+            s3Client->uploadPayload(payload, fName + ".zip");
+            return;
+        } catch (const std::exception &) {
+            std::cout << "Upload failed, attempt " << attempt << '/' << maxRetries << '\n';
+            if (attempt < maxRetries)
+                std::this_thread::sleep_for(std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
+        }
+    }
+    ArchiveOutput archive(dir, fName, false, ".zip");
+    archive.write(payload);
+    archive.finish();
+    std::cout << "Upload retries exhausted; ZIP saved for EmergencySender\n";
+}
+
+bool DataWriter::uploadExistingFile(const std::filesystem::path &filePath, const std::atomic<bool> *stopFlag) {
+    S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.sCfg.caFile, stopFlag);
+    for (int attempt = 1; attempt <= 5; ++attempt) {
+        if (stopFlag && stopFlag->load(std::memory_order_acquire))
+            return false;
+        try {
+            uploadClient.uploadExistingFile(filePath);
+            return true;
+        } catch (const std::exception &) {
+            std::cout << "Archive upload failed, attempt " << attempt << "/5; local ZIP retained\n";
+            if (attempt < 5) {
+                if (stopFlag)
+                    sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
+                else
+                    std::this_thread::sleep_for(std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
+            }
+        }
+    }
+    return false;
+}
+void DataWriter::stop() {
+    if (s3Client)
+        s3Client->stop();
+}

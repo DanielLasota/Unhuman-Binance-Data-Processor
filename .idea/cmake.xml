@@ -2,8 +2,8 @@
 <project version="4">
   <component name="CMakeSharedSettings">
     <configurations>
-      <configuration PROFILE_NAME="Debug" ENABLED="true" GENERATION_DIR="build/clion-debug" CONFIG_NAME="Debug" TOOLCHAIN_NAME="Intel C++" GENERATION_OPTIONS="-G Ninja -DCMAKE_CXX_COMPILER=icx-cl -DCMAKE_EXPORT_COMPILE_COMMANDS=ON" />
-      <configuration PROFILE_NAME="Release" ENABLED="true" GENERATION_DIR="build/clion-release" CONFIG_NAME="Release" TOOLCHAIN_NAME="Intel C++" GENERATION_OPTIONS="-G Ninja -DCMAKE_CXX_COMPILER=icx-cl -DCMAKE_EXPORT_COMPILE_COMMANDS=ON" />
+      <configuration PROFILE_NAME="Debug" ENABLED="true" GENERATION_DIR="build/clion-debug" CONFIG_NAME="Debug" TOOLCHAIN_NAME="Intel C++" GENERATION_OPTIONS="-G Ninja -DCMAKE_C_COMPILER:FILEPATH=&quot;C:/Program Files (x86)/Intel/oneAPI/compiler/2025.3/bin/icx-cl.exe&quot; -DCMAKE_CXX_COMPILER:FILEPATH=&quot;C:/Program Files (x86)/Intel/oneAPI/compiler/2025.3/bin/icx-cl.exe&quot; -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_TESTING=ON" />
+      <configuration PROFILE_NAME="Release" ENABLED="true" GENERATION_DIR="build/clion-release" CONFIG_NAME="Release" TOOLCHAIN_NAME="Intel C++" GENERATION_OPTIONS="-G Ninja -DCMAKE_C_COMPILER:FILEPATH=&quot;C:/Program Files (x86)/Intel/oneAPI/compiler/2025.3/bin/icx-cl.exe&quot; -DCMAKE_CXX_COMPILER:FILEPATH=&quot;C:/Program Files (x86)/Intel/oneAPI/compiler/2025.3/bin/icx-cl.exe&quot; -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_TESTING=ON" />
     </configurations>
   </component>
 </project>

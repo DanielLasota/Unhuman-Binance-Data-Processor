@@ -1,0 +1,94 @@
+%% v0.2 proposal. FIXED-7: all downstream work shares CPU0; no 100M/s guarantee.
+flowchart TB
+    B["Binance WSS — feed adapters"]
+    subgraph CPU1["CPU 1 — proposed SPOT / trade"]
+        C1["IngressWorker 1<br/>old + new sockets on SAME thread<br/>TLS / WS / stable payload slabs"]
+    end
+    P1["placex 1<br/>SPSC BatchRef — transport only"]
+    B --> C1
+    C1 --> P1
+    subgraph CPU2["CPU 2 — proposed USD-M / trade-feed"]
+        C2["IngressWorker 2<br/>old + new sockets on SAME thread<br/>TLS / WS / stable payload slabs"]
+    end
+    P2["placex 2<br/>SPSC BatchRef — transport only"]
+    B --> C2
+    C2 --> P2
+    subgraph CPU3["CPU 3 — proposed COIN-M / trade-feed"]
+        C3["IngressWorker 3<br/>old + new sockets on SAME thread<br/>TLS / WS / stable payload slabs"]
+    end
+    P3["placex 3<br/>SPSC BatchRef — transport only"]
+    B --> C3
+    C3 --> P3
+    subgraph CPU4["CPU 4 — proposed SPOT / diff depth"]
+        C4["IngressWorker 4<br/>old + new sockets on SAME thread<br/>TLS / WS / stable payload slabs"]
+    end
+    P4["placex 4<br/>SPSC BatchRef — transport only"]
+    B --> C4
+    C4 --> P4
+    subgraph CPU5["CPU 5 — proposed USD-M / diff depth"]
+        C5["IngressWorker 5<br/>old + new sockets on SAME thread<br/>TLS / WS / stable payload slabs"]
+    end
+    P5["placex 5<br/>SPSC BatchRef — transport only"]
+    B --> C5
+    C5 --> P5
+    subgraph CPU6["CPU 6 — proposed COIN-M / diff depth"]
+        C6["IngressWorker 6<br/>old + new sockets on SAME thread<br/>TLS / WS / stable payload slabs"]
+    end
+    P6["placex 6<br/>SPSC BatchRef — transport only"]
+    B --> C6
+    C6 --> P6
+    subgraph CPU0["CPU 0 — SHARED DOWNSTREAM + SYSTEM"]
+        DC["Collector<br/>bounded batch drain + metadata parser"]
+        Q1["TQ SPOT<br/>per-symbol state / generation / continuity"]
+        DC --> Q1
+        Q2["TQ USD-M<br/>per-symbol state / generation / continuity"]
+        DC --> Q2
+        Q3["TQ COIN-M<br/>per-symbol state / generation / continuity"]
+        DC --> Q3
+        Q4["DDQ SPOT<br/>per-symbol state / generation / continuity"]
+        DC --> Q4
+        Q5["DDQ USD-M<br/>per-symbol state / generation / continuity"]
+        DC --> Q5
+        Q6["DDQ COIN-M<br/>per-symbol state / generation / continuity"]
+        DC --> Q6
+        STORE["ArchiveSegmentStore<br/>accepted refs + retained slab ownership"]
+        ARCH["JSON writer → ZIP/ZIP64<br/>incremental work; 60 s logical window"]
+        UP["B2 uploader + bounded retry<br/>archive tasks also on CPU 0"]
+        CTRL["StreamSupervisor / Snapshot coordinator<br/>system and network work compete for CPU 0"]
+        STORE --> ARCH --> UP
+        CTRL -. control .-> DC
+    end
+    OUT["Backblaze B2 — committed objects"]
+    UP --> OUT
+    WARN["FIXED-7 is a constrained baseline<br/>NOT a demonstrated 100M messages/s pipeline"]
+    CPU0 -.-> WARN
+    P1 --> DC
+    Q1 --> STORE
+    DC -. "recycle pages after downstream completion" .-> C1
+    P2 --> DC
+    Q2 --> STORE
+    DC -. "recycle pages after downstream completion" .-> C2
+    P3 --> DC
+    Q3 --> STORE
+    DC -. "recycle pages after downstream completion" .-> C3
+    P4 --> DC
+    Q4 --> STORE
+    DC -. "recycle pages after downstream completion" .-> C4
+    P5 --> DC
+    Q5 --> STORE
+    DC -. "recycle pages after downstream completion" .-> C5
+    P6 --> DC
+    Q6 --> STORE
+    DC -. "recycle pages after downstream completion" .-> C6
+
+    classDef rx fill:#12394b,stroke:#69d6f2,color:#eef8fc;
+    classDef channel fill:#253b3a,stroke:#83d9b3,color:#eef8fc;
+    classDef state fill:#30254b,stroke:#b5a0f4,color:#eef8fc;
+    classDef storage fill:#373323,stroke:#dec681,color:#eef8fc;
+    classDef warning fill:#482b29,stroke:#f4a486,color:#fff1eb;
+
+    class C1,C2,C3,C4,C5,C6 rx;
+    class P1,P2,P3,P4,P5,P6 channel;
+    class Q1,Q2,Q3,Q4,Q5,Q6,DC state;
+    class STORE,ARCH,UP storage;
+    class WARN warning;

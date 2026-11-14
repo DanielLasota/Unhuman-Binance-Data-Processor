@@ -1,106 +1,128 @@
 # Project map
 
-Rules: [AGENTS.md](AGENTS.md). Progress and validation: [PROJECT_STATE.md](PROJECT_STATE.md).
-Python source: `C:\Users\daniel\PycharmProjects\Binance-Data-Processor\binance_data_processor`.
+## Configured markets and streams - 2026-11-08
+
+JSON instruments accept a market object with pairs and streamTypes, where the stream names are Depth and Trade. A single market is sufficient. Omitted markets, empty pairs or empty streamTypes allocate no SRBs or queues and start no clients. At least one active market/stream is required. Legacy arrays of pairs retain both stream types. InstrumentMatrix keeps the pair lists and one streamTypes map; getStreamTypes supplies the legacy default when no selection exists. Duplicate selections create only one pool entry and controller. SnapshotSrv and t4 are created only with runtime.snapshots enabled and at least one Depth entry; requests visit only markets configured for Depth. EmergencySender remains Backblaze-only.
+
+Rules: [AGENTS.md](AGENTS.md). Evidence: [PROJECT_STATE.md](PROJECT_STATE.md). Runtime contracts: [IMPLEMENTATION.md](IMPLEMENTATION.md).
+
+Primary design: [architecture v0.2](binance_architecture_v0_2/DECISIONS.md). The user's explicit requirement to preserve Python TQ/DDQ equality predicates overrides its proposed replacement predicates.
+
+## Client threads - 2026-11-07
+
+Client receive threads busy-poll without an idle sleep. WebSocket samples epochNs only after curl_easy_recv returns successful nonempty data, before buffer appending, frame parsing and SRB producer locking. Messages completed by that read share its timestamp; a fragmented message receives the timestamp of the read completing it. CURLE_AGAIN and failed/empty reads do not sample the clock. This records application post-TLS read time rather than kernel/NIC arrival time.
+
+StreamService runs on facade thread t3 and starts up to six streamLoop controller threads, all pinned to cfg.sCfg.downstreamCpu. Each Client owns one std::jthread for connection setup and polling, pinned to cfg.sCfg.cliCpus[apSrbIdx(market, streamType)]. Old/new clients for the same AssetParams share that CPU. Controllers check failure, rotation deadlines and didWsSwitch, sleeping 100 ms between passes without newCli and 1 ms while newCli exists; they do not receive messages. The thread vector is local to StreamService::run().
+
+One local mutex per streamLoop serializes its clients' SRB writes in the receive callback. Socket polling and handshakes stay outside this mutex; Client/SRB putNowait remain unchanged. overlapLock still allows only one candidate across all configured streams, remaining held until the old client joins. The queue enters switching mode before the candidate thread starts. Both clients join before their ring reports producer completion, including failure paths. Client open state is atomic and errors travel through the existing FailureState. Invalid CPU affinity remains fatal rather than triggering connection retries.
+
+## Current pipeline - 2026-11-04
+
+DataSinkFacade assigns t1 to dataCollector, t2 to queueFeeder, t3 to streamSrv, t4 to snapshotSrv and t5 to emergencySender (Backblaze only). Shutdown joins t3, t4 and t2, signals collectorStopFlag, then joins t1 and t5. Startup failure checks t3 before marking SRB producers done when StreamService did not start.
+
+`BinanceDataSink` owns QueueFeeder and DataCollector and runs each through its existing thread error guard. QueueFeeder retains its borrowed queuePool, srbPool and runtimeCfg, affinity and bounded round-robin transfer of at most 64 SRB records per configured queue per pass. It converts ingress nanoseconds to Spot microseconds / Futures milliseconds and delegates filtering to put. QMsg owns the accepted JSON string.
+
+DataCollector borrows cfg, queuePool and its stop flag. Its only operation, run(), waits cfg.time.fileDurationSeconds, takes each queue's current count, consumes that many messages, groups them by market/stream/pair and passes JSON arrays to DataWriter::saveData. Records appended after a queue's count is taken remain for the next cycle. All collection precedes sequential writes; the next interval begins after writing finishes. Empty queues produce no files. Python filenames and receive timestamps are retained; same-second filename reuse fails explicitly. Backblaze uses the existing RAM ZIP upload/retry path and emergency spool on exhausted retries. There is no ArchiveSegmentStore, extra archive worker or size/record rotation in this stage.
+
+Queue get/getNowait, empty, qsize and clear/close share the existing put/strategy mutex. The collector is the sole output consumer. Raw public deque access remains for source-compatible tests and is not safe for concurrent callers. No queue mutex is held while saving/uploading. On shutdown the facade joins ingress and QueueFeeder before setting collectorStopFlag; the collector wakes, drains the final pending messages and exits. Errors propagate through the existing FailureState. Snapshot and emergency services retain their own threads.
+
+The historical collector/archive-worker descriptions below predate this pipeline. Existing RuntimeTest/integration sources still depend on the deleted ArchiveSegmentStore and old collector API; CMake skips those targets while ArchiveSegmentStore.cpp is absent. The current offline harness is documented in PROJECT_STATE.md.
+
+`RuntimeCfg` owns `savePath` and `showLogo`; C++ callers use `cfg.runtimeCfg.savePath` and `cfg.runtimeCfg.showLogo`. JSON places both keys under `runtime`, and prettyPrint groups them there. Defaults remain `../dump/` and true. Top-level JSON keys are no longer read; relative paths still resolve against the working directory.
+
+Runtime configuration no longer exposes maxMsgBytes (JSON maxMessageBytes), archiveSegmentBytes, archiveSegmentRecords, maxSpoolBytes, pinThreads, streamUrls, snapshotUrls or spoolBudget. Client and SnapshotSrv always use URLFactory. Unknown JSON keys remain ignored. Legacy integration fixtures using URL overrides require revision before reuse; the ClientBenchmark friend sets its private loopback URL directly without a production override API.
 
 ## Structure
 
-| Path | Purpose / Python counterpart |
+Current data flow: Client ? SRB ? QueueFeeder ? TradeQueue/DepthQueue ? DataCollector ? DataWriter. Clients run only for configured streams; rotation temporarily adds a second client sharing the same SRB. DataCollector periodically drains the configured queues, and DataWriter selects JSON, ZIP or Backblaze output.
+
+| Path | Responsibility / Python counterpart |
 | --- | --- |
-| `README.md` | Public overview, quick start, configuration example and navigation |
-| `.gitignore` | Build output, local IDE state, data, logs and environment files; shared CMake settings and `.run/` remain versioned |
-| `.gitattributes` | LF text normalization, CRLF Windows command scripts, binary asset preservation |
-| `.clang-format` | Python-inspired layout refined by the user's C++ examples: two spaces, attached braces, vertical parameters and preserved include order |
-| `CMakeLists.txt` | Application target, optional URLFactory test and Intel Debug/Release build settings |
-| `.idea/cmake.xml` | Enabled Debug and Release CLion profiles, both using the existing Intel C++ toolchain |
-| `.idea/misc.xml` | Identifies the repository root as a CMake project |
-| `.run/UnhumanBinanceDataProcessor.run.xml` | One CLion run configuration, working directory `bin/` |
-| `bin/Main.cpp` | Current minimal entry point; intended counterpart of `bin/main_data_sink.py` |
-| `enums/` | Enums and configuration structs, following Python's `enums/` directory |
-| `core/URLFactory.hpp`, `core/URLFactory.cpp` | REST snapshot and combined WebSocket URL construction; Python `core/url_factory.py` |
-| `core/Logo.hpp` | `binanceArchiverLogo`, the ASCII banner from Python `core/logo.py` |
-| `core/` | Future client, SRB/SPSC queues, collector and archiver alongside existing helpers |
-| `data_sink/DataSinkFacade.hpp` | Declaration-only `BinanceDataSink`; Python `data_sink/data_sink_facade.py` |
-| `data_listener/DataListenerFacade.hpp` | Declaration-only `BinanceDataListener`; Python `listener/listener_facade.py` |
-| `dump/` | Runtime output, ignored by Git |
-| `test/URLFactoryTest.cpp` | Nine plain assertions for URLFactory only; no helpers, frameworks or fixtures |
-| `utils/FileUtils.hpp`, `utils/FileUtils.cpp` | Archive filename generation; sink subset of Python `utils/file_utils.py` |
+| `bin/Main.cpp`, `bin/Config.example.json` | Fixed configuration path, no-argument startup and continuous wait / `bin/main_data_sink.py` |
+| `data_sink/DataSinkFacade.*` | `BinanceDataSink`, `launchDataSink`, thread lifecycle and errors / `data_sink/data_sink_facade.py` |
+| `core/StreamSrv.*` | `StreamService`, up to six downstream controller threads, old/new client threads, direct TQ/DDQ mode changes and queue-owned completion flags and reconnects with fixed startup instruments / `stream_srv.py` |
+| `core/Client.*` | `Client`, pinned receive thread, raw feeds, timestamped delivery, non-stream replies consumed in poll before SRB and explicit overruns / `client.py` |
+| `core/WebSocket.*` | Custom HTTP upgrade and RFC 6455 parser, fragmentation, UTF-8, ping/pong, masking, close |
+| `core/Network.*` | curl TCP/TLS connect-only adapter, HTTP, crypto and SigV4 transport |
+| `core/SharedRingBuffer.*` | One SPSC byte ring, msg/ts/cid API, 13-byte framing, masked indices, release/acquire publication, owned receive string, `apSrbIdx(market, streamType)` lane mapping |
+| `core/SrbPool.hpp` | One owning map of configured SRBs keyed by apSrbIdx and getSrb(market, streamType); owned by BinanceDataSink and shared with the workers |
+| `core/QueuePool.hpp` | QueuePool: one owning queueLookup map of configured DepthQueue/TradeQueue variants and getQueue, saving scope only |
+| `core/QueueFeeder.hpp`, `core/QueueFeeder.cpp` | Header declares the constructor, run() and three borrowed references using forward declarations; source defines the constructor and run(), including affinity, bounded round-robin transfer and shutdown draining / Python `_drain_client_srb` |
+| `core/TradeQueue.*`, `core/DifferenceDepthQueue.*` | Python strategies and equality predicates, mutex-protected mode changes/put/reads, atomic didWsSwitch and owned accepted payloads / `trade_queue.py`, `difference_depth_queue.py` |
+| `core/DataCollector.hpp`, `core/DataCollector.cpp` | Periodic queue draining, per-instrument JSON arrays and direct DataWriter calls; final drain after feeder completion / simplified Python DataArchiver grouping |
+| `core/QMsg.hpp` | Owned raw JSON plus compatible receive timestamp |
+| `core/DataWriter.*` | Python `DataWriter` methods; exclusive files, retries, fallback and incremental `ArchiveOutput` |
+| `core/ZipWriter.*` | ZIP64, DEFLATE level 9, CRC and central directory |
+| `cloud_storage_clients/S3Client.*` | Backblaze endpoint, signed PUT, bounded multipart and abort |
+| `core/SnapshotSrv.*` | Periodic snapshots, midnight alignment and `_rq`/`_rc` / `snapshot_srv.py` |
+| `core/EmergencySender.*` | ZIP spool directory creation, upload/retry, deletion after success and restart recovery / `emergency_sender.py` |
+| `core/URLFactory.*`, `core/Logo.hpp` | Original URLs and banner |
+| `enums/` | Original enums/configuration names plus `RuntimeCfg` and JSON loader |
+| `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
+| `utils/TimeUtils.hpp` | getUtcIsoTimestamp(): current UTC time formatted as YYYY-MM-DDTHH:MM:SS.sssZ for Client startup output |
+| `test/URLFactoryTest.cpp` | Existing nine URL assertions |
+| `core/Exceptions.hpp` | Source-compatible `ClassInstancesAmountLimitException` for both queue registries |
+| `test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
+| `test/DifferenceDepthQueueTest.cpp` | All 27 Python `TestDifferenceDepthQueue` cases in source order, including the 129-message fixture and 1,000-run benchmark |
+| `test/QueueTestSupport.hpp` | Independent JSON formatting/expected-output helpers and named test runner; no added framework |
+| `test/RuntimeTest.cpp` | Configuration, writer/spool and transport harness; timed sink runner for IntegrationTest |
+| `test/SrbTest.cpp`, `test/CollectorTest.cpp` | Byte-ring ownership/concurrency/allocation checks, latency measurement and collector/filter/writer tests, linked into RuntimeTest |
+| `test/ClientBenchmark.cpp` | Standalone ClientBenchmark executable with a C++ loopback WebSocket benchmark: 10 million prepared trade messages into an undrained SRB; verification after timing |
+| `test/SrbBenchmark.cpp` | Standalone `SrbBenchmark` target / `srbBenchmark` CTest and CLion run configuration; 100 hardcoded synthetic Spot trade JSONs, one complete message per source line, timing only 100 production SRB puts per sample |
+| `test/IntegrationTest.py` | Local WSS/HTTP fixture, ZIP readers, signature verifier and persistence checks |
+| `test/ArchiveUploadTest.py` | Local S3 regression using RuntimeTest: Python names, collisions, rotation, local output, RAM ZIPs, retries, recovery, snapshots and multipart (historical suite) |
+| `cmake/Dependencies.cmake` | Version/hash-pinned curl, zlib and simdjson from direct codeload.github.com archives; downloads remain in build output |
 
-## Build configuration
+## Ownership and API
 
-The CLI uses ordinary CMake commands documented in README, with `CXX=icx-cl` during initial configuration.
-Ninja Multi-Config writes to `build/cli`, with executables under `Debug/` and `Release/`.
-There is no project preset file: CLion exposes only the two native profiles, as in the reference order book project.
+Worker shutdown is coordinated by BinanceDataSink: requestStop() signals the shared stopFlag, while stop() also joins workers and signals collectorStopFlag only after QueueFeeder has finished. Calling requestStop() alone does not finish the collector shutdown. SnapshotSrv and EmergencySender expose only run() after construction and borrow the shared flag through a const reference, like DataCollector with its separate flag. StreamService retains a mutable reference to signal worker failures. QueueFeeder exits after configured producers finish and their SRBs are empty; the two pools have no worker stop API.
 
-CLion has two enabled shared profiles: `Debug` and `Release`.
-They use Ninja and separate build directories: `build/clion-debug` and `build/clion-release`.
-Both select the `Intel C++` toolchain and explicitly set the C++ compiler to `icx-cl`.
-The separate directories prevent simultaneous IDE configuration from sharing one CMake cache.
-The program's target and run configuration remain `UnhumanBinanceDataProcessor`, defaulting to Release.
+Lane indices 0–2 are Spot/USD-M/COIN-M trades; 3–5 are their depth feeds. `SrbPool` owns only configured SRBs in its srbs map keyed by these indices. getSrb resolves the existing market/stream mapping. Default ingress logical CPU IDs in `RuntimeCfg::clientsCpus` are 14, 0, 12, 6, 2 and 4 in lane order; application-owned downstream threads and the `run` caller use CPU 10. Only configured rings are allocated at construction (16 MiB each by default: 16 MiB for Spot/Trade, 32 MiB for one market with both streams). Only configured lanes start clients and are polled by QueueFeeder. Thread pinning is unconditional; every configured CPU ID must be available or startup fails. JSON `runtime.ingressCpus` and `runtime.downstreamCpu` override the CPU mapping.
 
-`BUILD_TESTING` defaults to OFF. Enabling it adds `URLFactoryTest`, registered with CTest.
-The application and tests share the same C++26, Debug/Release and optimization settings; tests additionally treat compiler warnings as errors.
-Tests take no arguments and need no fixtures. `/UNDEBUG` keeps their assertions active in Release without changing the application's flags.
+Every ingress byte ring has one serialized producer endpoint and QueueFeeder as its sole consumer. Old/new client threads share that endpoint under their streamLoop mutex. The SRB exposes putNowait(msg, ts, cid) and getNowait(msg, ts, cid), with output references for the latter. It carries only WebSocket messages, without control records or connection counters. The collector copies out one record, runs TQ/DDQ and immediately materializes accepted results through getNowait before reusing its receive string. An owning std::deque, mutex and condition variable connect it to the archive worker; I/O runs outside the mutex. There are no batches or recycle/completion queues. The collector busy-polls; the archive deque is intentionally unbounded in v1. See IMPLEMENTATION.md for memory and shutdown contracts.
 
-## Types and contracts
+`BinanceDataSink(cfg).run()` starts threads and returns. `requestStop()` signals; `stop()` joins workers and propagates the first failure. EmergencySender borrows the same atomic stopFlag as the other services. A stop request cancels emergency recovery immediately; the sink joins its thread after ingress, snapshot and collector workers. `launchDataSink` returns an owning `unique_ptr`.
 
-| C++ | Python | Current scope |
-| --- | --- | --- |
-| `Market.hpp` | `market_enum.py` | `Unknown=0`, `Spot=1`, `UsdMFutures=2`, `CoinMFutures=3`; codes from `M_STREAM_CODE` |
-| `StreamType.hpp` | `stream_type_enum.py` | `Unknown=0`, `DifferenceDepthStream=1`, `TradeStream=2`, `DepthSnapshot=3`, `FinalDepthSnapshot=4`; codes from `ST_STREAM_CODE` |
-| `AssetParams.hpp` | `asset_params.py` | `market`, `streamType`, `pairs`, optional `date` |
-| `BlobConnParams.hpp` | `blob_conn_params.py` | Four optional Backblaze fields; no automatic environment loading |
-| `TimeCfg.hpp` | `time_cfg.py` | `fileDurationSeconds=180`, `snapshotIntervalSeconds=180`, `wsLifetimeSeconds=21600` |
-| `InstrumentMatrix.hpp` | `instruments_matrix.py` / `InstrumentsMatrix` | Lists `spot`, `usdMFutures`, `coinMFutures`; no duplicate `dict` or mutation methods |
-| `DataSinkCfg.hpp` | `data_sink_cfg.py` | `instruments`, `time`, `saveTarget`, `blobConnParams`, `savePath`, `showLogo` |
-| `SaveTargetEnum.hpp` | `save_target_enum.py` / `SaveTarget` | `Json`, `Zip`, `Backblaze`, `ListenOnlyForTestPurposes`; `toString` preserves Python values |
-| `CmdRegEnum.hpp` | `cmd_reg_enum.py` / `CmdReg` | Seven commands; `toString` preserves Python values, including `OverrideConfigInterval` → `override_interval` |
+EmergencySender creates savePath/spool and accepts a const configuration reference at construction. Emergency ZIP writes have no application byte budget or shared reservation counter. Recovery deletes each completed ZIP only after a successful upload.
 
-`DataSinkCfg` contains `InstrumentMatrix`, `TimeCfg` and an optional `BlobConnParams`.
-`AssetParams` uses `Market` and `StreamType`. All types are currently declared in headers.
+The sink constructor prints the optional logo and `DataSinkCfg::prettyPrint()` before worker startup. The printed effective configuration includes instruments, timing, save settings and runtime limits; blob parameters are omitted. `Client::run/close` print market/stream Starting/Closing; Starting also includes the configured CPU and current UTC timestamp as YYYY-MM-DDTHH:MM:SS.sssZ. `StreamService` prints rotation start and success after TQ/DDQ reports didWsSwitch and the old client closes. Production console messages use direct `std::cout` with a newline, without a logger, prefixes, levels or application-level output locking. StreamService writes no continuity JSONL files.
 
-`saveTarget` has type `SaveTargetEnum` and defaults to `SaveTargetEnum::Json`.
-`toString` returns the original text as `std::string_view`; invalid enum values throw `std::invalid_argument`.
-`SaveTargetEnum` and `CmdRegEnum` do not define a numeric transport protocol.
-Commands are declarations only, without a CLI parser or executor.
+BinanceDataSink owns QueuePool and SrbPool and lends them to its workers. Each pool has one owning map, populated only for markets with pairs and selected streams. queueLookup maps (market, streamType) to concrete DepthQueue/TradeQueue variants; getQueue returns the entry or nullptr. srbs maps apSrbIdx to SRB; getSrb is used only for configured entries. Map nodes preserve object addresses for the pool lifetime. StreamService starts controllers from queueLookup, QueueFeeder drains the same entries, and DataCollector visits them by reference. Shutdown closes only existing rings. Queue predicates, pair counts, locking and final draining remain unchanged. No new classes or structs were introduced.
 
-`savePath="../dump/"` preserves the Python default and is relative to the working directory.
-When launched from `bin/`, it points to the repository's `dump/`.
+Stream and snapshot instruments remain fixed for the lifetime of the sink. The service/client subscription update APIs and command queues are removed; the original queue compatibility methods and command enum remain without a runtime subscription-change caller. Reconnect immediately replaces the client with the same CID and preserves the filter state. Client::poll ignores successful replies and throws on server shutdown, rejection or malformed non-stream JSON; StreamService handles these exceptions like connection failures. Rotation calls setSwitchingWsMode before starting the candidate thread and consumes didWsSwitch after Python equality. The setter takes the queue mutex and returns after changing the strategy. There is no wait for an empty ring or collector acknowledgement; older pending records are processed by the current strategy. See IMPLEMENTATION.md for the boolean-CID boundary limitation.
 
-Empty lists in `InstrumentMatrix` mean no subscriptions for that market.
-Optional fields distinguish missing values from empty strings.
-`date` retains the source `DD-MM-YYYY` format; parsing and validation are not implemented.
-Protocol strings such as `usd_m_futures` and `difference_depth_stream` do not change to PascalCase; serialization for market/stream types is not implemented.
-`Market` and `StreamType` use explicit transport codes rather than Python's textual enum `.value`.
+StreamService serializes rotations with overlapLock. Each lane keeps a deadline only for starting the next rotation while newCli is absent. Once the candidate starts, both clients remain active until the queue publishes didWsSwitch, shutdown is requested or a client fails; overlap has no time limit. A local closeClient helper suppresses close errors only during reconnect cleanup and normal shutdown; closing the old client at cutover retains failure propagation.
 
-When changing configuration fields, check `bin/Main.cpp` and the source Python module.
-When adding modules, update the target's source list in CMake.
+This repository supports saving only: JSON, ZIP and Backblaze. ListenerQueuePool, shared listener output, DataListenerFacade, Observer and stream/snapshot callbacks are absent. The former listen_only_for_test_purposes configuration value is rejected. SnapshotSrv always uses DataWriter. Listener work belongs in a separate repository.
 
-## URL factory, logo and facade outlines
+`DataWriter` exposes `saveData`, `writeToJson`, `writeToZip`, `sendZippedJson`, `stop` and bounded-file upload. `ArchiveOutput` adds incremental output. `InstrumentMatrix` provides `getPairs`, `getMarkets`, `addPair`, `removePair`. `BlobConnParams::loadEnvironment` reads the original four variable names without logging their values.
 
-`getBaseOfBlobFileName(assetParameters)` is a free function used by the future archiver and snapshot service. It returns `binance_{stream_type}_{market}_{pair}_{DD-MM-YYYYTHH-MM-SSZ}`, without an extension, using current UTC time at second precision. Enum tokens and lowercase pairs match Python, including COIN-M underscores and `unknown` enum values. Exactly one non-empty pair is required; invalid enum values throw `std::invalid_argument`. Empty pair strings are rejected explicitly, unlike Python. Names generated within the same second for the same asset can coincide, matching Python.
+For Backblaze, the archive worker retains per-instrument JSON in RAM until the existing time/byte/record boundary, then compresses and uploads one ZIP at a time. SnapshotSrv also uses direct RAM ZIP uploads. DataWriter compresses once and reuses the bytes through five upload attempts; only exhaustion writes the ZIP under `savePath/spool`. Successful primary uploads create no local files. S3Client shares single/multipart upload logic for memory and files. EmergencySender waits `retryIntervalSeconds` before each recovery pass, including startup, and removes each ZIP after a successful upload. It also recovers older ZIP names without requiring a sidecar. The byte-ring redesign preserves the worker topology while replacing slab ownership with owning strings in the collector archive deque. No crash-time RAM dump is provided; primary retries occupy the archive/snapshot worker and can delay shutdown. See IMPLEMENTATION.md for memory and backpressure limits.
 
-CSV, scraper and data-quality helpers are not ported. Python's `prepare_dump_path_catalog` is only called by scraper configurations, so FileUtils does not create directories or open Explorer. Directory creation belongs to the future sink configuration/writer integration.
+Archive names end at the Python UTC timestamp; session IDs, window/part counters, manifests and upload metadata logs are removed. Segment state retains only output/data, record/byte counts and filename. The last filename remains after closing so another archive for the same key in that second fails explicitly. Rotation schedules the next flush from completion time, as in Python.
 
-`URLFactory::getDifferenceDepthSnapshotUrl(ap, limit)` uses the first pair without changing its case.
-Default snapshot limits match Python: Spot 5000, USD-M and COIN-M 1000.
-An explicit positive limit is preserved; exceeding the source maximum emits a warning to stderr without clamping.
-Empty/missing first pairs, non-positive limits and unsupported markets throw `std::invalid_argument`.
-Unlike Python, invalid non-positive limits are rejected before generating a URL.
+`DataSinkCfg::fromFile` optionally reads the JSON `envFile` into blob parameters, resolving relative paths against the configuration directory. File values override process variables without modifying them; explicit JSON endpoint/bucket values override the file. Missing or malformed selected files fail loading without exposing their contents. Backblaze validation adds HTTPS to bare B2 S3 hostnames. `RuntimeTest` covers file parsing, precedence, validation and secret omission; its `--check-config` mode checks a supplied configuration without network requests.
 
-`URLFactory::getStreamUrl(ap)` joins lowercase symbols in input order with `/`.
-It supports `TradeStream` (`@trade`) and `DifferenceDepthStream` (`@depth@100ms`).
-Spot uses port 443 and appends `timeUnit=microsecond`; Futures retain their source endpoints without that parameter.
-Empty lists, empty pair names, unsupported markets and unsupported stream types throw `std::invalid_argument`.
-These checks replace malformed URLs that the Python helper could produce for invalid stream types or empty input.
-The factory constructs strings only; it does not connect, validate symbol existence or implement HTTP/WebSocket clients.
+Queue registries are mutex-protected. `clearInstances()` forgets registrations even while objects remain alive, matching Python; destruction removes only that object's registration. `globalQueue` optionally supplies a borrowed `std::queue<std::string>*`, exposed as `srb`. This legacy standalone queue argument is unused by QueuePool; filter operations affect only the local queue. The production ingress byte ring remains separate; the collector drains each accepted borrowed view before reusing its receive string. DDQ grants its test class friendship to inspect the original comparison windows without exposing the strategy publicly.
 
-`binanceArchiverLogo` is an `inline constexpr std::string_view` raw string.
-The original ASCII art and line breaks are retained; trailing spaces on individual lines are removed.
-Including the header does not print anything. Future facade implementations will decide when to display it.
+## Build
 
-`BinanceDataSink` declares its constructor, `run()` and `stop()`.
-`BinanceDataListener` declares its constructor, `run()` and `shutdown()`.
-Both outline ownership of `cfg`; observer APIs and service/thread ownership remain TODOs.
-There are no method definitions, launch helpers or placeholder no-op implementations.
-The headers can be included, but constructing/calling these facades requires future definitions at link time.
+The shared UnhumanBinanceDataProcessor, srbBenchmark and ClientBenchmark run configurations select Release and build their matching target before launch. The application explicitly runs from bin/ so runtime.savePath=../dump/ resolves to the repository dump directory. Debug remains available for deliberate debugging and offline test runs; the local All CTest configuration currently selects Debug, including both benchmarks. Performance comparisons should use the dedicated Release benchmark configurations.
+
+The generated Release commands use /O3 /QxHost for all application/test sources, /MD and nonincremental linking, without /Od, /RTC1 or debug link flags. Dependency libraries use their normal /O2 Release options and the same /MD runtime; they do not inherit the project's /O3 /QxHost options. Debug consistently uses /Od, /RTC1 and /MDd. Benchmark/test targets additionally keep /WX and /UNDEBUG. Plain single-configuration CMake without an explicit build type still defaults to Debug; shared CLion profiles select their type explicitly.
+
+`srbBenchmark` runs the `SrbBenchmark` target in Release through `.run/SrbBenchmark.run.xml`. It uses the production 16 MiB SRB, 1,000 warmup rounds and 10,000 measured rounds of the same 100 distinct combined-stream trade messages. Each round starts with an empty ring; the ring positions keep advancing, including wraparound. Two `steady_clock` reads bracket the 100-put loop. Draining, allocation, sorting and console output are outside timing. Output gives minimum, upper median and p99 in nanoseconds for the entire 100-message burst. There is no concurrent reader, network, parsing or per-message clock call; messages and metadata are synthetic, fixed input. Timer overhead, loop overhead, OS scheduling and cache state affect results; nanosecond units do not imply nanosecond accuracy. Use Release without a debugger.
+
+Build with `cmake --build build/cli --config Release --target SrbBenchmark`, then run `ctest --test-dir build/cli -C Release -R '^srbBenchmark$' -V --no-tests=error` after configuring with `BUILD_TESTING=ON`. While `core/ArchiveSegmentStore.cpp` is absent, `cmake/Tests.cmake` reports and skips the legacy runtime/integration section; URL, queue, SRB benchmark and ClientBenchmark targets remain available.
+
+Shared CLion profiles in `.idea/cmake.xml` explicitly enable `BUILD_TESTING=ON` in both Debug and Release. Compiler overrides use the same absolute Intel 2025.3 icx-cl.exe path as FILEPATH values, avoiding repeated compiler-cache resets that discard BUILD_TESTING and the Release build type. Build the test targets before invoking CTest; CTest itself does not compile executables. The native build directories are `build/clion-debug` and `build/clion-release`, independent of `build/cli`. If build.ninja is missing after an interrupted configuration or cache reset, finish CMake configuration before building (Reload CMake Project in CLion); the build command alone does not create it.
+
+The shared `.run/ClientBenchmark.run.xml` configuration runs the standalone `ClientBenchmark` target without arguments, selects Release and builds the target before launch. The target is available with BUILD_TESTING=ON independently of the skipped legacy RuntimeTest section. Select `ClientBenchmark` in the CLion run menu and use Run for timing.
+
+The root `.clang-format` applies to C++ sources and `.hpp` headers, with four-space indentation and `ColumnLimit: 120`. Short signatures and template argument lists stay compact using `BinPackParameters: OnePerLine`; multiline signatures place one parameter per line between separate parenthesis lines. `MaxEmptyLinesToKeep: 2` preserves two empty lines after includes when present; it cannot insert them automatically and also permits two empty lines elsewhere. Constructor initializer lists use a colon directly after the signature, then one initializer per line with four-space indentation; long initializers still wrap at 120 columns. Function braces remain attached. Access labels (`public:`, `private:`, `protected:`) are indented one level inside the class, with members one further level deeper (`IndentAccessModifiers: true`). `.editorconfig` sets the editor line length to 120. Local CLion project code style also sets right and soft margins to 120; these IDE settings are ignored by Git. Local CLion formatter executable settings must point to `clang-format.exe`, not the style file.
+
+One Intel C/C++ toolchain and one application target, with Debug and Release profiles. `BUILD_TESTING=ON` adds `URLFactoryTest`, `RuntimeTest`, `TradeQueueTest`, `DifferenceDepthQueueTest` and two Python CTest entries (ArchiveUploadTest and IntegrationTest). IntegrationTest invokes the timed sink runner in RuntimeTest, not the no-argument application. The 45 queue cases are individually registered as `TestTradeQueue::test_*` and `TestDifferenceDepthQueue::test_*`; CTest dependencies preserve source order even with parallel scheduling. Each queue executable also runs its full ordered suite without arguments, or one original method name supplied as its argument. Assertions stay active in Release. The CLion application runs from `bin/` without arguments; `Main.cpp` selects the configuration path. CLI output remains `build/cli`. Linux branches were not built in this Windows session.
+
+The C++ configuration member is `DataSinkCfg::runtimeCfg`; JSON retains the `runtime` object and the `ingressCpus` key mapped to `RuntimeCfg::clientsCpus`. The transport configuration uses JSON `runtime.srbCapacityBytes` (default 16 MiB per lane) with no separate message-size limit. The ring capacity remains a power of two between 16 bytes and 4 GiB, matching its internal 32-bit payload length. Removed slab/batch/drain settings fail loading. The sink exposes no status report or receive/byte/accepted/overrun counters. Buffer exhaustion still fails explicitly.
+
+`ClientBenchmark` is registered in CTest under the same name, so CLion's `All CTest` includes it. It has a 600-second timeout and runs without other concurrent CTest entries. It prepares 10 million unique 224-byte JSON trade payloads and their WebSocket frames, performs a 100,000-message warmup, then measures three runs with a 4 GiB SRB and no concurrent consumer. The test-only `ClientBenchmark` friend observes SRB publication position from the benchmark thread while the pinned Client worker receives to detect the final successful put without instrumenting production message handling. Full payload/order/timestamp/CID/count verification happens after timing. See IMPLEMENTATION.md for scope, memory requirements and invocation.

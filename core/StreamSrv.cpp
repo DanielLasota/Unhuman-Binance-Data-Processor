@@ -1,0 +1,139 @@
+#include "core/StreamSrv.hpp"
+#include "utils/Runtime.hpp"
+#include <iostream>
+#include <thread>
+#include <utility>
+#include <vector>
+
+
+StreamService::StreamService(
+    DataSinkCfg cfg,
+    QueuePool &queuePool,
+    std::atomic<bool> &stopFlag,
+    SrbPool &srbPool,
+    FailureState &failure
+):
+    cfg(std::move(cfg)),
+    queuePool(queuePool),
+    stopFlag(stopFlag),
+    srbPool(srbPool),
+    failure(failure) {
+}
+
+void StreamService::run() {
+    std::vector<std::thread> tasks;
+
+    try {
+        pinThread(cfg.sCfg.downstreamCpu);
+
+        for (auto &[key, queue] : queuePool.queueLookup) {
+            AssetParams ap{key.first, key.second, cfg.instruments.getPairs(key.first), {}};
+            tasks.emplace_back([this, ap, &queue] {
+                std::visit(
+                    [&](auto &q) {
+                        streamLoop(ap, q);
+                    },
+                    queue
+                );
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    } catch (...) {
+        failure.capture();
+        stopFlag.store(true, std::memory_order_release);
+    }
+
+    for (auto &t : tasks)
+        if (t.joinable())
+            t.join();
+
+    for (auto &[key, srb] : srbPool.srbs)
+        srb.close();
+}
+
+template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &q) {
+    auto &srb = srbPool.getSrb(ap.market, ap.streamType);
+
+    std::mutex srbMutex;
+    std::unique_ptr<Client> oldC;
+    std::unique_ptr<Client> newC;
+    std::unique_lock overlap(overlapLock, std::defer_lock);
+
+    auto closeClient = [](Client *cli) {
+        if (cli) {
+            try {
+                cli->close();
+            } catch (...) {
+            }
+        }
+    };
+
+    const auto apStr = std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType));
+
+    try {
+        bool cid = false;
+        pinThread(cfg.sCfg.downstreamCpu);
+
+        std::chrono::steady_clock::time_point deadline{};
+
+        while (!stopFlag.load(std::memory_order_acquire)) {
+            try {
+                if (!oldC) {
+                    oldC = std::make_unique<Client>(ap, cid, srb, cfg.sCfg);
+                    oldC->run(srbMutex);
+                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
+                }
+
+                oldC->rethrowIfFailed();
+                if (newC)
+                    newC->rethrowIfFailed();
+
+                if (newC && q.didWsSwitch.exchange(false, std::memory_order_acq_rel)) {
+                    oldC->close();
+                    oldC = std::move(newC);
+                    cid = oldC->cid;
+                    overlap.unlock();
+                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
+                    std::cout << apStr << " websockets switched successfully\n";
+                }
+
+                if (!newC && oldC->isOpen() && std::chrono::steady_clock::now() >= deadline && overlap.try_lock()) {
+                    std::cout << apStr << " started changing ws\n";
+                    newC = std::make_unique<Client>(ap, !oldC->cid, srb, cfg.sCfg);
+                    q.setSwitchingWsMode();
+                    newC->run(srbMutex);
+                }
+
+                std::this_thread::sleep_for(std::chrono::milliseconds(newC ? 10 : 10'000));
+
+            } catch (const BufferOverrun &) {
+                throw;
+            } catch (const std::invalid_argument &) {
+                throw;
+            } catch (const std::exception &) {
+                if (overlap.owns_lock())
+                    throw std::runtime_error("Connection failed during overlap; stopped without an unverified cutover");
+                closeClient(oldC.get());
+                oldC.reset();
+
+                sleepWithFlagCheck(stopFlag, std::chrono::seconds(1));
+            }
+        }
+
+    } catch (...) {
+        failure.capture();
+        stopFlag.store(true, std::memory_order_release);
+    }
+
+    for (auto *cli : {oldC.get(), newC.get()}) {
+        closeClient(cli);
+        try {
+            if (cli)
+                cli->rethrowIfFailed();
+        } catch (...) {
+            failure.capture();
+            stopFlag.store(true, std::memory_order_release);
+        }
+    }
+    srb.close();
+}
