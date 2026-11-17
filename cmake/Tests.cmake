@@ -22,6 +22,10 @@ target_link_libraries(SrbBenchmark PRIVATE ubdp_test_options)
 add_test(NAME srbBenchmark COMMAND SrbBenchmark)
 set_tests_properties(srbBenchmark PROPERTIES RUN_SERIAL TRUE)
 
+add_executable(SrbManualTest test/srbManualTest.cpp core/SRB.cpp)
+target_link_libraries(SrbManualTest PRIVATE ubdp_test_options)
+add_test(NAME srbManualTest COMMAND SrbManualTest)
+
 add_executable(ClientBenchmark
     test/ClientBenchmark.cpp
     core/Client.cpp

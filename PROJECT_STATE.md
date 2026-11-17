@@ -1,5 +1,11 @@
 # Project state
 
+## Manual SRB entry point - 2026-11-14
+
+Added the user-requested test/srbManualTest.cpp with its own main, five hardcoded synthetic BTCUSDT combined-stream trade messages and five explicit putNowait(msg, ts, cid) calls. The example uses a 4-KiB SRB, fixed synthetic epoch-nanosecond receive timestamps and CID false. Trade E/T values are epoch microseconds. It closes the producer, drains pending messages with getNowait, prints their JSON and metadata in FIFO order, and checks the final count and empty state. It requires no network or sink configuration. Added the optional SrbManualTest target, srbManualTest CTest entry and shared Release CLion run configuration with build-before-run. Documented the requested filename exception in AGENTS.md and the entry point in MAP.md. Existing user configuration changes were preserved; Python was read without modification.
+
+Validation: Intel Debug and Release target builds and srbManualTest CTest passed in both profiles, reading all five messages and ending with an empty SRB. Log: build/SrbManualCheck.log. This is an offline manual API example, not a performance or live-sink test.
+
 ## Busy-polling receive timestamps - 2026-11-14
 
 Kept the user's already-active Client busy-poll loop and removed its commented-out idle sleep. WebSocket now samples epochNs only after a successful nonempty curl_easy_recv, before appending input, parsing frames or locking the SRB producer. CURLE_AGAIN, transport failures and empty reads no longer call the clock. Messages completed by one read retain its shared timestamp. No new production fields, classes, structs, configuration or dependencies were added. Preserved other user edits, including StreamService and Client layout changes; read the Python client without modification. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
