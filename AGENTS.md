@@ -18,6 +18,7 @@ Do not modify the Python project as part of porting unless explicitly asked.
 - Ported variable names must match Python 1:1 except for the conversion to camelCase/PascalCase. Do not introduce synonyms or new abbreviations: `stream_type` → `streamType`, `blob_conn_params` → `blobConnParams`, `usd_m_futures` → `usdMFutures`.
 - Preserve source type names. Approved exceptions: `InstrumentsMatrix` → `InstrumentMatrix`, `SaveTarget` → `SaveTargetEnum`, `CmdReg` → `CmdRegEnum`.
 - User-specified directory names, `main`, standard CMake names and `FLAGS_INTEL` are exceptions to the naming convention.
+- Keep the user-requested filename `test/srbManualTest.cpp`; its optional CMake target is `SrbManualTest` and its CLion run configuration is `srbManualTest` (Release).
 - Queue regression test methods retain the exact Python `test_*` names, including existing typos. Preserve the source test count, declaration/execution order, input strings, operations and assertions; do not normalize or repair the reference scenarios while porting. Other test identifiers use the normal casing rules.
 - Write the simplest code that meets the requirements. Add complexity only for a justified performance improvement; validate significant optimizations with measurements.
 - Write all code without comments: good code explains itself through clear names and structure. The only permitted comments are `TODO` notes identifying unfinished work. This rule also applies to build scripts and configuration code; keep explanations in project documentation instead.

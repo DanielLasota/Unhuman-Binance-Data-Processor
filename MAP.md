@@ -61,6 +61,7 @@ Current data flow: Client ? SRB ? QueueFeeder ? TradeQueue/DepthQueue ? DataColl
 | `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
 | `utils/TimeUtils.hpp` | getUtcIsoTimestamp(): current UTC time formatted as YYYY-MM-DDTHH:MM:SS.sssZ for Client startup output |
 | `test/URLFactoryTest.cpp` | Existing nine URL assertions |
+| `test/srbManualTest.cpp` | Standalone main with five synthetic hardcoded trades, explicit SRB putNowait calls and FIFO readback of JSON/epoch-nanosecond timestamps/CIDs; optional SrbManualTest target and srbManualTest CTest/Release CLion run configuration |
 | `core/Exceptions.hpp` | Source-compatible `ClassInstancesAmountLimitException` for both queue registries |
 | `test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
 | `test/DifferenceDepthQueueTest.cpp` | All 27 Python `TestDifferenceDepthQueue` cases in source order, including the 129-message fixture and 1,000-run benchmark |
