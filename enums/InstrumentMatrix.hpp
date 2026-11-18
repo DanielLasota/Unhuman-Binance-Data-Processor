@@ -6,29 +6,43 @@
 #include <stdexcept>
 #include "enums/Market.hpp"
 #include "enums/StreamType.hpp"
-#include <map>
 
 
 struct InstrumentMatrix {
-        std::vector<std::string> spot{};
-        std::vector<std::string> usdMFutures{};
-        std::vector<std::string> coinMFutures{};
-        std::map<Market, std::vector<StreamType>> streamTypes;
+        struct MarketInstruments {
+                std::vector<std::string> pairs{};
+                std::vector<StreamType> streamTypes{StreamType::DifferenceDepthStream, StreamType::TradeStream};
+        };
 
-        [[nodiscard]] std::vector<StreamType> getStreamTypes(const Market market) const {
-            const auto it = streamTypes.find(market);
-            return it == streamTypes.end() ? std::vector{StreamType::DifferenceDepthStream, StreamType::TradeStream}
-                                           : it->second;
+        MarketInstruments spot{};
+        MarketInstruments usdMFutures{};
+        MarketInstruments coinMFutures{};
+
+        std::vector<StreamType> &getStreamTypes(Market market) {
+            switch (market) {
+                case Market::Spot:
+                    return spot.streamTypes;
+                case Market::UsdMFutures:
+                    return usdMFutures.streamTypes;
+                case Market::CoinMFutures:
+                    return coinMFutures.streamTypes;
+                default:
+                    throw std::invalid_argument("Unknown market");
+            }
+        }
+
+        [[nodiscard]] const std::vector<StreamType> &getStreamTypes(Market market) const {
+            return const_cast<InstrumentMatrix *>(this)->getStreamTypes(market);
         }
 
         std::vector<std::string> &getPairs(Market market) {
             switch (market) {
                 case Market::Spot:
-                    return spot;
+                    return spot.pairs;
                 case Market::UsdMFutures:
-                    return usdMFutures;
+                    return usdMFutures.pairs;
                 case Market::CoinMFutures:
-                    return coinMFutures;
+                    return coinMFutures.pairs;
                 default:
                     throw std::invalid_argument("Unknown market");
             }
