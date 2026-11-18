@@ -1,8 +1,20 @@
 # Project map
 
+## Nested C++ market configuration - 2026-11-18
+
+Current Main.cpp also preserves the user's concurrent selection of USD-M BTCUSDT Trade only and Linux cliCpus {1, 2, 1, 2, 1, 2}, with downstream CPU 0. The active receiver uses CPU 2. These settings supersede the historical five-stream/CPU-1 application configuration below.
+
+`InstrumentMatrix::MarketInstruments` groups `pairs` and `streamTypes` inside each of `spot`, `usdMFutures` and `coinMFutures`, matching the JSON layout. The separate streamTypes map is removed. Both stream types remain the default; an explicitly empty streamTypes list disables the market. getPairs/getStreamTypes expose the nested vectors, preserving existing pool and service callers. The JSON loader clears defaults when reading an explicit streamTypes list; legacy pair arrays keep both streams. Main.cpp configures each market in one nested initializer.
+
+## Hardcoded VM startup configuration - 2026-11-17
+
+`bin/Main.cpp` constructs `DataSinkCfg` directly and does not read `Config.example.json` or an env file. Spot and USD-M use BTCUSDT/ETHUSDT Depth and Trade; COIN-M uses BTCUSD_PERP Trade. Backblaze archives are collected every 60 seconds, connections rotate every 1800 seconds, snapshots are disabled, and each configured SRB has 16 MiB. Backblaze connection fields come from the four process environment variables. Run from `bin/` so `../dump/` resolves to the project output directory.
+
+Windows retains downstream CPU 10 and client CPUs 14, 0, 12, 6, 2, 4. Linux uses downstream CPU 0 and receive CPU 1 for every configured stream, targeting the supplied c8ine.xlarge topology where CPUs 0/2 and 1/3 are SMT siblings. Five receive threads share CPU 1; this mapping does not assign each stream a dedicated core. Linux compilation and live behavior still require verification on the VM.
+
 ## Configured markets and streams - 2026-11-08
 
-JSON instruments accept a market object with pairs and streamTypes, where the stream names are Depth and Trade. A single market is sufficient. Omitted markets, empty pairs or empty streamTypes allocate no SRBs or queues and start no clients. At least one active market/stream is required. Legacy arrays of pairs retain both stream types. InstrumentMatrix keeps the pair lists and one streamTypes map; getStreamTypes supplies the legacy default when no selection exists. Duplicate selections create only one pool entry and controller. SnapshotSrv and t4 are created only with runtime.snapshots enabled and at least one Depth entry; requests visit only markets configured for Depth. EmergencySender remains Backblaze-only.
+JSON instruments accept a market object with pairs and streamTypes, where the stream names are Depth and Trade. A single market is sufficient. Omitted markets, empty pairs or empty streamTypes allocate no SRBs or queues and start no clients. At least one active market/stream is required. Legacy arrays of pairs retain both stream types. InstrumentMatrix stores pairs and streamTypes together inside each market. Duplicate selections create only one pool entry and controller. SnapshotSrv and t4 are created only with runtime.snapshots enabled and at least one Depth entry; requests visit only markets configured for Depth. EmergencySender remains Backblaze-only.
 
 Rules: [AGENTS.md](AGENTS.md). Evidence: [PROJECT_STATE.md](PROJECT_STATE.md). Runtime contracts: [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
@@ -38,7 +50,7 @@ Current data flow: Client ? SRB ? QueueFeeder ? TradeQueue/DepthQueue ? DataColl
 
 | Path | Responsibility / Python counterpart |
 | --- | --- |
-| `bin/Main.cpp`, `bin/Config.example.json` | Fixed configuration path, no-argument startup and continuous wait / `bin/main_data_sink.py` |
+| `bin/Main.cpp`, `bin/Config.example.json` | Hardcoded startup configuration with Windows/Linux CPU mappings, no-argument startup and continuous wait; JSON remains a separate loader example / `bin/main_data_sink.py` |
 | `data_sink/DataSinkFacade.*` | `BinanceDataSink`, `launchDataSink`, thread lifecycle and errors / `data_sink/data_sink_facade.py` |
 | `core/StreamSrv.*` | `StreamService`, up to six downstream controller threads, old/new client threads, direct TQ/DDQ mode changes and queue-owned completion flags and reconnects with fixed startup instruments / `stream_srv.py` |
 | `core/Client.*` | `Client`, pinned receive thread, raw feeds, timestamped delivery, non-stream replies consumed in poll before SRB and explicit overruns / `client.py` |

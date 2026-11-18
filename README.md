@@ -76,6 +76,10 @@ CTest runs URLFactory assertions, SPSC/runtime checks and local WSS/JSON/ZIP/S3 
 
 ## Configuration
 
+The application configuration is hardcoded in [bin/Main.cpp](bin/Main.cpp); no JSON file or local absolute configuration path is needed at startup. It currently selects USD-M BTCUSDT Trade, Backblaze archives every 60 seconds, 30-minute WebSocket rotation and disabled snapshots. Windows keeps its existing CPU mapping. The current Linux mapping uses downstream CPU 0 and cliCpus {1, 2, 1, 2, 1, 2}; the active USD-M Trade receiver uses CPU 2. Run from `bin/`.
+
+Set `BACKBLAZE_ACCESS_KEY_ID`, `BACKBLAZE_SECRET_ACCESS_KEY`, `BACKBLAZE_ENDPOINT_URL` and `BACKBLAZE_BUCKET_NAME` in the process environment before launching. Main does not load an env file. The JSON example remains available for callers of `DataSinkCfg::fromFile`.
+
 Configuration keeps the Python field names, converted to camelCase:
 
 ```cpp
@@ -83,9 +87,18 @@ Configuration keeps the Python field names, converted to camelCase:
 
 const DataSinkCfg cfg{
     .instruments = {
-        .spot = {"BTCUSDT", "ETHUSDT"},
-        .usdMFutures = {"BTCUSDT"},
-        .coinMFutures = {"BTCUSD_PERP"}
+        .spot = {
+            .pairs = {"BTCUSDT", "ETHUSDT"},
+            .streamTypes = {StreamType::DifferenceDepthStream, StreamType::TradeStream}
+        },
+        .usdMFutures = {
+            .pairs = {"BTCUSDT"},
+            .streamTypes = {StreamType::DifferenceDepthStream, StreamType::TradeStream}
+        },
+        .coinMFutures = {
+            .pairs = {"BTCUSD_PERP"},
+            .streamTypes = {StreamType::TradeStream}
+        }
     },
     .time = {
         .fileDurationSeconds = 180,
@@ -93,14 +106,14 @@ const DataSinkCfg cfg{
         .wsLifetimeSeconds = 60 * 60 * 6
     },
     .saveTarget = SaveTargetEnum::Json,
-    .runtimeCfg = {
+    .sCfg = {
         .savePath = "../dump/",
         .showLogo = true
     }
 };
 ```
 
-`InstrumentMatrix` stores pair lists and optional per-market streamTypes selections. `TimeCfg` uses seconds.
+`InstrumentMatrix` stores pairs and streamTypes together inside each market. Omitting streamTypes selects both Depth and Trade; an empty list disables the market. `TimeCfg` uses seconds.
 
 For Spot trades only, use the following instruments object; omit the other markets:
 
@@ -115,7 +128,7 @@ For Spot trades only, use the following instruments object; omit the other marke
 
 This creates one SRB, one TradeQueue and one client/controller pair. Add "Depth" to streamTypes for depth data. Empty pairs or streamTypes disable that market. Legacy arrays of pairs select both streams. Snapshots require runtime.snapshots and a selected Depth stream; Trade-only markets receive no snapshots.
 `BlobConnParams` holds optional Backblaze connection fields, and `AssetParams` identifies a market, stream, pair list and optional date.
-Configuration validation, directory creation and environment loading are implemented. The runnable JSON example is [bin/Config.example.json](bin/Config.example.json). Ctrl+C drains pending ingress/archive work; cloud work can remain in the local spool for restart. `--run-for 30` limits a run, and `--check-config` validates without starting workers.
+Configuration validation, directory creation and environment loading are implemented. The separate JSON loader example is [bin/Config.example.json](bin/Config.example.json). Ctrl+C drains pending work; cloud work can remain in the local spool for restart. The application accepts no CLI options.
 
 ## Screenshots
 

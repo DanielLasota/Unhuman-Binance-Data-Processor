@@ -61,6 +61,10 @@ Do not modify the Python project as part of porting unless explicitly asked.
 
 - Shared CLion application and benchmark run configurations select Release. The application runs from bin/. Keep Debug available for deliberate debugging and test runs; All CTest uses its own selected profile.
 
+- The application configuration is hardcoded in bin/Main.cpp, including separate Windows and Linux CPU mappings. The Linux deployment targets the supplied c8ine.xlarge topology: downstream CPU 0 and receive CPU 1, on different physical cores; CPU 2 shares core 0 and CPU 3 shares core 1. Backblaze credentials come from the process environment, never from source code. Config.example.json remains a loader example and is not read by main.
+
+- Keep pairs and streamTypes together inside each InstrumentMatrix market (spot, usdMFutures, coinMFutures), including Main.cpp initializers. Omitted streamTypes select Depth and Trade; an explicitly empty list disables the market. Legacy JSON pair arrays still select both streams.
+
 ## After making changes
 
 Build and run the relevant variants; check both Debug and Release for CMake changes.

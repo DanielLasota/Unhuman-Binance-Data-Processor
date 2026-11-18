@@ -215,7 +215,8 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
             cfg.instruments.getPairs(market).emplace_back(std::string_view(pair.get_string()));
         if (item.is_array())
             continue;
-        auto &streamTypes = cfg.instruments.streamTypes[market];
+        auto &streamTypes = cfg.instruments.getStreamTypes(market);
+        streamTypes.clear();
         for (auto streamType : item["streamTypes"].get_array()) {
             const std::string_view name = streamType.get_string();
             if (name == "Depth")
