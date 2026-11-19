@@ -1,5 +1,5 @@
 #include "core/TradeQueue.hpp"
-#include "test/QueueTestSupport.hpp"
+#include "test/test/QueueTestSupport.hpp"
 
 class TestTradeQueue {
     public:

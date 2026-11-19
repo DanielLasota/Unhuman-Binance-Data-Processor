@@ -39,6 +39,6 @@
   "runtime": {
     "savePath": "../dump/",
     "showLogo": true,
-    "snapshots": false
+    "snapshots": true
   }
 }

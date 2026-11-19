@@ -11,23 +11,23 @@ endif()
 # URLFactory
 # -----------------------------------------------------------------------------
 add_executable(URLFactoryTest
-    test/URLFactoryTest.cpp
+    test/test/URLFactoryTest.cpp
     core/URLFactory.cpp
 )
 target_link_libraries(URLFactoryTest PRIVATE ubdp_test_options)
 add_test(NAME URLFactoryTest COMMAND URLFactoryTest)
 
-add_executable(SrbBenchmark test/SrbBenchmark.cpp core/SRB.cpp)
+add_executable(SrbBenchmark test/benchmark/SrbBenchmark.cpp core/SRB.cpp)
 target_link_libraries(SrbBenchmark PRIVATE ubdp_test_options)
 add_test(NAME srbBenchmark COMMAND SrbBenchmark)
 set_tests_properties(srbBenchmark PROPERTIES RUN_SERIAL TRUE)
 
-add_executable(SrbManualTest test/srbManualTest.cpp core/SRB.cpp)
+add_executable(SrbManualTest test/test/srbManualTest.cpp core/SRB.cpp)
 target_link_libraries(SrbManualTest PRIVATE ubdp_test_options)
 add_test(NAME srbManualTest COMMAND SrbManualTest)
 
 add_executable(ClientBenchmark
-    test/ClientBenchmark.cpp
+    test/benchmark/ClientBenchmark.cpp
     core/Client.cpp
     core/SRB.cpp
     core/WebSocket.cpp
@@ -47,7 +47,7 @@ set(previous_queue_test "")
 
 foreach(queue_type IN ITEMS TradeQueue DepthQueue)
     set(test_target "${queue_type}Test")
-    set(test_source "${PROJECT_SOURCE_DIR}/test/${test_target}.cpp")
+    set(test_source "${PROJECT_SOURCE_DIR}/test/test/${test_target}.cpp")
 
     add_executable(${test_target}
         "${test_source}"
@@ -95,9 +95,9 @@ if(NOT EXISTS "${PROJECT_SOURCE_DIR}/core/ArchiveSegmentStore.cpp")
 endif()
 
 add_executable(RuntimeTest
-    test/RuntimeTest.cpp
-    test/SrbTest.cpp
-    test/CollectorTest.cpp
+    test/test/RuntimeTest.cpp
+    test/test/SrbTest.cpp
+    test/test/CollectorTest.cpp
     core/Client.cpp
     core/QueueFeeder.cpp
     core/DataCollector.cpp
@@ -131,7 +131,7 @@ set_tests_properties(RuntimeTest PROPERTIES TIMEOUT 90)
 # -----------------------------------------------------------------------------
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME ArchiveUploadTest
-    COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/ArchiveUploadTest.py"
+    COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/test/ArchiveUploadTest.py"
         "$<TARGET_FILE:RuntimeTest>"
 )
 set_tests_properties(ArchiveUploadTest PROPERTIES TIMEOUT 120)
@@ -142,7 +142,7 @@ find_program(UBDP_OPENSSL_EXECUTABLE
 )
 
 add_test(NAME IntegrationTest
-    COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/IntegrationTest.py"
+    COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/test/test/IntegrationTest.py"
         --application "$<TARGET_FILE:RuntimeTest>"
         --runtime "$<TARGET_FILE:RuntimeTest>"
         --openssl "${UBDP_OPENSSL_EXECUTABLE}"

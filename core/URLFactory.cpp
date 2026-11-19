@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string_view>
 
+
 std::string URLFactory::getDifferenceDepthSnapshotUrl(const AssetParams &ap, const std::optional<int> limit) {
     if (ap.pairs.empty() || ap.pairs.front().empty()) {
         throw std::invalid_argument("A depth snapshot requires a non-empty pair");
@@ -38,7 +39,10 @@ std::string URLFactory::getDifferenceDepthSnapshotUrl(const AssetParams &ap, con
                   << ". This may cause a 400 response\n";
     }
 
-    return std::string(baseUrl) + ap.pairs.front() + "&limit=" + std::to_string(actualLimit);
+    auto pair = ap.pairs.front();
+    for (char &character : pair)
+        character = static_cast<char>(std::toupper(static_cast<unsigned char>(character)));
+    return std::string(baseUrl) + pair + "&limit=" + std::to_string(actualLimit);
 }
 
 std::string URLFactory::getStreamUrl(const AssetParams &ap) {
