@@ -49,7 +49,7 @@ class DepthQueue {
                 std::map<bool, int> maxLengths;
         };
 
-        std::deque<QMsg> queue;
+        std::deque<QMsg> q;
         bool acceptedCid = false;
         bool notAcceptedCid = true;
         int pairsAmount;

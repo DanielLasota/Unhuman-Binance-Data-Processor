@@ -1,5 +1,11 @@
 # Project state
 
+## TradeQueue unused pair count removal - 2026-11-19
+
+Removed the unused TradeQueue pairsAmount field and pairsN constructor argument. Its explicit constructor now accepts only market. Updated QueuePool and all 21 test constructor calls without changing the 17 test cases, their order, fixtures or assertions. The no-op updatePairsN compatibility method remains; DepthQueue still uses its pair count. Preserved existing user changes and left Python untouched. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
+
+Validation: Intel Debug and Release application and TradeQueueTest builds passed; each complete TradeQueue suite passed 17 tests with zero failures. Formatting checks passed for the changed TradeQueue declaration/definition and the full QueuePool and TradeQueueTest files; git diff --check passed. Evidence: build/TradeQueuePairsCheck.log. No live sink was started.
+
 ## DepthQueue method definitions - 2026-11-19
 
 Moved market, empty, qsize and close definitions to DepthQueue.cpp and retained declarations in DepthQueue.hpp, including nodiscard attributes. Signatures, behavior and mutex protection are unchanged. No explicit inline specifiers were added to out-of-line definitions. Updated MAP.md and AGENTS.md; preserved earlier changes and left Python untouched.

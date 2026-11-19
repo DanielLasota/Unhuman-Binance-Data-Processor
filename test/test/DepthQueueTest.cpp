@@ -4759,7 +4759,7 @@ class TestDifferenceDepthQueue {
             ddq.put(thirdListenerMessage4, mockedTimestampOfReceive, thirdClientId);
             ddq.put(thirdListenerMessage5, mockedTimestampOfReceive, thirdClientId);
             ddq.put(thirdListenerMessage6, mockedTimestampOfReceive, thirdClientId);
-            ddq.queue.clear();
+            ddq.q.clear();
             assert((ddq.qsize() == 0));
             ddq.close();
             DepthQueue::clearInstances();
@@ -5243,7 +5243,7 @@ class TestDifferenceDepthQueue {
             while (ddq.qsize() > 0) {
                 ddqContent.push_back(ddq.get());
             }
-            ddq.queue.clear();
+            ddq.q.clear();
             assert((ddq.qsize() == 0));
             assert((ddq.empty() == true));
             ddq.close();

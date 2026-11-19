@@ -11,12 +11,12 @@ void DepthQueue::ContinuousListeningStrategy::put(const std::string_view msg, co
     if (cid != context.acceptedCid)
         return;
 
-    context.queue.push_back({std::string(msg), ts});
+    context.q.push_back({std::string(msg), ts});
 }
 
 void DepthQueue::SwitchingWsStrategy::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
     if (cid == context.acceptedCid)
-        context.queue.push_back({std::string(msg), ts});
+        context.q.push_back({std::string(msg), ts});
     appendMsgToCompareStruct(cid, context.pairsAmount, msg);
     if (doLastTwoThrowsMatch(context.pairsAmount, twoLastThrows))
         setNewClientIdAsAccepted();
@@ -140,11 +140,11 @@ void DepthQueue::put(const std::string_view msg, const std::uint64_t ts, const b
 
 std::string DepthQueue::get() {
     const std::lock_guard lock(mutex);
-    if (queue.empty())
+    if (q.empty())
         throw std::out_of_range("Empty DifferenceDepthQueue");
-    auto msg = queue.front();
+    auto msg = q.front();
     auto result = withReceiveTimestamp(msg.msg, msg.ts);
-    queue.pop_front();
+    q.pop_front();
     return result;
 }
 
@@ -158,15 +158,15 @@ Market DepthQueue::getMarket() const {
 
 bool DepthQueue::empty() const {
     const std::lock_guard lock(mutex);
-    return queue.empty();
+    return q.empty();
 }
 
 std::size_t DepthQueue::qsize() const {
     const std::lock_guard lock(mutex);
-    return queue.size();
+    return q.size();
 }
 
 void DepthQueue::close() {
     const std::lock_guard lock(mutex);
-    queue.clear();
+    q.clear();
 }

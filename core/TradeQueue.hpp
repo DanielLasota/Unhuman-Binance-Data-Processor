@@ -41,14 +41,13 @@ class TradeQueue {
                 TradeQueue &context;
         };
 
-        std::deque<QMsg> queue;
+        std::deque<QMsg> q;
         bool acceptedCid = false;
         bool notAcceptedCid = true;
-        int pairsAmount;
         std::atomic<bool> didWsSwitch{false};
         std::string lastMsgSigns;
 
-        TradeQueue(Market market, int pairsN);
+        explicit TradeQueue(Market market);
         ~TradeQueue();
         TradeQueue(const TradeQueue &) = delete;
         TradeQueue &operator=(const TradeQueue &) = delete;

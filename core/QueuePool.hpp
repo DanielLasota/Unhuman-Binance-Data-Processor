@@ -16,19 +16,17 @@ class QueuePool {
                 const auto pairsN = static_cast<int>(cfg.instruments.getPairs(market).size());
                 for (auto streamType : cfg.instruments.getStreamTypes(market)) {
                     if (streamType == StreamType::DifferenceDepthStream)
-                        queueLookup
-                            .try_emplace(std::pair{market, streamType}, std::in_place_type<DepthQueue>, market, pairsN);
+                        qLookup.try_emplace(std::pair{market, streamType}, std::in_place_type<DepthQueue>, market, pairsN);
                     else
-                        queueLookup
-                            .try_emplace(std::pair{market, streamType}, std::in_place_type<TradeQueue>, market, pairsN);
+                        qLookup.try_emplace(std::pair{market, streamType}, std::in_place_type<TradeQueue>, market);
                 }
             }
         }
 
-        std::map<std::pair<Market, StreamType>, Queue> queueLookup;
+        std::map<std::pair<Market, StreamType>, Queue> qLookup;
 
         Queue *getQueue(Market market, StreamType streamType) {
-            const auto it = queueLookup.find({market, streamType});
-            return it == queueLookup.end() ? nullptr : &it->second;
+            const auto it = qLookup.find({market, streamType});
+            return it == qLookup.end() ? nullptr : &it->second;
         }
 };
