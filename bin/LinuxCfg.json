@@ -1,0 +1,49 @@
+{
+  "instruments": {
+    "spot": {
+      "pairs": [
+        "btcusdt",
+        "ethusdt"
+      ],
+      "streamTypes": [
+        "Depth",
+        "Trade"
+      ]
+    },
+    "usdMFutures": {
+      "pairs": [
+        "btcusdt",
+        "ethusdt"
+      ],
+      "streamTypes": [
+        "Depth",
+        "Trade"
+      ]
+    },
+    "coinMFutures": {
+      "pairs": [
+        "btcusd_perp"
+      ],
+      "streamTypes": [
+        "Trade"
+      ]
+    }
+  },
+  "time": {
+    "fileDurationSeconds": 60,
+    "snapshotIntervalSeconds": 180,
+    "wsLifetimeSeconds": 1800
+  },
+  "saveTarget": "backblaze",
+  "sCfg": {
+    "savePath": "../dump/",
+    "showLogo": true,
+    "snapshots": true,
+    "srbCapacityBytes": 16777216,
+    "connTimeOutS": 15,
+    "uploadRetryIntervalS": 5,
+    "emergencyRetryIntervalS": 3600,
+    "downstreamCpu": 10,
+    "ingressCpus": [14, 0, 12, 6, 2, 4]
+  }
+}

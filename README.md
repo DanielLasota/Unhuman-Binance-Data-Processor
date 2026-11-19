@@ -52,7 +52,7 @@ The shared CLion application configuration selects Release and runs from `bin/`.
 ```powershell
 Push-Location bin
 try {
-    & ../build/cli/Release/UnhumanBinanceDataProcessor.exe
+    & ../build/cli/Release/UnhumanBinanceDataProcessor.exe winCfg.json
 } finally {
     Pop-Location
 }
@@ -76,11 +76,19 @@ CTest runs URLFactory assertions, SPSC/runtime checks and local WSS/JSON/ZIP/S3 
 
 ## Configuration
 
-The application configuration is hardcoded in [bin/Main.cpp](bin/Main.cpp); no JSON file or local absolute configuration path is needed at startup. It currently selects USD-M BTCUSDT Trade, Backblaze archives every 60 seconds, 30-minute WebSocket rotation and disabled snapshots. Windows keeps its existing CPU mapping. The current Linux mapping uses downstream CPU 0 and cliCpus {1, 2, 1, 2, 1, 2}; the active USD-M Trade receiver uses CPU 2. Run from `bin/`.
+Pass the JSON configuration path as the single required argument on Windows and Linux. Relative paths resolve against the working directory; quote paths containing spaces. Missing or extra arguments print usage and return exit code 1. The shared CLion Release configuration runs from `bin/` with `winCfg.json` as its program argument. Edit [bin/winCfg.json](bin/winCfg.json) to change settings without rebuilding. The output path also resolves against the working directory.
 
-Set `BACKBLAZE_ACCESS_KEY_ID`, `BACKBLAZE_SECRET_ACCESS_KEY`, `BACKBLAZE_ENDPOINT_URL` and `BACKBLAZE_BUCKET_NAME` in the process environment before launching. Main does not load an env file. The JSON example remains available for callers of `DataSinkCfg::fromFile`.
+Backblaze settings come from the configured `blobConnParamsEnv` or the process variables `BACKBLAZE_ACCESS_KEY_ID`, `BACKBLAZE_SECRET_ACCESS_KEY`, `BACKBLAZE_ENDPOINT_URL` and `BACKBLAZE_BUCKET_NAME`. Relative `blobConnParamsEnv` paths resolve against the JSON directory. Both sCfg.downstreamCpu and the six-entry sCfg.ingressCpus array are required in JSON. Use bin/winCfg.json for Windows or bin/LinuxCfg.json for Linux.
+
+Linux invocation after building:
+
+```bash
+./UnhumanBinanceDataProcessor /path/to/LinuxCfg.json
+```
 
 Configuration keeps the Python field names, converted to camelCase:
+
+The JSON settings section is named `sCfg` (case-sensitive); its C++ counterpart is `cfg.sCfg`. The former JSON key `runtime` is no longer read. Memory capacity, timeouts and CPU assignments are required; other omitted settings retain their defaults.
 
 ```cpp
 #include "enums/DataSinkCfg.hpp"
@@ -108,7 +116,13 @@ const DataSinkCfg cfg{
     .saveTarget = SaveTargetEnum::Json,
     .sCfg = {
         .savePath = "../dump/",
-        .showLogo = true
+        .showLogo = true,
+        .srbCapacityBytes = 16777216,
+        .connTimeOutS = 15,
+        .uploadRetryIntervalS = 5,
+        .emergencyRetryIntervalS = 3600,
+        .downstreamCpu = 10,
+        .cliCpus = {14, 0, 12, 6, 2, 4}
     }
 };
 ```
@@ -126,9 +140,9 @@ For Spot trades only, use the following instruments object; omit the other marke
 }
 ```
 
-This creates one SRB, one TradeQueue and one client/controller pair. Add "Depth" to streamTypes for depth data. Empty pairs or streamTypes disable that market. Legacy arrays of pairs select both streams. Snapshots require runtime.snapshots and a selected Depth stream; Trade-only markets receive no snapshots.
+This creates one SRB, one TradeQueue and one client/controller pair. Add "Depth" to streamTypes for depth data. Empty pairs or streamTypes disable that market. Legacy arrays of pairs select both streams. Snapshots require sCfg.snapshots and a selected Depth stream; Trade-only markets receive no snapshots.
 `BlobConnParams` holds optional Backblaze connection fields, and `AssetParams` identifies a market, stream, pair list and optional date.
-Configuration validation, directory creation and environment loading are implemented. The separate JSON loader example is [bin/Config.example.json](bin/Config.example.json). Ctrl+C drains pending work; cloud work can remain in the local spool for restart. The application accepts no CLI options.
+Configuration validation, directory creation and environment loading are implemented. The application reads [bin/winCfg.json](bin/winCfg.json) when that path is supplied. Ctrl+C drains pending work; cloud work can remain in the local spool for restart.
 
 ## Screenshots
 

@@ -24,7 +24,7 @@ std::string_view trim(std::string_view value) {
 void loadEnvFile(const std::filesystem::path &path, BlobConnParams &blobConnParams) {
     std::ifstream file(path, std::ios::binary);
     if (!file)
-        throw std::runtime_error("Cannot open envFile");
+        throw std::runtime_error("Cannot open blobConnParamsEnv");
     std::string line;
     std::size_t lineNumber = 0;
     while (std::getline(file, line)) {
@@ -39,7 +39,7 @@ void loadEnvFile(const std::filesystem::path &path, BlobConnParams &blobConnPara
             text = trim(text.substr(6));
         const auto separator = text.find('=');
         auto invalidLine = [&] {
-            throw std::invalid_argument("Invalid envFile assignment at line " + std::to_string(lineNumber));
+            throw std::invalid_argument("Invalid blobConnParamsEnv assignment at line " + std::to_string(lineNumber));
         };
         if (separator == std::string_view::npos)
             invalidLine();
@@ -76,7 +76,7 @@ void loadEnvFile(const std::filesystem::path &path, BlobConnParams &blobConnPara
         }
     }
     if (file.bad())
-        throw std::runtime_error("Cannot read envFile");
+        throw std::runtime_error("Cannot read blobConnParamsEnv");
 }
 }
 
@@ -109,13 +109,13 @@ std::string DataSinkCfg::prettyPrint() const {
            << "        snapshotIntervalSeconds=" << time.snapshotIntervalSeconds << ",\n"
            << "        wsLifetimeSeconds=" << time.wsLifetimeSeconds << "\n"
            << "    ),\n    saveTarget=" << jsonQuote(toString(saveTarget)) << ",\n"
-           << "    runtime=RuntimeCfg(\n";
+           << "    sCfg=sCfg(\n";
     output << "        savePath=" << jsonQuote(sCfg.savePath) << ",\n";
     output << "        showLogo=" << sCfg.showLogo << ",\n";
     output << "        srbCapacityBytes=" << sCfg.srbCapacityBytes << ",\n";
-    output << "        connectTimeoutSeconds=" << sCfg.connTimeOutS << ",\n";
-    output << "        retryDelaySeconds=" << sCfg.uploadRetryIntervalS << ",\n";
-    output << "        retryIntervalSeconds=" << sCfg.emergencyRetryIntervalS << ",\n";
+    output << "        connTimeOutS=" << sCfg.connTimeOutS << ",\n";
+    output << "        uploadRetryIntervalS=" << sCfg.uploadRetryIntervalS << ",\n";
+    output << "        emergencyRetryIntervalS=" << sCfg.emergencyRetryIntervalS << ",\n";
     output << "        snapshots=" << sCfg.snapshots << ",\n";
     output << "        downstreamCpu=" << sCfg.downstreamCpu << ",\n";
     output << "        ingressCpus=[";
@@ -151,9 +151,14 @@ void DataSinkCfg::validate() {
     if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + sCfg.connTimeOutS >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for connection setup before 24 hours");
     if (!std::has_single_bit(sCfg.srbCapacityBytes) || sCfg.srbCapacityBytes <= SRB::metaSize ||
-        sCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max() || sCfg.connTimeOutS <= 0 ||
-        sCfg.uploadRetryIntervalS < 0 || sCfg.emergencyRetryIntervalS <= 0)
-        throw std::invalid_argument("Invalid runtime memory or timeout limits");
+        sCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max())
+        throw std::invalid_argument("Invalid sCfg.srbCapacityBytes");
+    if (sCfg.connTimeOutS <= 0)
+        throw std::invalid_argument("sCfg.connTimeOutS must be positive");
+    if (sCfg.uploadRetryIntervalS < 0)
+        throw std::invalid_argument("sCfg.uploadRetryIntervalS must not be negative");
+    if (sCfg.emergencyRetryIntervalS <= 0)
+        throw std::invalid_argument("sCfg.emergencyRetryIntervalS must be positive");
     if (sCfg.savePath.empty())
         throw std::invalid_argument("savePath must not be empty");
     if (saveTarget == SaveTargetEnum::Backblaze) {
@@ -165,7 +170,7 @@ void DataSinkCfg::validate() {
             p.backblazeSecretAccessKey->empty() || !p.backblazeEndpointUrl || p.backblazeEndpointUrl->empty() ||
             !p.backblazeBucketName || p.backblazeBucketName->empty())
             throw std::invalid_argument(
-                "Missing Backblaze configuration; supply credentials through envFile or environment variables"
+                "Missing Backblaze configuration; supply credentials through blobConnParamsEnv or environment variables"
             );
         auto &endpoint = *blobConnParams->backblazeEndpointUrl;
         if (endpoint.starts_with("s3.") &&
@@ -244,41 +249,55 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     }
     if (!found)
         throw std::invalid_argument("Unknown saveTarget");
-    simdjson::dom::element runtime;
-    if (!document["runtime"].get(runtime)) {
-        for (const auto key : {"slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"}) {
-            simdjson::dom::element obsolete;
-            if (!runtime[key].get(obsolete))
-                throw std::invalid_argument(std::string("Removed runtime setting: ") + key + "; use srbCapacityBytes");
-        }
-        auto &r = cfg.sCfg;
-        readString(runtime, "savePath", r.savePath);
-        readBool(runtime, "showLogo", r.showLogo);
-        readInt(runtime, "srbCapacityBytes", r.srbCapacityBytes);
-        readInt(runtime, "connectTimeoutSeconds", r.connTimeOutS);
-        readInt(runtime, "retryDelaySeconds", r.uploadRetryIntervalS);
-        readInt(runtime, "retryIntervalSeconds", r.emergencyRetryIntervalS);
-        readInt(runtime, "downstreamCpu", r.downstreamCpu);
-        readBool(runtime, "snapshots", r.snapshots);
-        readString(runtime, "caFile", r.caFile);
-        simdjson::dom::element cpus;
-        if (!runtime["ingressCpus"].get(cpus)) {
-            std::size_t i = 0;
-            for (auto cpu : cpus.get_array()) {
-                auto number = std::int64_t(cpu.get_int64());
-                if (i >= r.cliCpus.size() || number < 0 || number > 65535)
-                    throw std::invalid_argument("Invalid ingress CPU");
-                r.cliCpus[i++] = static_cast<int>(number);
-            }
-            if (i != r.cliCpus.size())
-                throw std::invalid_argument("ingressCpus must contain six entries");
-        }
+    simdjson::dom::element sCfg;
+    if (document["sCfg"].get(sCfg) == simdjson::NO_SUCH_FIELD)
+        throw std::invalid_argument("Missing sCfg configuration");
+    for (const auto key :
+         {"srbCapacityBytes",
+          "connTimeOutS",
+          "uploadRetryIntervalS",
+          "emergencyRetryIntervalS",
+          "downstreamCpu",
+          "ingressCpus"}) {
+        simdjson::dom::element value;
+        if (sCfg[key].get(value) == simdjson::NO_SUCH_FIELD)
+            throw std::invalid_argument(std::string("Missing sCfg.") + key);
     }
-    std::string envFile;
-    readString(document, "envFile", envFile);
-    if (!envFile.empty()) {
+    for (const auto key : {"slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"}) {
+        simdjson::dom::element obsolete;
+        if (!sCfg[key].get(obsolete))
+            throw std::invalid_argument(std::string("Removed sCfg setting: ") + key + "; use srbCapacityBytes");
+    }
+    auto &r = cfg.sCfg;
+    readString(sCfg, "savePath", r.savePath);
+    readBool(sCfg, "showLogo", r.showLogo);
+    readInt(sCfg, "srbCapacityBytes", r.srbCapacityBytes);
+    readInt(sCfg, "connTimeOutS", r.connTimeOutS);
+    readInt(sCfg, "uploadRetryIntervalS", r.uploadRetryIntervalS);
+    readInt(sCfg, "emergencyRetryIntervalS", r.emergencyRetryIntervalS);
+    readInt(sCfg, "downstreamCpu", r.downstreamCpu);
+    readBool(sCfg, "snapshots", r.snapshots);
+    readString(sCfg, "caFile", r.caFile);
+    simdjson::dom::element cpus;
+    if (!sCfg["ingressCpus"].get(cpus)) {
+        std::size_t i = 0;
+        for (auto cpu : cpus.get_array()) {
+            auto number = std::int64_t(cpu.get_int64());
+            if (i >= r.cliCpus.size() || number < 0 || number > 65535)
+                throw std::invalid_argument("Invalid ingress CPU");
+            r.cliCpus[i++] = static_cast<int>(number);
+        }
+        if (i != r.cliCpus.size())
+            throw std::invalid_argument("ingressCpus must contain six entries");
+    }
+    std::string blobConnParamsEnv;
+    readString(document, "blobConnParamsEnv", blobConnParamsEnv);
+    if (!blobConnParamsEnv.empty()) {
         cfg.blobConnParams.emplace();
-        loadEnvFile(std::filesystem::path(path).parent_path() / std::filesystem::path(envFile), *cfg.blobConnParams);
+        loadEnvFile(
+            std::filesystem::path(path).parent_path() / std::filesystem::path(blobConnParamsEnv),
+            *cfg.blobConnParams
+        );
     }
     simdjson::dom::element blob;
     if (!document["blobConnParams"].get(blob)) {

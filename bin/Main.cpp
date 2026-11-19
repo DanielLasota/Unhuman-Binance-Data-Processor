@@ -4,9 +4,15 @@
 #include <iostream>
 #include <thread>
 
+
 volatile std::sig_atomic_t stopRequested = 0;
 
-int main() {
+int main(const int argc, char *argv[]) {
+    if (argc != 2) {
+        std::cout << "Usage: " << argv[0] << " <config.json>\n";
+        return 1;
+    }
+
     std::signal(SIGINT, [](int) {
         stopRequested = 1;
     });
@@ -14,10 +20,8 @@ int main() {
         stopRequested = 1;
     });
 
-    try {
-        const auto cfg = DataSinkCfg::fromFile(
-            "C:/Users/daniel/CLionProjects/Unhuman-Binance-Data-Processor/bin/Config.example.json"
-        );
+    try { // TODO: check whether we can do wo it
+        const auto cfg = DataSinkCfg::fromFile(argv[1]);
         BinanceDataSink ds(cfg);
         ds.run();
 

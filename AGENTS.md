@@ -63,9 +63,12 @@ Do not modify the Python project as part of porting unless explicitly asked.
 
 - Shared CLion application and benchmark run configurations select Release. The application runs from bin/. Keep Debug available for deliberate debugging and test runs; All CTest uses its own selected profile.
 
-- Preserve the user's current Windows startup: bin/Main.cpp loads bin/Config.example.json through its existing absolute path. Backblaze credentials come from the configured envFile or process environment, never from source code. Windows uses the configured CPU mapping or sCfg defaults. The earlier hardcoded Linux configuration is historical; any future c8ine.xlarge deployment must explicitly select downstream CPU 0 and receive CPU 1 on different physical cores (CPU 2 shares core 0 and CPU 3 shares core 1).
+- bin/Main.cpp requires exactly one JSON configuration path argument on Windows and Linux; missing or extra arguments print usage and return 1. The shared CLion Release configuration runs from bin/ with winCfg.json as its argument. Backblaze credentials come from the configured blobConnParamsEnv or process environment, never from source code. CPU mappings must be supplied in JSON; sCfg contains no platform-specific mapping. Windows uses bin/winCfg.json and Linux uses bin/LinuxCfg.json. The earlier hardcoded Linux configuration is historical; any future c8ine.xlarge deployment must explicitly select downstream CPU 0 and receive CPU 1 on different physical cores (CPU 2 shares core 0 and CPU 3 shares core 1).
 
 - Keep pairs and streamTypes together inside each InstrumentMatrix market (spot, usdMFutures, coinMFutures), including Main.cpp initializers. Omitted streamTypes select Depth and Trade; an explicitly empty list disables the market. Legacy JSON pair arrays still select both streams.
+
+- The JSON runtime settings section is named `sCfg` (case-sensitive), mapping to C++ `cfg.sCfg`. Keep the loader, configuration output and current documentation consistent with this key; do not restore the former JSON `runtime` key without a new instruction.
+- JSON requires sCfg.srbCapacityBytes, sCfg.connTimeOutS, sCfg.uploadRetryIntervalS, sCfg.emergencyRetryIntervalS, sCfg.downstreamCpu and six sCfg.ingressCpus entries. Preserve these field spellings in the loader and printed configuration. Memory/timeouts have no application defaults; zero-initialize storage for safety and require explicit values. Programmatic callers must initialize their own settings.
 
 ## After making changes
 

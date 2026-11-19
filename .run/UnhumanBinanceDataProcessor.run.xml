@@ -2,6 +2,7 @@
     <configuration default="false" name="UnhumanBinanceDataProcessor" type="CMakeRunConfiguration"
                    factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false"
                    EMULATE_TERMINAL="true" WORKING_DIR="file://$PROJECT_DIR$/bin" PASS_PARENT_ENVS_2="true"
+                   PROGRAM_PARAMS="winCfg.json"
                    PROJECT_NAME="UnhumanBinanceDataProcessor" TARGET_NAME="UnhumanBinanceDataProcessor"
                    CONFIG_NAME="Release" RUN_TARGET_PROJECT_NAME="UnhumanBinanceDataProcessor"
                    RUN_TARGET_NAME="UnhumanBinanceDataProcessor">
