@@ -119,6 +119,12 @@ class ClientBenchmark {
             auto capacity = std::bit_ceil(expectedBytes);
             SRB ring(capacity);
             sCfg sCfg;
+            sCfg.srbCapacityBytes = 16 * 1024 * 1024;
+            sCfg.connTimeOutS = 15;
+            sCfg.uploadRetryIntervalS = 5;
+            sCfg.emergencyRetryIntervalS = 3600;
+            sCfg.downstreamCpu = 10;
+            sCfg.cliCpus = {14, 0, 12, 6, 2, 4};
             Socket listener(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
             sockaddr_in address{};
             address.sin_family = AF_INET;

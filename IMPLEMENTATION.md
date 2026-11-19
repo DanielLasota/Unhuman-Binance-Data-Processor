@@ -1,8 +1,20 @@
 # Architecture v0.2 implementation
 
+## Required memory and timeout settings - 2026-11-19
+
+The loader requires sCfg.srbCapacityBytes, sCfg.connTimeOutS, sCfg.uploadRetryIntervalS, sCfg.emergencyRetryIntervalS and the existing CPU fields. JSON timeout names now match C++ names. Missing fields identify the key; invalid capacity or timeout values identify the failing setting. Storage is zero-initialized for safety without restoring defaults removed by the user. ClientBenchmark sets its own previous values explicitly. The user's current Windows and Linux JSON contents are preserved. This supersedes earlier default-setting descriptions below.
+
+## Explicit CPU configuration - 2026-11-19
+
+The selected JSON must include sCfg.downstreamCpu and six sCfg.ingressCpus values. Missing fields fail loading before worker startup. winCfg.json contains the existing Windows mapping (downstream 10, clients 14/0/12/6/2/4); LinuxCfg.json uses downstream 0 and client CPU 1 for every stream. Main still loads the filename supplied as an argument, and CLion supplies winCfg.json. C++ CPU fields use zero initialization solely for memory safety; no platform mapping is embedded in sCfg. Programmatic callers must assign the intended mapping. ClientBenchmark supplies its previous mapping explicitly. These settings supersede historical defaults below.
+
+## Configuration path argument - 2026-11-19
+
+Main.cpp requires one JSON path argument and loads it through DataSinkCfg::fromFile(argv[1]). Missing or extra arguments print usage and return 1. The shared CLion Release configuration passes winCfg.json from bin/. Configuration values, blobConnParamsEnv loading, CPU defaults and signal-driven shutdown are unchanged. This supersedes historical startup descriptions below.
+
 ## Windows snapshot verification - 2026-11-19
 
-Current Main.cpp loads the user's Config.example.json through its absolute Windows path, superseding the historical hardcoded configurations below. The active selection enables snapshots every 180 seconds for Spot and USD-M BTCUSDT/ETHUSDT; COIN-M remains Trade-only. Credentials are loaded through the existing envFile/environment mechanism. The Release application runs from bin/.
+Current Main.cpp loads the user's Config.example.json through its absolute Windows path, superseding the historical hardcoded configurations below. The active selection enables snapshots every 180 seconds for Spot and USD-M BTCUSDT/ETHUSDT; COIN-M remains Trade-only. Credentials are loaded through the existing blobConnParamsEnv/environment mechanism. The Release application runs from bin/.
 
 Configuration validation normalizes pairs to lowercase. Unlike the unchanged Python URL factory, the C++ snapshot URL factory now uppercases a local symbol copy because Spot REST rejects lowercase symbols. WebSocket URLs and stored configuration remain unchanged. Snapshot _rq/_rc remain epoch milliseconds and ZIPs retain the Python basename and a single JSON object. The snapshot interval begins after the previous cycle's sequential downloads and writes; the initial cycle waits one interval, with the existing midnight adjustment. HTTP errors skip the affected pair; an unrecoverable filesystem error stops the sink. Upload retries may delay shutdown before a ZIP reaches the emergency spool.
 
@@ -18,7 +30,7 @@ Per-market JSON objects contain pairs and streamTypes (Depth/Trade). Omitted mar
 
 The original baseline is FIXED-7 from [DECISIONS.md](binance_architecture_v0_2/DECISIONS.md), with the user's explicit Python compatibility instructions taking precedence. The 2026-10-28 user-approved byte-ring redesign supersedes its slab/batch/recycle transport. The 2026-10-31 simplification replaces transport control records and connection counters with a msg/ts/cid API and boolean flags. The 2026-11-01 simplification removes collector acknowledgements and reconnect/reset flags. Its subsequent revision replaces QueueFlags with direct mutex-protected mode changes and a queue-owned atomic completion flag. The subsequent QueuePool revision follows the current Python checkout for queue ownership, while the user restricts this repository to saving and removes listener support. The supplied architecture bundle is unchanged. Python source remains read-only.
 
-`RuntimeCfg` owns `savePath` and `showLogo`; C++ callers use `cfg.runtimeCfg.savePath` and `cfg.runtimeCfg.showLogo`. JSON places both keys under `runtime`, and prettyPrint groups them there. Defaults remain `../dump/` and true. Top-level JSON keys are no longer read; relative paths still resolve against the working directory.
+`sCfg` owns `savePath` and `showLogo`; C++ callers use `cfg.sCfg.savePath` and `cfg.sCfg.showLogo`. JSON places both keys under `sCfg`, and prettyPrint groups them there. Defaults remain `../dump/` and true. Top-level JSON keys are no longer read; relative paths still resolve against the working directory.
 
 ## Runtime simplification - 2026-11-07
 
@@ -59,7 +71,7 @@ The next interval starts after the writes complete, matching Python flush schedu
 
 The constructor allocates all ring bytes. `Client::putNowait` delegates directly to `SharedRingBuffer::putNowait`; the successful path checks capacity, copies metadata/payload, and publishes the write index. It performs no allocation, JSON parsing, clock call, logging, I/O, mutex or wait. Crossing the end splits a copy into two pieces. Publication and reclamation of byte space use release/acquire atomics, statically required to be lock-free. `getNowait(msg, ts, cid)` copies into the consumer-owned string before releasing ring space. The collector reuses one string, which grows as needed. Empty reads and failed writes leave the queue unchanged. `close()` is producer-only, after the last write; writing after close is outside the endpoint contract. Shutdown observes producer completion before its final empty check.
 
-There are no batches, slabs, descriptor queues, recycle queues, free lists or separate SpscRingBuffer implementation. The SRB only transports records. Default `runtime.srbCapacityBytes` is 16 MiB per lane (96 MiB allocated for all six, even when fewer markets are configured), with the existing 4 MiB maximum message size. Capacity must fit the maximum message plus `SharedRingBuffer::metaSize` (13 bytes). The removed `slabCount`, `slabBytes`, `largeSlabCount`, `batchSize` and `drainBytes` JSON settings fail explicitly; replace them with `srbCapacityBytes`.
+There are no batches, slabs, descriptor queues, recycle queues, free lists or separate SpscRingBuffer implementation. The SRB only transports records. Default `sCfg.srbCapacityBytes` is 16 MiB per lane (96 MiB allocated for all six, even when fewer markets are configured), with the existing 4 MiB maximum message size. Capacity must fit the maximum message plus `SharedRingBuffer::metaSize` (13 bytes). The removed `slabCount`, `slabBytes`, `largeSlabCount`, `batchSize` and `drainBytes` JSON settings fail explicitly; replace them with `srbCapacityBytes`.
 
 The collector busy-polls, taking at most one record per lane per pass. It validates stream metadata, calls TQ/DDQ `put`, then immediately drains `getNowait` into its own `std::deque`. It has no connection-control state or flag access at runtime. Each archive record owns its pair and final JSON string. The existing timestamp conversion remains Spot microseconds / Futures milliseconds, rounded from the receive timestamp of the chunk completing the WebSocket message. Archive-deque admission does not imply durable/cloud-committed storage. The sink has no status API or receive/byte/accepted/overrun counters; buffer exhaustion still propagates as a fatal error.
 
@@ -105,7 +117,7 @@ Stream archives and snapshots are standalone ZIPs. A successful upload response 
 
 Backblaze uploads use SigV4. Objects up to 8 MiB use PUT; larger objects use sequential multipart with at most 10,000 parts. Memory uploads pass views of the completed ZIP; recovery file uploads use one 8 MiB read buffer. Both share the same multipart logic. Completion response bodies are checked even on HTTP 200. Failures attempt multipart abort; an outage can also prevent cleanup of remote parts.
 
-DataWriter makes five primary upload attempts with `retryDelaySeconds` between failures, then saves the completed ZIP for EmergencySender. EmergencySender waits `retryIntervalSeconds` (default one hour) before each directory pass, including after restart, matching Python's schedule. Each recovery object also has five attempts, remains on disk on failure, and is retried in a later pass. Shutdown interrupts the emergency wait without a final upload pass. Orphan `.part` files require inspection. Reupload after an uncertain response uses the same object name/content.
+DataWriter makes five primary upload attempts with `uploadRetryIntervalS` between failures, then saves the completed ZIP for EmergencySender. EmergencySender waits `emergencyRetryIntervalS` (one hour in the supplied JSON) before each directory pass, including after restart, matching Python's schedule. Each recovery object also has five attempts, remains on disk on failure, and is retried in a later pass. Shutdown interrupts the emergency wait without a final upload pass. Orphan `.part` files require inspection. Reupload after an uncertain response uses the same object name/content.
 
 ## Transport, clocks and deployment
 
@@ -119,21 +131,21 @@ SCALE-OUT, kernel timestamp provenance and DPDK/AF_XDP/io_uring bypass remain th
 
 ## Running
 
-Run the application without arguments from `bin/`, or use the shared CLion run configuration:
+Run the application with its configuration path from `bin/`, or use the shared CLion run configuration:
 
 ```powershell
-../build/cli/Release/UnhumanBinanceDataProcessor.exe
+../build/cli/Release/UnhumanBinanceDataProcessor.exe winCfg.json
 ```
 
-`Main.cpp` constructs its configuration directly: Spot/USD-M BTCUSDT and ETHUSDT Depth/Trade, COIN-M BTCUSD_PERP Trade, Backblaze output every 60 seconds, WebSocket rotation every 1800 seconds and snapshots disabled. Windows retains downstream CPU 10 and client CPUs 14, 0, 12, 6, 2, 4. Linux uses downstream CPU 0 and receive CPU 1 for all streams, matching the supplied c8ine.xlarge topology. Relative output paths resolve against the working directory; run from `bin/` so `../dump/` resolves to the project `dump/` directory. `Config.example.json` remains a loader example and is not read by main.
+`Main.cpp` loads the JSON path supplied as its only argument. Relative configuration and output paths resolve against the working directory; run from `bin/` so `../dump/` resolves to the project `dump/` directory. Instruments, timing, output and CPU assignments come from the selected configuration and existing defaults. Paths containing spaces must be quoted.
 
-The main thread sleeps while the sink runs, with no time limit. The current entry point handles SIGINT/SIGTERM by leaving the wait loop and calling `stop()` to join workers and propagate failures. Exceptions print their message and return a nonzero exit code. Forced process termination cannot perform that shutdown. There are no CLI options. Configuration uses camelCase; `runtime` exposes SRB capacity, timeouts, CPU mapping, snapshots and CA settings. Stream and snapshot URLs always come from URLFactory.
+The main thread sleeps while the sink runs, with no time limit. The current entry point handles SIGINT/SIGTERM by leaving the wait loop and calling `stop()` to join workers and propagate failures. Exceptions print their message and return a nonzero exit code. Forced process termination cannot perform that shutdown. Configuration uses camelCase; `sCfg` exposes SRB capacity, timeouts, CPU mapping, snapshots and CA settings. Stream and snapshot URLs always come from URLFactory.
 
 Console output uses direct std::cout without logger wrappers, continuity files or an output mutex. Logo output respects showLogo; the effective configuration omits blob parameters. Successful WebSocket switching is printed after TQ/DDQ publishes didWsSwitch and the old client closes.
 
-The application reads Backblaze settings from process variables `BACKBLAZE_ACCESS_KEY_ID`, `BACKBLAZE_SECRET_ACCESS_KEY`, `BACKBLAZE_ENDPOINT_URL` and `BACKBLAZE_BUCKET_NAME`; it does not load an env file. Missing required values fail validation. For separate callers of the JSON loader, `saveTarget: backblaze` selects cloud output and the optional `envFile` selects a file containing these assignments. Absolute paths are supported; relative paths resolve against the JSON configuration directory, independently of the working directory.
+The application reads Backblaze settings from the configured blobConnParamsEnv or process variables `BACKBLAZE_ACCESS_KEY_ID`, `BACKBLAZE_SECRET_ACCESS_KEY`, `BACKBLAZE_ENDPOINT_URL` and `BACKBLAZE_BUCKET_NAME`. Missing required values fail validation. JSON `saveTarget: backblaze` selects cloud output and the optional `blobConnParamsEnv` selects a file containing these assignments. Absolute blobConnParamsEnv paths are supported; relative paths resolve against the JSON configuration directory, independently of the working directory.
 
-`fromFile` reads the selected file once, directly into `BlobConnParams`, without modifying process environment variables. Explicit nonempty endpoint/bucket values in JSON `blobConnParams` override the file; file assignments override process variables, which fill only missing fields during Backblaze validation. Empty file values do not fall back to process variables and fail Backblaze validation. An absent or empty `envFile` preserves environment-only loading. A specified unreadable or malformed file fails configuration loading even for local output. Neither file contents nor credentials appear in configuration logs or parser errors.
+`fromFile` reads the selected file once, directly into `BlobConnParams`, without modifying process environment variables. Explicit nonempty endpoint/bucket values in JSON `blobConnParams` override the file; file assignments override process variables, which fill only missing fields during Backblaze validation. Empty file values do not fall back to process variables and fail Backblaze validation. An absent or empty `blobConnParamsEnv` preserves environment-only loading. A specified unreadable or malformed file fails configuration loading even for local output. Neither file contents nor credentials appear in configuration logs or parser errors.
 
 The dependency-free file reader supports UTF-8 with an optional BOM, LF/CRLF, blank lines, comments, optional `export`, whitespace around `=`, single/double quoted literal values and trailing comments. An unquoted `#` starts a comment only at the beginning of a value or after whitespace. Duplicate assignments use the last value; unrelated assignments are ignored. Multiline values, quote escaping, interpolation and shell execution are not supported. Bare `s3.<region>.backblazeb2.com` endpoints gain `https://` during Backblaze validation; the S3 client's existing endpoint validation still applies.
 

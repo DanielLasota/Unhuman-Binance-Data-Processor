@@ -34,11 +34,17 @@
     "snapshotIntervalSeconds": 180,
     "wsLifetimeSeconds": 1800
   },
-  "envFile": "C:/Users/daniel/Documents/env/binance1-test.env",
+  "blobConnParamsEnv": "C:/Users/daniel/Documents/env/binance1-test.env",
   "saveTarget": "backblaze",
-  "runtime": {
+  "sCfg": {
     "savePath": "../dump/",
     "showLogo": true,
-    "snapshots": true
+    "snapshots": true,
+    "srbCapacityBytes": 16777216,
+    "connTimeOutS": 15,
+    "uploadRetryIntervalS": 5,
+    "emergencyRetryIntervalS": 3600,
+    "downstreamCpu": 10,
+    "ingressCpus": [14, 0, 12, 6, 2, 4]
   }
 }

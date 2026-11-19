@@ -13,7 +13,7 @@
 struct DataSinkCfg {
         InstrumentMatrix instruments{};
         TimeCfg time{};
-        SaveTargetEnum saveTarget = SaveTargetEnum::Json;
+        SaveTargetEnum saveTarget{};
         std::optional<BlobConnParams> blobConnParams{};
         sCfg sCfg{};
 
