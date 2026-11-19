@@ -16,6 +16,7 @@ struct DataSinkCfg {
         SaveTargetEnum saveTarget{};
         std::optional<BlobConnParams> blobConnParams{};
         sCfg sCfg{};
+        std::string sourcePath{};
 
         void validate();
         [[nodiscard]] std::string prettyPrint() const;

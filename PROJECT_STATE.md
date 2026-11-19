@@ -1,5 +1,11 @@
 # Project state
 
+## Configuration source path - 2026-11-19
+
+Added one sourcePath string to DataSinkCfg. fromFile records and opens the absolute path and uses its parent directory for relative credential-file paths. prettyPrint displays the escaped sourcePath first, or null when empty for programmatic configurations. No JSON setting, helper or dependency was added. Read the Python configuration reference without modifying it; updated MAP.md and AGENTS.md.
+
+Validation: Intel Debug and Release builds and all 25 selected offline CTest entries per profile passed (benchmarks excluded). The existing loader/credential-file harness passed in both profiles after supplying explicit time values in its outdated local fixture. Relative and absolute configuration paths containing spaces produced identical output with the expected escaped absolute sourcePath in both profiles. clang-format and git diff --check passed. Build and harness evidence: build/CompiledConfigCheck.log and the latest successful build/ScfgCheck.log entries. No application workers or network requests were started; Linux was not built or run.
+
 ## DataSinkCfg simplification - 2026-11-19
 
 Simplified `validate` and `fromFile` without adding types, helpers or dependencies. Validation caches the active markets and replaces two character-processing lambdas with one direct loop. The loader removes temporary elements used only to inspect field presence, the save-target search flag/loop, unnecessary string construction and the optional wrapper around required ingress CPUs. `fromFile` shrank from 134 to 124 lines. Corrected omitted `streamTypes` handling to retain both default streams, as required by the existing configuration contract. Preserved concurrent `prettyPrint` edits and the preceding BlobConnParams extraction; the Python reference was read without modification.
