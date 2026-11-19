@@ -15,7 +15,9 @@
 std::string DataSinkCfg::prettyPrint() const {
     std::ostringstream output;
     output.imbue(std::locale::classic());
-    output << std::boolalpha << "DataSinkCfg(\n    instruments=InstrumentMatrix(\n";
+    output << std::boolalpha << "DataSinkCfg(\n"
+           << "    sourcePath=" << (sourcePath.empty() ? "null" : jsonQuote(sourcePath)) << ",\n"
+           << "    instruments=InstrumentMatrix(\n";
 
     const auto writePairs = [&](std::string_view name, const InstrumentMatrix::MarketInstruments &market) {
         const auto &pairs = market.pairs;
@@ -109,9 +111,10 @@ void DataSinkCfg::validate() {
 }
 
 DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
-    simdjson::dom::parser parser;
-    auto document = parser.load(path).value();
     DataSinkCfg cfg;
+    cfg.sourcePath = std::filesystem::absolute(path).string();
+    simdjson::dom::parser parser;
+    auto document = parser.load(cfg.sourcePath).value();
     auto readString = [](simdjson::dom::element object, const char *key, std::string &value) {
         auto item = object[key];
         if (item.error() != simdjson::NO_SUCH_FIELD)
@@ -213,7 +216,7 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     if (!blobConnParamsEnv.empty()) {
         cfg.blobConnParams.emplace();
         cfg.blobConnParams->loadEnvFile(
-            std::filesystem::path(path).parent_path() / std::filesystem::path(blobConnParamsEnv)
+            std::filesystem::path(cfg.sourcePath).parent_path() / std::filesystem::path(blobConnParamsEnv)
         );
     }
     simdjson::dom::element blob;

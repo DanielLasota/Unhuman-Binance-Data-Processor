@@ -69,6 +69,7 @@ Do not modify the Python project as part of porting unless explicitly asked.
 
 - Keep credential-file parsing and process-environment loading in BlobConnParams. DataSinkCfg resolves the credential-file path relative to the JSON configuration and calls loadEnvFile; preserve JSON endpoint/bucket overrides, file values and environment fallback without adding loader types.
 
+- DataSinkCfg stores the absolute configuration file path in sourcePath during fromFile and displays it in prettyPrint (null when empty for programmatic configurations). Keep sourcePath as metadata, not a JSON setting.
 - The JSON runtime settings section is named `sCfg` (case-sensitive), mapping to C++ `cfg.sCfg`. Keep the loader, configuration output and current documentation consistent with this key; do not restore the former JSON `runtime` key without a new instruction.
 - JSON requires sCfg.srbCapacityBytes, sCfg.connTimeOutS, sCfg.uploadRetryIntervalS, sCfg.emergencyRetryIntervalS, sCfg.downstreamCpu and six sCfg.ingressCpus entries. Preserve these field spellings in the loader and printed configuration. Memory/timeouts have no application defaults; zero-initialize storage for safety and require explicit values. Programmatic callers must initialize their own settings.
 

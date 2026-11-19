@@ -6,6 +6,8 @@
 
 ## Configuration display - 2026-11-19
 
+`DataSinkCfg::sourcePath` records the absolute JSON path at load time. `fromFile` uses it for parsing and resolving relative credential-file paths; `prettyPrint` displays it first with JSON string escaping, or `null` for an empty path in programmatic configurations. It is metadata, not a JSON setting.
+
 `DataSinkCfg::prettyPrint` formats the existing nested market objects directly, borrows their streamTypes vectors and uses standard array formatting for ingressCpus. It retains the same output layout, field names, JSON string escaping and omission of blob credentials, with no new formatter types or helper functions.
 
 ## Blob connection parameter loading - 2026-11-19
