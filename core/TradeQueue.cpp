@@ -34,10 +34,9 @@ std::string TradeQueue::SwitchingWsStrategy::getMsgSigns(std::string_view msg) {
     return "\"s\":\"" + match[1].str() + "\",\"t\":" + match[2].str();
 }
 
-TradeQueue::TradeQueue(Market market, int pairsN, std::queue<std::string> *globalQueue):
-    srb(globalQueue),
+TradeQueue::TradeQueue(Market market, int pairsN):
     pairsAmount(pairsN),
-    marketValue(market),
+    market(market),
     strategy(std::make_shared<ContinuousListeningStrategy>(*this)) {
     const std::lock_guard lock(instancesMutex);
     if (instances.size() >= 3) {
@@ -84,4 +83,27 @@ std::string TradeQueue::get() {
 }
 std::string TradeQueue::getNowait() {
     return get();
+}
+
+Market TradeQueue::getMarket() const {
+    return market;
+}
+
+bool TradeQueue::empty() const {
+    const std::lock_guard lock(mutex);
+    return queue.empty();
+}
+
+std::size_t TradeQueue::qsize() const {
+    const std::lock_guard lock(mutex);
+    return queue.size();
+}
+
+void TradeQueue::clear() {
+    const std::lock_guard lock(mutex);
+    queue.clear();
+}
+
+void TradeQueue::close() {
+    clear();
 }

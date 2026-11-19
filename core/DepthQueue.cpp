@@ -7,22 +7,14 @@
 #include <stdexcept>
 
 
-void DepthQueue::ContinuousListeningStrategy::put(
-    const std::string_view msg,
-    const std::uint64_t ts,
-    const bool cid
-) {
+void DepthQueue::ContinuousListeningStrategy::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
     if (cid != context.acceptedCid)
         return;
 
     context.queue.push_back({std::string(msg), ts});
 }
 
-void DepthQueue::SwitchingWsStrategy::put(
-    const std::string_view msg,
-    const std::uint64_t ts,
-    const bool cid
-) {
+void DepthQueue::SwitchingWsStrategy::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
     if (cid == context.acceptedCid)
         context.queue.push_back({std::string(msg), ts});
     appendMsgToCompareStruct(cid, context.pairsAmount, msg);
@@ -96,10 +88,9 @@ void DepthQueue::SwitchingWsStrategy::updatePairsAmount(int val) {
     }
 }
 
-DepthQueue::DepthQueue(const Market market, const int pairsN, std::queue<std::string> *globalQueue):
-    srb(globalQueue),
+DepthQueue::DepthQueue(const Market market, const int pairsN):
     pairsAmount(pairsN),
-    marketValue(market),
+    market(market),
     strategy(std::make_shared<ContinuousListeningStrategy>(*this)) {
     if (pairsN < 0)
         throw std::invalid_argument("Negative deque length");
@@ -159,4 +150,23 @@ std::string DepthQueue::get() {
 
 std::string DepthQueue::getNowait() {
     return get();
+}
+
+Market DepthQueue::getMarket() const {
+    return market;
+}
+
+bool DepthQueue::empty() const {
+    const std::lock_guard lock(mutex);
+    return queue.empty();
+}
+
+std::size_t DepthQueue::qsize() const {
+    const std::lock_guard lock(mutex);
+    return queue.size();
+}
+
+void DepthQueue::close() {
+    const std::lock_guard lock(mutex);
+    queue.clear();
 }

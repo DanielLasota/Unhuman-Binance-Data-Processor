@@ -8,7 +8,6 @@
 #include <deque>
 #include <map>
 #include <memory>
-#include <queue>
 #include <string>
 
 
@@ -50,47 +49,36 @@ class DepthQueue {
                 std::map<bool, int> maxLengths;
         };
 
+        std::deque<QMsg> queue;
+        bool acceptedCid = false;
+        bool notAcceptedCid = true;
+        int pairsAmount;
+        std::atomic<bool> didWsSwitch{false};
+
+        DepthQueue(Market market, int pairsN);
+        ~DepthQueue();
+        DepthQueue(const DepthQueue &) = delete;
+        DepthQueue &operator=(const DepthQueue &) = delete;
         static int getInstanceCount();
         static void clearInstances();
-        [[nodiscard]] Market market() const {
-            return marketValue;
-        }
+
+        Market getMarket() const;
         void updatePairsN(int n) const;
         void setContinuousListeningMode();
         void setSwitchingWsMode();
         void put(std::string_view msg, std::uint64_t ts, bool cid);
         std::string get();
         std::string getNowait();
-        [[nodiscard]] bool empty() const {
-            const std::lock_guard lock(mutex);
-            return queue.empty();
-        }
-        [[nodiscard]] std::size_t qsize() const {
-            const std::lock_guard lock(mutex);
-            return queue.size();
-        }
-        void close() {
-            const std::lock_guard lock(mutex);
-            queue.clear();
-        }
-
-        std::deque<QMsg> queue;
-        std::queue<std::string> *srb;
-        bool acceptedCid = false;
-        bool notAcceptedCid = true;
-        int pairsAmount;
-        std::atomic<bool> didWsSwitch{false};
-
-        DepthQueue(Market market, int pairsN, std::queue<std::string> *globalQueue = nullptr);
-        ~DepthQueue();
-        DepthQueue(const DepthQueue &) = delete;
-        DepthQueue &operator=(const DepthQueue &) = delete;
+        bool empty() const;
+        std::size_t qsize() const;
+        void close();
 
     private:
-        mutable std::mutex mutex;
         friend class TestDifferenceDepthQueue;
-        inline static std::mutex instancesMutex;
+
         inline static std::set<const DepthQueue *> instances;
-        Market marketValue;
+        mutable std::mutex mutex;
+        inline static std::mutex instancesMutex;
+        Market market;
         std::shared_ptr<QueueStrategy> strategy;
 };

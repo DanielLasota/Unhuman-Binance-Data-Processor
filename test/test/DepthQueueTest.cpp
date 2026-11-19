@@ -1023,16 +1023,8 @@ class TestDifferenceDepthQueue {
             DepthQueue::clearInstances();
         }
 
-        static void test_given_global_queue_when_initializing_difference_depth_queue_then_srb_is_set_to_global_queue() {
-            auto globalQueue = std::queue<std::string>{};
-            auto ddq = DepthQueue(Market::Spot, 3, &globalQueue);
-            assert((ddq.srb == &globalQueue));
-            DepthQueue::clearInstances();
-        }
-
         static void test_given_msg_and_global_queue_when_put_msg_then_msg_is_added_to_local_queue() {
-            auto globalQueue = std::queue<std::string>{};
-            auto differenceDepthQueue = DepthQueue(Market::Spot, 3, &globalQueue);
+            auto differenceDepthQueue = DepthQueue(Market::Spot, 3);
             auto clientId = false;
             differenceDepthQueue.acceptedCid = clientId;
             std::string message = "\n"
@@ -1053,7 +1045,6 @@ class TestDifferenceDepthQueue {
             auto ts = 1234567890;
             differenceDepthQueue.put(formattedMessage, ts, clientId);
             assert((!differenceDepthQueue.empty()));
-            assert((globalQueue.empty()));
             auto queuedMessage = differenceDepthQueue.getNowait();
             assert((queuedMessage == addFieldToJsonMsg(formattedMessage, "_E", ts)));
             DepthQueue::clearInstances();
@@ -1061,8 +1052,7 @@ class TestDifferenceDepthQueue {
 
         static void
         test_given_messages_and_global_queue_when_using_queue_operations_then_operations_reflect_local_queue_state() {
-            auto globalQueue = std::queue<std::string>{};
-            auto differenceDepthQueue = DepthQueue(Market::Spot, 3, &globalQueue);
+            auto differenceDepthQueue = DepthQueue(Market::Spot, 3);
             auto streamListenerId = false;
             differenceDepthQueue.acceptedCid = streamListenerId;
             std::string msg = "\n"
@@ -1092,8 +1082,7 @@ class TestDifferenceDepthQueue {
         }
 
         static void test_given_empty_local_queue_when_checking_queue_then_empty_and_get_nowait_raises_exception() {
-            auto globalQueue = std::queue<std::string>{};
-            auto differenceDepthQueue = DepthQueue(Market::Spot, 3, &globalQueue);
+            auto differenceDepthQueue = DepthQueue(Market::Spot, 3);
             assert((differenceDepthQueue.empty()));
             {
                 bool thrown = false;
@@ -1334,23 +1323,20 @@ class TestDifferenceDepthQueue {
                      DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage2)
                  }}
             };
+            assert((
+                dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows == expectedComparisonStruct
+            ));
             assert(
-                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows ==
-                 expectedComparisonStruct)
-            );
-            assert((dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
-                        .twoLastThrows.contains(oldClientId)));
-            assert((dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
-                        .twoLastThrows.contains(newClientId)));
-            assert(
-                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
-                     .twoLastThrows[oldClientId]
-                     .size() == 3)
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows.contains(oldClientId))
             );
             assert(
-                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
-                     .twoLastThrows[newClientId]
-                     .size() == 2)
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows.contains(newClientId))
+            );
+            assert(
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows[oldClientId].size() == 3)
+            );
+            assert(
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows[newClientId].size() == 2)
             );
             ddq.close();
             DepthQueue::clearInstances();
@@ -1668,23 +1654,20 @@ class TestDifferenceDepthQueue {
                      DepthQueue::SwitchingWsStrategy::delEventTs(newListenerMessage4)
                  }}
             };
+            assert((
+                dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows == expectedComparisonStruct
+            ));
             assert(
-                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows ==
-                 expectedComparisonStruct)
-            );
-            assert((dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
-                        .twoLastThrows.contains(oldClientId)));
-            assert((dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
-                        .twoLastThrows.contains(newClientId)));
-            assert(
-                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
-                     .twoLastThrows[oldClientId]
-                     .size() == 3)
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows.contains(oldClientId))
             );
             assert(
-                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy)
-                     .twoLastThrows[newClientId]
-                     .size() == 3)
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows.contains(newClientId))
+            );
+            assert(
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows[oldClientId].size() == 3)
+            );
+            assert(
+                (dynamic_cast<DepthQueue::SwitchingWsStrategy &>(*ddq.strategy).twoLastThrows[newClientId].size() == 3)
             );
             ddq.close();
             DepthQueue::clearInstances();
@@ -6038,9 +6021,6 @@ int main(int argc, char **argv) {
         {"test_given_putting_stream_message_and_two_last_throws_are_equal_when_two_listeners_messages_are_being_compared_then_currently_accepted_stream_id_is_changed_and_only_old_stream_listener_messages_are_put_in",
          &TestDifferenceDepthQueue::
              test_given_putting_stream_message_and_two_last_throws_are_equal_when_two_listeners_messages_are_being_compared_then_currently_accepted_stream_id_is_changed_and_only_old_stream_listener_messages_are_put_in},
-        {"test_given_global_queue_when_initializing_difference_depth_queue_then_srb_is_set_to_global_queue",
-         &TestDifferenceDepthQueue::
-             test_given_global_queue_when_initializing_difference_depth_queue_then_srb_is_set_to_global_queue},
         {"test_given_msg_and_global_queue_when_put_msg_then_msg_is_added_to_local_queue",
          &TestDifferenceDepthQueue::test_given_msg_and_global_queue_when_put_msg_then_msg_is_added_to_local_queue},
         {"test_given_messages_and_global_queue_when_using_queue_operations_then_operations_reflect_local_queue_state",

@@ -7,7 +7,6 @@
 #include <set>
 #include <deque>
 #include <memory>
-#include <queue>
 #include <string>
 
 
@@ -42,49 +41,36 @@ class TradeQueue {
                 TradeQueue &context;
         };
 
-        TradeQueue(Market market, int pairsN, std::queue<std::string> *globalQueue = nullptr);
-        ~TradeQueue();
-        TradeQueue(const TradeQueue &) = delete;
-        TradeQueue &operator=(const TradeQueue &) = delete;
-        static int getInstanceCount();
-        static void clearInstances();
-        Market market() const {
-            return marketValue;
-        }
-        void updatePairsN(int n);
-        void setContinuousListeningMode();
-        void setSwitchingWsMode();
-        void put(std::string_view msg, std::uint64_t ts, bool cid);
-        std::string get();
-        std::string getNowait();
-        bool empty() const {
-            const std::lock_guard lock(mutex);
-            return queue.empty();
-        }
-        std::size_t qsize() const {
-            const std::lock_guard lock(mutex);
-            return queue.size();
-        }
-        void clear() {
-            const std::lock_guard lock(mutex);
-            queue.clear();
-        }
-        void close() {
-            clear();
-        }
-
         std::deque<QMsg> queue;
-        std::queue<std::string> *srb;
         bool acceptedCid = false;
         bool notAcceptedCid = true;
         int pairsAmount;
         std::atomic<bool> didWsSwitch{false};
         std::string lastMsgSigns;
 
+        TradeQueue(Market market, int pairsN);
+        ~TradeQueue();
+        TradeQueue(const TradeQueue &) = delete;
+        TradeQueue &operator=(const TradeQueue &) = delete;
+        static int getInstanceCount();
+        static void clearInstances();
+
+        Market getMarket() const;
+        void updatePairsN(int n);
+        void setContinuousListeningMode();
+        void setSwitchingWsMode();
+        void put(std::string_view msg, std::uint64_t ts, bool cid);
+        std::string get();
+        std::string getNowait();
+        bool empty() const;
+        std::size_t qsize() const;
+        void clear();
+        void close();
+
     private:
+        inline static std::set<const TradeQueue *> instances;
         mutable std::mutex mutex;
         inline static std::mutex instancesMutex;
-        inline static std::set<const TradeQueue *> instances;
-        Market marketValue;
+        Market market;
         std::shared_ptr<QueueStrategy> strategy;
 };

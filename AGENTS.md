@@ -28,6 +28,7 @@ Do not modify the Python project as part of porting unless explicitly asked.
 - Keep project documentation in English.
 - Keep each hardcoded message in `test/benchmark/SrbBenchmark.cpp` on one source line, exempt from the 120-character column limit.
 - Use direct `std::cout` for console messages. Do not reintroduce a logger wrapper or continuity event files.
+- Startup compiler/version, optimization, assertion and Windows CRT information comes from compilation macros. Do not label these properties as a detected CMake Debug/Release profile or infer the profile from NDEBUG alone.
 - Use the repository `.clang-format` for C++ formatting: four spaces per indentation level (no literal tabs), attached opening braces and a 120-character column limit. Signatures that fit stay on one line; multiline signatures use one parameter per line between separate opening and closing parenthesis lines. Use `BinPackParameters: OnePerLine` so short template argument lists such as `std::array<int, 6>` stay compact. Keep two empty lines between the final include and the remaining code; clang-format preserves existing spacing up to two empty lines but does not insert this separation automatically. Constructor initializer lists use a colon directly after the signature, then one initializer per line with four-space indentation; long initializers still wrap at 120 columns. Function braces remain attached. Access labels (`public:`, `private:`, `protected:`) are indented one level inside the class, with members one further level deeper (`IndentAccessModifiers: true`). Naming remains governed by the PascalCase/camelCase rules above; clang-format does not rename identifiers.
 
 ## Threads and performance
@@ -80,3 +81,15 @@ For URL factory changes, enable `BUILD_TESTING` and run CTest in Debug and Relea
 Choose verification that exercises behavior; do not add tests that simply repeat declarations of plain structs.
 Update the map for structure/contracts, project state for progress/evidence, and this file for lasting rules.
 Do not present a scaffold launch as a test of a working sink or queue performance.
+
+## TradeQueue transport argument removal - 2026-11-19
+
+TradeQueue accepts only market and pairsN; its unused srb field and globalQueue argument are removed by user request. DepthQueue subsequently received the same removal. The TradeQueue pointer-identity test is removed, and three local-queue tests no longer construct or inspect an unrelated global queue. This is an explicit exception to exact Python test preservation: 17 TradeQueue cases remain, with existing names, relative order and message/filter assertions preserved. Production ingress remains owned by SrbPool.
+
+Keep TradeQueue getMarket, empty, qsize, clear and close implementations in TradeQueue.cpp, with declarations in TradeQueue.hpp.
+
+## DepthQueue transport argument removal - 2026-11-19
+
+DepthQueue, like TradeQueue, accepts only market and pairsN and has no srb field or globalQueue argument. The unused pointer-identity test is removed; three local-queue cases retain their fixtures and behavior assertions without the unrelated global queue. This user-requested exception to exact Python test preservation leaves 26 DepthQueue cases in their original relative order and with their original names. Production SRBs remain in SrbPool.
+
+Keep DepthQueue market, empty, qsize and close implementations in DepthQueue.cpp, with declarations in DepthQueue.hpp.

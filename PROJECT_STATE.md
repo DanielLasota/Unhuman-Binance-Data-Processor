@@ -1,5 +1,35 @@
 # Project state
 
+## DepthQueue method definitions - 2026-11-19
+
+Moved market, empty, qsize and close definitions to DepthQueue.cpp and retained declarations in DepthQueue.hpp, including nodiscard attributes. Signatures, behavior and mutex protection are unchanged. No explicit inline specifiers were added to out-of-line definitions. Updated MAP.md and AGENTS.md; preserved earlier changes and left Python untouched.
+
+Validation: Intel Debug and Release application and DepthQueueTest builds passed. Both complete DepthQueue suites passed 26 tests with zero failures. clang-format and git diff --check passed. Evidence: build/DepthQueueMethodsCheck.log. No live sink was started.
+
+## DepthQueue unused transport removal - 2026-11-19
+
+Removed the unused DepthQueue srb field, globalQueue constructor argument and queue include. Removed its pointer-identity test and adapted three local-queue cases while preserving message fixtures, filtering assertions, remaining test names and relative order. Updated MAP.md, IMPLEMENTATION.md and the explicit test-compatibility exception in AGENTS.md. Python and earlier user changes remain untouched.
+
+Validation: Intel Debug and Release application and DepthQueueTest builds passed. Each complete DepthQueue suite passed 26 tests, including the original comparison benchmark, with zero failures. clang-format and git diff --check passed. Evidence: build/DepthQueueCheck.log. No live sink was started.
+
+## TradeQueue method definitions - 2026-11-19
+
+Moved getMarket, empty, qsize, clear and close definitions to TradeQueue.cpp, retaining declarations in TradeQueue.hpp. Signatures, locks and behavior are unchanged. No explicit inline specifiers were added to out-of-line definitions. Existing user changes and Python sources were preserved. Updated MAP.md and AGENTS.md.
+
+Validation: Intel Debug and Release application and TradeQueueTest builds passed; both complete TradeQueue suites passed 17 tests with zero failures. clang-format and git diff --check passed. Evidence: build/TradeQueueMethodsCheck.log. No live sink was started.
+
+## TradeQueue unused transport removal - 2026-11-19
+
+Removed only TradeQueue srb, the globalQueue constructor argument and the queue include. Preserved the user's market/getMarket rename and left DepthQueue unchanged. Removed the pointer-identity test and adapted three local-queue cases without changing message fixtures or filtering assertions; all 17 remaining cases retain their names and relative order. Updated the explicit Python-compatibility exception in AGENTS.md, MAP.md and IMPLEMENTATION.md. Python remains unchanged.
+
+Validation: Intel Debug and Release application and TradeQueueTest builds passed; each full TradeQueueTest suite passed 17 cases with zero failures. clang-format and git diff --check passed. Evidence: build/TradeQueueCheck.log. The initial build lacked the Windows SDK environment; the successful rerun used vcvars64. No live sink was started.
+
+## Compiler and compilation details - 2026-11-19
+
+Added direct startup output in Main.cpp for the Intel compiler version, optimization and assertion status, plus CRT mode on Windows, using compiler/preprocessor macros. No functions, classes, structs, dependencies or CMake definitions were added. The output reports compilation properties rather than guessing a Debug/Release profile. Read the Python facade reference without modifying it.
+
+Validation: Intel Debug and Release builds and all 25 selected offline CTest entries per profile passed (benchmarks excluded). Running each application with a verified missing configuration path printed Intel oneAPI 2025.3.1; Debug reported unoptimized/assertions enabled/debug CRT, and Release reported optimized/assertions disabled/release CRT. Both stopped at configuration loading with exit code 1; missing-argument usage behavior also passed. No workers or network requests were started. clang-format and git diff --check passed. Build/CTest evidence: build/CompiledConfigCheck.log. Linux was not built or run.
+
 ## Configuration source path - 2026-11-19
 
 Added one sourcePath string to DataSinkCfg. fromFile records and opens the absolute path and uses its parent directory for relative credential-file paths. prettyPrint displays the escaped sourcePath first, or null when empty for programmatic configurations. No JSON setting, helper or dependency was added. Read the Python configuration reference without modifying it; updated MAP.md and AGENTS.md.
