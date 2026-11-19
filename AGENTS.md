@@ -67,6 +67,8 @@ Do not modify the Python project as part of porting unless explicitly asked.
 
 - Keep pairs and streamTypes together inside each InstrumentMatrix market (spot, usdMFutures, coinMFutures), including Main.cpp initializers. Omitted streamTypes select Depth and Trade; an explicitly empty list disables the market. Legacy JSON pair arrays still select both streams.
 
+- Keep credential-file parsing and process-environment loading in BlobConnParams. DataSinkCfg resolves the credential-file path relative to the JSON configuration and calls loadEnvFile; preserve JSON endpoint/bucket overrides, file values and environment fallback without adding loader types.
+
 - The JSON runtime settings section is named `sCfg` (case-sensitive), mapping to C++ `cfg.sCfg`. Keep the loader, configuration output and current documentation consistent with this key; do not restore the former JSON `runtime` key without a new instruction.
 - JSON requires sCfg.srbCapacityBytes, sCfg.connTimeOutS, sCfg.uploadRetryIntervalS, sCfg.emergencyRetryIntervalS, sCfg.downstreamCpu and six sCfg.ingressCpus entries. Preserve these field spellings in the loader and printed configuration. Memory/timeouts have no application defaults; zero-initialize storage for safety and require explicit values. Programmatic callers must initialize their own settings.
 

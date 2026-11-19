@@ -103,6 +103,7 @@ add_executable(UnhumanBinanceDataProcessor
         enums/StreamType.hpp
         enums/SaveTargetEnum.hpp
         enums/CmdRegEnum.hpp
+        enums/BlobConnParams.cpp
         enums/BlobConnParams.hpp
         enums/TimeCfg.hpp
         enums/InstrumentMatrix.hpp

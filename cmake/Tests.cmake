@@ -105,6 +105,7 @@ add_executable(RuntimeTest
     core/DepthQueue.cpp
     core/StreamSrv.cpp
     data_sink/DataSinkFacade.cpp
+    enums/BlobConnParams.cpp
     enums/DataSinkCfg.cpp
     core/SRB.cpp
     core/WebSocket.cpp

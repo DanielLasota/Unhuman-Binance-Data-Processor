@@ -1,5 +1,17 @@
 # Project map
 
+## Configuration parsing simplification - 2026-11-19
+
+`DataSinkCfg::fromFile` checks lookup errors directly for optional scalar fields and required/removed keys, selects save targets with direct branches, and reads the required ingress CPU array without an optional-field wrapper. Missing `streamTypes` in a market object retains Depth and Trade, matching legacy arrays; an explicit empty list still disables that market. `validate` obtains the active markets once and validates/normalizes each instrument in one character loop. Required settings, numeric bounds, duplicate rejection, credential precedence and filesystem error propagation remain enforced. No new types, helpers or dependencies were added.
+
+## Configuration display - 2026-11-19
+
+`DataSinkCfg::prettyPrint` formats the existing nested market objects directly, borrows their streamTypes vectors and uses standard array formatting for ingressCpus. It retains the same output layout, field names, JSON string escaping and omission of blob credentials, with no new formatter types or helper functions.
+
+## Blob connection parameter loading - 2026-11-19
+
+`enums/BlobConnParams.cpp` implements `BlobConnParams::loadEnvFile(path)` and `loadEnvironment()`. The file parser and its private `trim` helper live there. Four direct assignments map recognized names to fields; unquoted comments begin at a leading hash or a hash preceded by a space/tab. `DataSinkCfg::fromFile` reads `blobConnParamsEnv`, resolves its path relative to the JSON directory and calls the method. Parsing, errors and precedence are unchanged: explicit JSON endpoint/bucket values override file values, and process variables fill only disengaged optional fields. No additional types or loader layers are introduced.
+
 ## Explicit memory and timeout settings - 2026-11-19
 
 The required sCfg JSON fields are srbCapacityBytes, connTimeOutS, uploadRetryIntervalS, emergencyRetryIntervalS, downstreamCpu and ingressCpus. Timeout names match the C++ fields; former connectTimeoutSeconds/retryDelaySeconds/retryIntervalSeconds keys are no longer read. Missing keys and invalid capacity/timeout values identify the field in the error. The C++ fields are zero-initialized for safety without restoring application defaults. Direct C++ callers must assign them; ClientBenchmark preserves its previous values explicitly. The current platform JSON values, including the user's Linux CPU edits, are preserved and loaded as supplied.
