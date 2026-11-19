@@ -190,12 +190,12 @@ The C++ configuration member is `DataSinkCfg::sCfg`; JSON retains the `sCfg` obj
 
 ## TradeQueue transport argument removal - 2026-11-19
 
-TradeQueue accepts only market and pairsN; its unused srb field and globalQueue argument are removed by user request. DepthQueue subsequently received the same removal. The TradeQueue pointer-identity test is removed, and three local-queue tests no longer construct or inspect an unrelated global queue. This is an explicit exception to exact Python test preservation: 17 TradeQueue cases remain, with existing names, relative order and message/filter assertions preserved. Production ingress remains owned by SrbPool.
+TradeQueue accepts only market; its unused pairsAmount field and pairsN constructor argument are removed by user request. The no-op updatePairsN method remains for compatibility. Its unused srb field and globalQueue argument were also removed by user request. DepthQueue also has no srb field or globalQueue argument. The TradeQueue pointer-identity test is removed, and three local-queue tests no longer construct or inspect an unrelated global queue. This is an explicit exception to exact Python test preservation: 17 TradeQueue cases remain, with existing names, relative order and message/filter assertions preserved. Production ingress remains owned by SrbPool.
 
 TradeQueue declares getMarket, empty, qsize, clear and close in its header and defines them in TradeQueue.cpp. Locking and behavior are unchanged.
 
 ## DepthQueue transport argument removal - 2026-11-19
 
-DepthQueue, like TradeQueue, accepts only market and pairsN and has no srb field or globalQueue argument. The unused pointer-identity test is removed; three local-queue cases retain their fixtures and behavior assertions without the unrelated global queue. This user-requested exception to exact Python test preservation leaves 26 DepthQueue cases in their original relative order and with their original names. Production SRBs remain in SrbPool.
+DepthQueue accepts market and pairsN and has no srb field or globalQueue argument. Unlike TradeQueue, it still needs pairsAmount for its comparison windows. The unused pointer-identity test is removed; three local-queue cases retain their fixtures and behavior assertions without the unrelated global queue. This user-requested exception to exact Python test preservation leaves 26 DepthQueue cases in their original relative order and with their original names. Production SRBs remain in SrbPool.
 
 DepthQueue declares market, empty, qsize and close in DepthQueue.hpp and defines them in DepthQueue.cpp. Signatures, nodiscard attributes and mutex protection are unchanged.

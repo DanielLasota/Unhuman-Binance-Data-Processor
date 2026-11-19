@@ -63,13 +63,13 @@ class TestTradeQueue {
 
         static void
         test_given_too_many_difference_depth_queue_instances_exists_when_creating_new_then_exception_is_thrown() {
-            auto x = TradeQueue(Market::Spot, 3);
-            auto y = TradeQueue(Market::UsdMFutures, 3);
-            auto z = TradeQueue(Market::CoinMFutures, 3);
+            auto x = TradeQueue(Market::Spot);
+            auto y = TradeQueue(Market::UsdMFutures);
+            auto z = TradeQueue(Market::CoinMFutures);
             {
                 bool thrown = false;
                 try {
-                    TradeQueue(Market::Spot, 3);
+                    TradeQueue{Market::Spot};
                 } catch (const ClassInstancesAmountLimitException &) {
                     thrown = true;
                 }
@@ -85,9 +85,9 @@ class TestTradeQueue {
         test_given_checking_amount_of_instances_when_get_instance_count_invocation_then_amount_is_correct() {
             auto instanceCount = TradeQueue::getInstanceCount();
             assert((instanceCount == 0));
-            auto x = TradeQueue(Market::Spot, 3);
-            auto y = TradeQueue(Market::UsdMFutures, 3);
-            auto z = TradeQueue(Market::CoinMFutures, 3);
+            auto x = TradeQueue(Market::Spot);
+            auto y = TradeQueue(Market::UsdMFutures);
+            auto z = TradeQueue(Market::CoinMFutures);
             assert((TradeQueue::getInstanceCount() == 3));
             x.close();
             y.close();
@@ -97,9 +97,9 @@ class TestTradeQueue {
 
         static void
         test_given_instances_amount_counter_reset_when_clear_instances_method_invocation_then_amount_is_zero() {
-            auto x = TradeQueue(Market::Spot, 3);
-            auto y = TradeQueue(Market::UsdMFutures, 3);
-            auto z = TradeQueue(Market::CoinMFutures, 3);
+            auto x = TradeQueue(Market::Spot);
+            auto y = TradeQueue(Market::UsdMFutures);
+            auto z = TradeQueue(Market::CoinMFutures);
             TradeQueue::clearInstances();
             assert((TradeQueue::getInstanceCount() == 0));
             x.close();
@@ -110,7 +110,7 @@ class TestTradeQueue {
 
         static void
         test_given_trade_message_and_global_queue_when_putting_message_then_message_is_added_to_local_queue() {
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             auto clientId = false;
             tq.acceptedCid = clientId;
             auto msg = formatPrettyMsgToBinanceStrFormat(
@@ -140,7 +140,7 @@ class TestTradeQueue {
 
         static void
         test_given_trade_messages_and_global_queue_when_using_queue_operations_then_operations_reflect_local_queue_state() {
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             auto clientId = false;
             tq.acceptedCid = clientId;
             auto msg = formatPrettyMsgToBinanceStrFormat(
@@ -171,7 +171,7 @@ class TestTradeQueue {
         }
 
         static void test_given_empty_local_queue_when_checking_queue_then_empty_and_get_nowait_raises_exception() {
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             assert((tq.empty()));
             {
                 bool thrown = false;
@@ -190,7 +190,7 @@ class TestTradeQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             auto clientId = false;
             tq.acceptedCid = clientId;
             auto testTs = 2115;
@@ -227,7 +227,7 @@ class TestTradeQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             tq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;
@@ -428,7 +428,7 @@ class TestTradeQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             tq.setSwitchingWsMode();
             auto oldStreamListenerId = false;
             auto newStreamListenerId = true;
@@ -607,7 +607,7 @@ class TestTradeQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             tq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;
@@ -778,7 +778,7 @@ class TestTradeQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             tq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;
@@ -948,7 +948,7 @@ class TestTradeQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             tq.setSwitchingWsMode();
             auto oldStreamListenerId = false;
             auto newStreamListenerId = true;
@@ -1117,7 +1117,7 @@ class TestTradeQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             tq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;
@@ -1288,7 +1288,7 @@ class TestTradeQueue {
             [[maybe_unused]] auto cfg = std::string(
                 "{\"instruments\":{\"spot\":[\"DOTUSDT\",\"ADAUSDT\",\"TRXUSDT\"]},\"file_duration_seconds\":30,\"snapshot_fetcher_interval_seconds\":30,\"websocket_life_time_seconds\":30,\"save_to_json\":true,\"save_to_zip\":false,\"send_zip_to_blob\":false}"
             );
-            auto tq = TradeQueue(Market::Spot, 3);
+            auto tq = TradeQueue(Market::Spot);
             tq.setSwitchingWsMode();
             auto oldClientId = false;
             auto newClientId = true;

@@ -1,27 +1,34 @@
 #include "core/TradeQueue.hpp"
-
 #include "Exceptions.hpp"
 #include "utils/Runtime.hpp"
+
+// #include <iostream>
 #include <regex>
 #include <stdexcept>
 
 
 void TradeQueue::ContinuousListeningStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
-    if (cid == context.notAcceptedCid)
-        return;
-    else if (cid == context.acceptedCid)
-        context.queue.push_back({std::string(msg), ts});
+    // std::cout << "ContinuousListeningStrategy::put: " << msg << " cid=" << cid << " whereas accepted cid=" << context.acceptedCid << std::endl;
+
+    if (cid == context.acceptedCid) {
+        // std::cout << "  ContinuousListeningStrategy added" << std::endl;
+        context.q.push_back({std::string(msg), ts});
+    }
 }
 
 void TradeQueue::SwitchingWsStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
+    // std::cout << "SwitchingWsStrategy::put: " << msg << " cid=" << cid << " whereas accepted cid=" << context.acceptedCid << std::endl;
+
     if (cid == context.acceptedCid)
-        context.queue.push_back({std::string(msg), ts});
+        context.q.push_back({std::string(msg), ts});
     auto currentMsgSigns = getMsgSigns(msg);
     if (currentMsgSigns == context.lastMsgSigns) {
+        // std::cout << "  SwitchingWsStrategy currentMsgSigns=" << currentMsgSigns << " context.lastMsgSigns=" << context.lastMsgSigns << std::endl;
         context.notAcceptedCid = !context.notAcceptedCid;
         context.acceptedCid = !context.acceptedCid;
         context.strategy = std::make_shared<ContinuousListeningStrategy>(context);
         context.didWsSwitch.store(true, std::memory_order_release);
+        // std::cout << " SWITCHED!!!" << std::endl;
     }
     context.lastMsgSigns = std::move(currentMsgSigns);
 }
@@ -34,8 +41,7 @@ std::string TradeQueue::SwitchingWsStrategy::getMsgSigns(std::string_view msg) {
     return "\"s\":\"" + match[1].str() + "\",\"t\":" + match[2].str();
 }
 
-TradeQueue::TradeQueue(Market market, int pairsN):
-    pairsAmount(pairsN),
+TradeQueue::TradeQueue(Market market):
     market(market),
     strategy(std::make_shared<ContinuousListeningStrategy>(*this)) {
     const std::lock_guard lock(instancesMutex);
@@ -60,10 +66,12 @@ void TradeQueue::clearInstances() {
 void TradeQueue::updatePairsN(int) {
 }
 void TradeQueue::setContinuousListeningMode() {
+    // std::cout << "  TradeQueue::setContinuousListeningMode" << std::endl;
     const std::lock_guard lock(mutex);
     strategy = std::make_shared<ContinuousListeningStrategy>(*this);
 }
 void TradeQueue::setSwitchingWsMode() {
+    // std::cout << "  TradeQueue::setSwitchingWsMode" << std::endl;
     const std::lock_guard lock(mutex);
     strategy = std::make_shared<SwitchingWsStrategy>(*this);
 }
@@ -74,11 +82,11 @@ void TradeQueue::put(std::string_view msg, std::uint64_t ts, bool cid) {
 }
 std::string TradeQueue::get() {
     const std::lock_guard lock(mutex);
-    if (queue.empty())
+    if (q.empty())
         throw std::out_of_range("Empty TradeQueue");
-    auto message = queue.front();
+    auto message = q.front();
     auto result = withReceiveTimestamp(message.msg, message.ts);
-    queue.pop_front();
+    q.pop_front();
     return result;
 }
 std::string TradeQueue::getNowait() {
@@ -91,17 +99,17 @@ Market TradeQueue::getMarket() const {
 
 bool TradeQueue::empty() const {
     const std::lock_guard lock(mutex);
-    return queue.empty();
+    return q.empty();
 }
 
 std::size_t TradeQueue::qsize() const {
     const std::lock_guard lock(mutex);
-    return queue.size();
+    return q.size();
 }
 
 void TradeQueue::clear() {
     const std::lock_guard lock(mutex);
-    queue.clear();
+    q.clear();
 }
 
 void TradeQueue::close() {

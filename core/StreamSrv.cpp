@@ -26,7 +26,7 @@ void StreamService::run() {
     try {
         pinThread(cfg.sCfg.downstreamCpu);
 
-        for (auto &[key, queue] : queuePool.queueLookup) {
+        for (auto &[key, queue] : queuePool.qLookup) {
             AssetParams ap{key.first, key.second, cfg.instruments.getPairs(key.first), {}};
             tasks.emplace_back([this, ap, &queue] {
                 std::visit(

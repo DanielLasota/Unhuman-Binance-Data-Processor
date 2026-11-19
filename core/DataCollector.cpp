@@ -25,7 +25,7 @@ void DataCollector::run() {
         running = sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.time.fileDurationSeconds));
         std::map<std::tuple<Market, StreamType, std::string>, std::string> buffers;
 
-        for (auto &[key, queue] : queuePool.queueLookup) {
+        for (auto &[key, queue] : queuePool.qLookup) {
             std::visit(
                 [&](auto &q) {
                     for (auto remaining = q.qsize(); remaining > 0; --remaining) {
