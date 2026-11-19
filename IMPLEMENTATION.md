@@ -1,5 +1,13 @@
 # Architecture v0.2 implementation
 
+## Windows snapshot verification - 2026-11-19
+
+Current Main.cpp loads the user's Config.example.json through its absolute Windows path, superseding the historical hardcoded configurations below. The active selection enables snapshots every 180 seconds for Spot and USD-M BTCUSDT/ETHUSDT; COIN-M remains Trade-only. Credentials are loaded through the existing envFile/environment mechanism. The Release application runs from bin/.
+
+Configuration validation normalizes pairs to lowercase. Unlike the unchanged Python URL factory, the C++ snapshot URL factory now uppercases a local symbol copy because Spot REST rejects lowercase symbols. WebSocket URLs and stored configuration remain unchanged. Snapshot _rq/_rc remain epoch milliseconds and ZIPs retain the Python basename and a single JSON object. The snapshot interval begins after the previous cycle's sequential downloads and writes; the initial cycle waits one interval, with the existing midnight adjustment. HTTP errors skip the affected pair; an unrecoverable filesystem error stops the sink. Upload retries may delay shutdown before a ZIP reaches the emergency spool.
+
+Debug/Release fixture checks and a Release live Binance/facade check passed with signed uploads to a local S3 fixture. The actual Windows config loads and its CPU assignments are valid. No request was sent to the real Backblaze bucket, so these checks do not establish production credential permissions or remote commitment there. Full evidence and harness paths are recorded in PROJECT_STATE.md.
+
 ## Configured markets and streams - 2026-11-08
 
 Since 2026-11-18, C++ InstrumentMatrix also nests pairs and streamTypes inside each market using MarketInstruments. getPairs/getStreamTypes access those vectors; the separate streamTypes map is removed. Both streams are the default, including legacy JSON pair arrays. Explicit JSON streamTypes replace the defaults, preserving empty-list disabling and single-stream selection.

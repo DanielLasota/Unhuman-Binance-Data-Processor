@@ -4,7 +4,6 @@
 #include <iostream>
 #include <thread>
 
-
 volatile std::sig_atomic_t stopRequested = 0;
 
 int main() {
@@ -16,36 +15,9 @@ int main() {
     });
 
     try {
-        const DataSinkCfg cfg{
-            .instruments =
-                {
-                    .usdMFutures =
-                        {
-                            .pairs = {"btcusdt"},
-                            .streamTypes = {StreamType::TradeStream},
-                        },
-                },
-            .time = {.fileDurationSeconds = 60, .snapshotIntervalSeconds = 180, .wsLifetimeSeconds = 1800},
-            .saveTarget = SaveTargetEnum::Backblaze,
-            .blobConnParams = {},
-            .sCfg = {
-                .savePath = "../dump/",
-                .showLogo = true,
-                .snapshots = false,
-                .srbCapacityBytes = 16 * 1024 * 1024,
-                .connTimeOutS = 15,
-                .uploadRetryIntervalS = 5,
-                .emergencyRetryIntervalS = 3600,
-#ifdef _WIN32
-                .downstreamCpu = 10,
-                .cliCpus = {14, 0, 12, 6, 2, 4},
-#else
-                .downstreamCpu = 0,
-                .cliCpus = {1, 3, 1, 3, 1, 3},
-#endif
-                .caFile = {}
-            }
-        };
+        const auto cfg = DataSinkCfg::fromFile(
+            "C:/Users/daniel/CLionProjects/Unhuman-Binance-Data-Processor/bin/Config.example.json"
+        );
         BinanceDataSink ds(cfg);
         ds.run();
 

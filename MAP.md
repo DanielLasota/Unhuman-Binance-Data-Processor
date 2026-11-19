@@ -1,5 +1,17 @@
 # Project map
 
+## Snapshot readiness on Windows - 2026-11-19
+
+The current user-edited Main.cpp loads bin/Config.example.json through its existing absolute Windows path. The active JSON selects BTCUSDT/ETHUSDT Depth and Trade on Spot and USD-M, COIN-M BTCUSD_PERP Trade, Backblaze, 60-second collection and enabled 180-second snapshots. CPU settings use sCfg defaults unless overridden. This supersedes the historical hardcoded startup descriptions below. The shared Release run configuration uses bin/ as its working directory.
+
+URLFactory uppercases a local copy of the REST snapshot symbol, preserving configured lowercase pairs and WebSocket names. SnapshotSrv visits only Depth markets, requests one snapshot per pair, adds epoch-millisecond _rq/_rc and saves through DataWriter. The first cycle waits one interval; subsequent intervals start after saving completes, with the existing midnight adjustment. Download errors skip that pair until a later cycle; filesystem failures propagate to the facade. Backblaze performs five attempts before saving the completed ZIP under savePath/spool for EmergencySender.
+
+The URL regression now covers lowercase/mixed-case Spot and lowercase futures symbols without mutating AssetParams. build/SnapshotCheck.cpp, SnapshotCheck.py and SnapshotCheckBuild.* provide local verification against production objects: real HTTP, independent ZIP/JSON/SigV4 checks, retry/spool/recovery and cancellation. Its test-only network wrapper redirects GETs to a local fixture; live modes use unmodified Binance URLs. No production URL override or service API was added. Evidence is in PROJECT_STATE.md.
+
+## Test directories - 2026-11-19
+
+Regression tests and their support header live in `test/test/`. The two standalone benchmarks live in `test/benchmark/SrbBenchmark.cpp` and `test/benchmark/ClientBenchmark.cpp`. CMake source paths follow this layout; executable names, CTest entries and Release CLion run configurations are unchanged. The legacy runtime/integration section remains skipped.
+
 ## Nested C++ market configuration - 2026-11-18
 
 Current Main.cpp also preserves the user's concurrent selection of USD-M BTCUSDT Trade only and Linux cliCpus {1, 2, 1, 2, 1, 2}, with downstream CPU 0. The active receiver uses CPU 2. These settings supersede the historical five-stream/CPU-1 application configuration below.
@@ -72,18 +84,18 @@ Current data flow: Client ? SRB ? QueueFeeder ? TradeQueue/DepthQueue ? DataColl
 | `enums/` | Original enums/configuration names plus `RuntimeCfg` and JSON loader |
 | `utils/FileUtils.*`, `utils/Runtime.*` | Archive basenames, timestamps, affinity, JSON helpers and failure propagation |
 | `utils/TimeUtils.hpp` | getUtcIsoTimestamp(): current UTC time formatted as YYYY-MM-DDTHH:MM:SS.sssZ for Client startup output |
-| `test/URLFactoryTest.cpp` | Existing nine URL assertions |
-| `test/srbManualTest.cpp` | Standalone main with five synthetic hardcoded trades, explicit SRB putNowait calls and FIFO readback of JSON/epoch-nanosecond timestamps/CIDs; optional SrbManualTest target and srbManualTest CTest/Release CLion run configuration |
+| `test/test/URLFactoryTest.cpp` | Existing nine URL assertions |
+| `test/test/srbManualTest.cpp` | Standalone main with five synthetic hardcoded trades, explicit SRB putNowait calls and FIFO readback of JSON/epoch-nanosecond timestamps/CIDs; optional SrbManualTest target and srbManualTest CTest/Release CLion run configuration |
 | `core/Exceptions.hpp` | Source-compatible `ClassInstancesAmountLimitException` for both queue registries |
-| `test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
-| `test/DifferenceDepthQueueTest.cpp` | All 27 Python `TestDifferenceDepthQueue` cases in source order, including the 129-message fixture and 1,000-run benchmark |
-| `test/QueueTestSupport.hpp` | Independent JSON formatting/expected-output helpers and named test runner; no added framework |
-| `test/RuntimeTest.cpp` | Configuration, writer/spool and transport harness; timed sink runner for IntegrationTest |
-| `test/SrbTest.cpp`, `test/CollectorTest.cpp` | Byte-ring ownership/concurrency/allocation checks, latency measurement and collector/filter/writer tests, linked into RuntimeTest |
-| `test/ClientBenchmark.cpp` | Standalone ClientBenchmark executable with a C++ loopback WebSocket benchmark: 10 million prepared trade messages into an undrained SRB; verification after timing |
-| `test/SrbBenchmark.cpp` | Standalone `SrbBenchmark` target / `srbBenchmark` CTest and CLion run configuration; 100 hardcoded synthetic Spot trade JSONs, one complete message per source line, timing only 100 production SRB puts per sample |
-| `test/IntegrationTest.py` | Local WSS/HTTP fixture, ZIP readers, signature verifier and persistence checks |
-| `test/ArchiveUploadTest.py` | Local S3 regression using RuntimeTest: Python names, collisions, rotation, local output, RAM ZIPs, retries, recovery, snapshots and multipart (historical suite) |
+| `test/test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
+| `test/test/DepthQueueTest.cpp` | All 27 Python `TestDifferenceDepthQueue` cases in source order, including the 129-message fixture and 1,000-run benchmark |
+| `test/test/QueueTestSupport.hpp` | Independent JSON formatting/expected-output helpers and named test runner; no added framework |
+| `test/test/RuntimeTest.cpp` | Configuration, writer/spool and transport harness; timed sink runner for IntegrationTest |
+| `test/test/SrbTest.cpp`, `test/test/CollectorTest.cpp` | Byte-ring ownership/concurrency/allocation checks, latency measurement and collector/filter/writer tests, linked into RuntimeTest |
+| `test/benchmark/ClientBenchmark.cpp` | Standalone ClientBenchmark executable with a C++ loopback WebSocket benchmark: 10 million prepared trade messages into an undrained SRB; verification after timing |
+| `test/benchmark/SrbBenchmark.cpp` | Standalone `SrbBenchmark` target / `srbBenchmark` CTest and CLion run configuration; 100 hardcoded synthetic Spot trade JSONs, one complete message per source line, timing only 100 production SRB puts per sample |
+| `test/test/IntegrationTest.py` | Local WSS/HTTP fixture, ZIP readers, signature verifier and persistence checks |
+| `test/test/ArchiveUploadTest.py` | Local S3 regression using RuntimeTest: Python names, collisions, rotation, local output, RAM ZIPs, retries, recovery, snapshots and multipart (historical suite) |
 | `cmake/Dependencies.cmake` | Version/hash-pinned curl, zlib and simdjson from direct codeload.github.com archives; downloads remain in build output |
 
 ## Ownership and API

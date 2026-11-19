@@ -1,10 +1,12 @@
-#include "../core/URLFactory.hpp"
-#include "../enums/AssetParams.hpp"
-#include "../enums/Market.hpp"
-#include "../enums/StreamType.hpp"
+#include "core/URLFactory.hpp"
+#include "enums/AssetParams.hpp"
+#include "enums/Market.hpp"
+#include "enums/StreamType.hpp"
 
 #include <cassert>
 #include <stdexcept>
+#include <tuple>
+
 
 int main() {
     AssetParams ap{.market = Market::Spot, .streamType = StreamType::TradeStream, .pairs = {"BTCUSDT", "eThUsDt"}};
@@ -44,6 +46,25 @@ int main() {
         URLFactory::getDifferenceDepthSnapshotUrl(ap) ==
         "https://dapi.binance.com/dapi/v1/depth?symbol=BTCUSD_PERP&limit=1000"
     );
+
+    for (const auto &[market, pair, expected] :
+         {std::tuple{Market::Spot, "btcusdt", "https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=5000"},
+          std::tuple{Market::Spot, "eThUsDt", "https://api.binance.com/api/v3/depth?symbol=ETHUSDT&limit=5000"},
+          std::tuple{
+              Market::UsdMFutures,
+              "btcusdt",
+              "https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=1000"
+          },
+          std::tuple{
+              Market::CoinMFutures,
+              "btcusd_perp",
+              "https://dapi.binance.com/dapi/v1/depth?symbol=BTCUSD_PERP&limit=1000"
+          }}) {
+        ap.market = market;
+        ap.pairs = {pair};
+        assert(URLFactory::getDifferenceDepthSnapshotUrl(ap) == expected);
+        assert(ap.pairs.front() == pair);
+    }
 
     ap.pairs.clear();
     bool thrown = false;
