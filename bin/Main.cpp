@@ -13,6 +13,26 @@ int main(const int argc, char *argv[]) {
         return 1;
     }
 
+    std::cout << "Compiler: Intel oneAPI " << __INTEL_LLVM_COMPILER / 10000 << '.' << __INTEL_LLVM_COMPILER / 100 % 100
+              << '.' << __INTEL_LLVM_COMPILER % 100 << '\n';
+    std::cout << "Compilation: "
+#ifdef __OPTIMIZE__
+              << "optimized"
+#else
+              << "unoptimized"
+#endif
+#ifdef NDEBUG
+              << " | assertions disabled"
+#else
+              << " | assertions enabled"
+#endif
+#if defined(_WIN32) && defined(_DEBUG)
+              << " | debug CRT"
+#elif defined(_WIN32)
+              << " | release CRT"
+#endif
+              << '\n';
+
     std::signal(SIGINT, [](int) {
         stopRequested = 1;
     });

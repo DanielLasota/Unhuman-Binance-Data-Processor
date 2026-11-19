@@ -1,6 +1,7 @@
 #include "core/TradeQueue.hpp"
 #include "test/test/QueueTestSupport.hpp"
 
+
 class TestTradeQueue {
     public:
         static void test_given_pretty_msg_when_formatting_then_msg_is_binance_format() {
@@ -107,17 +108,9 @@ class TestTradeQueue {
             TradeQueue::clearInstances();
         }
 
-        static void test_given_global_queue_when_initializing_trade_queue_then_srb_is_set_to_global_queue() {
-            auto globalQueue = std::queue<std::string>{};
-            auto tq = TradeQueue(Market::Spot, 3, &globalQueue);
-            assert((tq.srb == &globalQueue));
-            TradeQueue::clearInstances();
-        }
-
         static void
         test_given_trade_message_and_global_queue_when_putting_message_then_message_is_added_to_local_queue() {
-            auto globalQueue = std::queue<std::string>{};
-            auto tq = TradeQueue(Market::Spot, 3, &globalQueue);
+            auto tq = TradeQueue(Market::Spot, 3);
             auto clientId = false;
             tq.acceptedCid = clientId;
             auto msg = formatPrettyMsgToBinanceStrFormat(
@@ -140,7 +133,6 @@ class TestTradeQueue {
             auto testTs = 1234567890;
             tq.put(msg, testTs, clientId);
             assert((!tq.empty()));
-            assert((globalQueue.empty()));
             auto msgFromQ = tq.getNowait();
             assert((msgFromQ == addFieldToJson(msg, "_E", testTs)));
             TradeQueue::clearInstances();
@@ -148,8 +140,7 @@ class TestTradeQueue {
 
         static void
         test_given_trade_messages_and_global_queue_when_using_queue_operations_then_operations_reflect_local_queue_state() {
-            auto globalQueue = std::queue<std::string>{};
-            auto tq = TradeQueue(Market::Spot, 3, &globalQueue);
+            auto tq = TradeQueue(Market::Spot, 3);
             auto clientId = false;
             tq.acceptedCid = clientId;
             auto msg = formatPrettyMsgToBinanceStrFormat(
@@ -180,8 +171,7 @@ class TestTradeQueue {
         }
 
         static void test_given_empty_local_queue_when_checking_queue_then_empty_and_get_nowait_raises_exception() {
-            auto globalQueue = std::queue<std::string>{};
-            auto tq = TradeQueue(Market::Spot, 3, &globalQueue);
+            auto tq = TradeQueue(Market::Spot, 3);
             assert((tq.empty()));
             {
                 bool thrown = false;
@@ -1481,8 +1471,6 @@ int main(int argc, char **argv) {
         {"test_given_instances_amount_counter_reset_when_clear_instances_method_invocation_then_amount_is_zero",
          &TestTradeQueue::
              test_given_instances_amount_counter_reset_when_clear_instances_method_invocation_then_amount_is_zero},
-        {"test_given_global_queue_when_initializing_trade_queue_then_srb_is_set_to_global_queue",
-         &TestTradeQueue::test_given_global_queue_when_initializing_trade_queue_then_srb_is_set_to_global_queue},
         {"test_given_trade_message_and_global_queue_when_putting_message_then_message_is_added_to_local_queue",
          &TestTradeQueue::
              test_given_trade_message_and_global_queue_when_putting_message_then_message_is_added_to_local_queue},

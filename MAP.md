@@ -121,8 +121,8 @@ Current data flow: Client ? SRB ? QueueFeeder ? TradeQueue/DepthQueue ? DataColl
 | `test/test/URLFactoryTest.cpp` | Existing nine URL assertions |
 | `test/test/srbManualTest.cpp` | Standalone main with five synthetic hardcoded trades, explicit SRB putNowait calls and FIFO readback of JSON/epoch-nanosecond timestamps/CIDs; optional SrbManualTest target and srbManualTest CTest/Release CLion run configuration |
 | `core/Exceptions.hpp` | Source-compatible `ClassInstancesAmountLimitException` for both queue registries |
-| `test/test/TradeQueueTest.cpp` | All 18 Python `TestTradeQueue` cases in source order, including exact input strings |
-| `test/test/DepthQueueTest.cpp` | All 27 Python `TestDifferenceDepthQueue` cases in source order, including the 129-message fixture and 1,000-run benchmark |
+| `test/test/TradeQueueTest.cpp` | 17 adapted Python `TestTradeQueue` cases in source order, including exact input strings |
+| `test/test/DepthQueueTest.cpp` | 26 adapted Python `TestDifferenceDepthQueue` cases in source order, including the 129-message fixture and 1,000-run benchmark |
 | `test/test/QueueTestSupport.hpp` | Independent JSON formatting/expected-output helpers and named test runner; no added framework |
 | `test/test/RuntimeTest.cpp` | Configuration, writer/spool and transport harness; timed sink runner for IntegrationTest |
 | `test/test/SrbTest.cpp`, `test/test/CollectorTest.cpp` | Byte-ring ownership/concurrency/allocation checks, latency measurement and collector/filter/writer tests, linked into RuntimeTest |
@@ -162,9 +162,11 @@ Archive names end at the Python UTC timestamp; session IDs, window/part counters
 
 `DataSinkCfg::fromFile` optionally reads the JSON `blobConnParamsEnv` into blob parameters, resolving relative paths against the configuration directory. File values override process variables without modifying them; explicit JSON endpoint/bucket values override the file. Missing or malformed selected files fail loading without exposing their contents. Backblaze validation adds HTTPS to bare B2 S3 hostnames. `RuntimeTest` covers file parsing, precedence, validation and secret omission; its `--check-config` mode checks a supplied configuration without network requests.
 
-Queue registries are mutex-protected. `clearInstances()` forgets registrations even while objects remain alive, matching Python; destruction removes only that object's registration. `globalQueue` optionally supplies a borrowed `std::queue<std::string>*`, exposed as `srb`. This legacy standalone queue argument is unused by QueuePool; filter operations affect only the local queue. The production ingress byte ring remains separate; the collector drains each accepted borrowed view before reusing its receive string. DDQ grants its test class friendship to inspect the original comparison windows without exposing the strategy publicly.
+Queue registries are mutex-protected. `clearInstances()` forgets registrations even while objects remain alive, matching Python; destruction removes only that object's registration. Both filters own their accepted-message deques and expose no globalQueue argument or srb pointer. Production ingress rings belong to SrbPool. DDQ grants its test class friendship to inspect the original comparison windows without exposing the strategy publicly.
 
 ## Build
+
+After argument validation, Main.cpp prints the Intel compiler version from __INTEL_LLVM_COMPILER, optimization status from __OPTIMIZE__, assertion status from NDEBUG and, on Windows, CRT mode from _DEBUG. These describe the compilation of Main.cpp, not an inferred CMake profile or exact optimization level. Output uses direct std::cout with no helper types or build-injected labels.
 
 The shared UnhumanBinanceDataProcessor, srbBenchmark and ClientBenchmark run configurations select Release and build their matching target before launch. The application explicitly runs from bin/ so sCfg.savePath=../dump/ resolves to the repository dump directory. Debug remains available for deliberate debugging and offline test runs; the local All CTest configuration currently selects Debug, including both benchmarks. Performance comparisons should use the dedicated Release benchmark configurations.
 
@@ -185,3 +187,15 @@ One Intel C/C++ toolchain and one application target, with Debug and Release pro
 The C++ configuration member is `DataSinkCfg::sCfg`; JSON retains the `sCfg` object and the `ingressCpus` key mapped to `sCfg::cliCpus`. The transport configuration uses JSON `sCfg.srbCapacityBytes` (required; the supplied JSON uses 16 MiB per lane) with no separate message-size limit. The ring capacity remains a power of two between 16 bytes and 4 GiB, matching its internal 32-bit payload length. Removed slab/batch/drain settings fail loading. The sink exposes no status report or receive/byte/accepted/overrun counters. Buffer exhaustion still fails explicitly.
 
 `ClientBenchmark` is registered in CTest under the same name, so CLion's `All CTest` includes it. It has a 600-second timeout and runs without other concurrent CTest entries. It prepares 10 million unique 224-byte JSON trade payloads and their WebSocket frames, performs a 100,000-message warmup, then measures three runs with a 4 GiB SRB and no concurrent consumer. The test-only `ClientBenchmark` friend observes SRB publication position from the benchmark thread while the pinned Client worker receives to detect the final successful put without instrumenting production message handling. Full payload/order/timestamp/CID/count verification happens after timing. See IMPLEMENTATION.md for scope, memory requirements and invocation.
+
+## TradeQueue transport argument removal - 2026-11-19
+
+TradeQueue accepts only market and pairsN; its unused srb field and globalQueue argument are removed by user request. DepthQueue subsequently received the same removal. The TradeQueue pointer-identity test is removed, and three local-queue tests no longer construct or inspect an unrelated global queue. This is an explicit exception to exact Python test preservation: 17 TradeQueue cases remain, with existing names, relative order and message/filter assertions preserved. Production ingress remains owned by SrbPool.
+
+TradeQueue declares getMarket, empty, qsize, clear and close in its header and defines them in TradeQueue.cpp. Locking and behavior are unchanged.
+
+## DepthQueue transport argument removal - 2026-11-19
+
+DepthQueue, like TradeQueue, accepts only market and pairsN and has no srb field or globalQueue argument. The unused pointer-identity test is removed; three local-queue cases retain their fixtures and behavior assertions without the unrelated global queue. This user-requested exception to exact Python test preservation leaves 26 DepthQueue cases in their original relative order and with their original names. Production SRBs remain in SrbPool.
+
+DepthQueue declares market, empty, qsize and close in DepthQueue.hpp and defines them in DepthQueue.cpp. Signatures, nodiscard attributes and mutex protection are unchanged.
