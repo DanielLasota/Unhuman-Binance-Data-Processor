@@ -12,7 +12,8 @@ target_link_libraries(URLFactoryTest PRIVATE ubdp_test_options)
 add_test(NAME URLFactoryTest COMMAND URLFactoryTest)
 
 add_executable(SrbBenchmark test/benchmark/SrbBenchmark.cpp core/SRB.cpp)
-target_link_libraries(SrbBenchmark PRIVATE ubdp_test_options)
+target_link_libraries(SrbBenchmark PRIVATE ubdp_options)
+addCompilerInfo(SrbBenchmark test/benchmark/SrbBenchmark.cpp)
 add_test(NAME srbBenchmark COMMAND SrbBenchmark)
 set_tests_properties(srbBenchmark PROPERTIES RUN_SERIAL TRUE)
 
@@ -29,7 +30,8 @@ add_executable(ClientBenchmark
     core/URLFactory.cpp
     utils/Runtime.cpp
 )
-target_link_libraries(ClientBenchmark PRIVATE ubdp_test_options ${runtimeLibs})
+target_link_libraries(ClientBenchmark PRIVATE ubdp_options ${runtimeLibs})
+addCompilerInfo(ClientBenchmark test/benchmark/ClientBenchmark.cpp)
 add_test(NAME ClientBenchmark COMMAND ClientBenchmark)
 set_tests_properties(ClientBenchmark PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
 
