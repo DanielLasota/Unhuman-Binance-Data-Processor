@@ -33,21 +33,45 @@ target_compile_definitions(ubdp_options INTERFACE _CRT_SECURE_NO_WARNINGS NOMINM
 set(runtimeLibs Threads::Threads CURL::libcurl ZLIB::ZLIBSTATIC simdjson)
 
 if(WIN32)
-    target_compile_options(ubdp_options INTERFACE
-        /W4 /EHsc /fp:precise /Qopt-streaming-stores:never
-        "$<$<CONFIG:Debug>:/Od;/Zi>"
-        "$<$<CONFIG:Release>:/O3;/QxHost>"
+    set(FLAGS_INTEL
+        /W4
+        /EHsc
+        /fp:precise
+        /Qopt-streaming-stores:never
+    )
+    set(intelDebugFlags
+        /Od
+        /Zi
+    )
+    set(intelReleaseFlags
+        /O3
+        /QxHost
     )
     target_link_options(ubdp_options INTERFACE "$<$<CONFIG:Debug>:/DEBUG>")
     list(APPEND runtimeLibs bcrypt ws2_32)
 else()
-    target_compile_options(ubdp_options INTERFACE
-        -Wall -Wextra -fp-model=precise -qopt-streaming-stores=never
-        "$<$<CONFIG:Debug>:-O0;-g>"
-        "$<$<CONFIG:Release>:-O3;-xHost>"
+    set(FLAGS_INTEL
+        -Wall
+        -Wextra
+        -fp-model=precise
+        -qopt-streaming-stores=never
+    )
+    set(intelDebugFlags
+        -O0
+        -g
+    )
+    set(intelReleaseFlags
+        -O3
+        -xHost
     )
     list(APPEND runtimeLibs OpenSSL::Crypto)
 endif()
+
+target_compile_options(ubdp_options INTERFACE
+    ${FLAGS_INTEL}
+    "$<$<CONFIG:Debug>:${intelDebugFlags}>"
+    "$<$<CONFIG:Release>:${intelReleaseFlags}>"
+)
 
 add_executable(UnhumanBinanceDataProcessor
     bin/Main.cpp
