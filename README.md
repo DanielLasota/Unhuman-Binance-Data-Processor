@@ -1,13 +1,13 @@
 # Unhuman Binance Data Processor
 
-**Binance market data. Native C++. Built for listening and archiving.**
+**Binance market data. Native C++. Built for archiving.**
 
 `C++26` · `Intel oneAPI` · `CMake` · `Windows x64`
 
 6 950 000
 
-> The v0.2 FIXED-7 pipeline is implemented: six WebSocket owners, SPSC channels, Python-compatible TQ/DDQ predicates, streaming JSON/ZIP64, snapshots and bounded Backblaze upload.
-> Runtime contracts and verification limits are in [IMPLEMENTATION.md](IMPLEMENTATION.md).
+> Configured WebSocket streams feed byte rings, Python-compatible TQ/DDQ filters and periodic JSON/ZIP archiving, with optional snapshots and Backblaze uploads.
+> Module responsibilities, runtime contracts and verification limits are in [MAP.md](MAP.md).
 
 [Quick start](#quick-start) · [Offline tests](#offline-tests) · [Configuration](#configuration) · [Screenshots](#screenshots)
 
@@ -43,7 +43,7 @@ One executable target, two build variants. CLion uses the shared `Debug` and `Re
 | Release | Optimized build for the compilation host | `/O3 /QxHost` |
 
 Both variants use `/fp:precise` and `/Qopt-streaming-stores:never`.
-The rationale and compiler references are in [PROJECT_STATE.md](PROJECT_STATE.md#optimization-flags).
+Target options are defined in [CMakeLists.txt](CMakeLists.txt).
 
 ### Run
 
@@ -60,7 +60,7 @@ try {
 
 ## Offline tests
 
-Tests require Python 3 and an OpenSSL executable for the local TLS fixture. They use loopback servers and need no Binance/B2 credentials. Enable them in both variants:
+The available tests and benchmarks need no Binance/B2 credentials. The legacy runtime/integration block is currently skipped. Enable the available targets in both variants:
 
 ```powershell
 $env:CC = "icx-cl"
@@ -72,7 +72,7 @@ cmake --build build/cli --config Release
 ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
 ```
 
-CTest runs URLFactory assertions, SPSC/runtime checks and local WSS/JSON/ZIP/S3 integration. Assertions remain enabled in Release. No TQ/DDQ tests were added for this implementation stage.
+CTest runs URLFactory, registered queue cases, the manual SRB test and both benchmarks. Run TradeQueueTest and DepthQueueTest without arguments for all 17 and 26 cases: the current CMake registration misses multiline declarations. Assertions remain enabled in Release. ClientBenchmark uses a 4 GiB ring plus prepared messages and needs substantial RAM; use a CTest name filter to select individual suites. Runtime and persistence integration tests are not currently available; see [MAP.md](MAP.md#build-and-verification).
 
 ## Configuration
 
