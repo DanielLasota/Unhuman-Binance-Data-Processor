@@ -1,5 +1,7 @@
 # Working rules
 
+Prefix WebSocket lifecycle console messages with the current UTC ISO 8601 timestamp including milliseconds, using getUtcIsoTs and direct std::cout.
+
 This project is a C++ Binance data sink implementing the v0.2 FIXED-7 baseline. It supports saving only; the listener belongs in a separate repository.
 The current CMake target requests C++26.
 Python reference: `C:\Users\daniel\PycharmProjects\Binance-Data-Processor\binance_data_processor`.
