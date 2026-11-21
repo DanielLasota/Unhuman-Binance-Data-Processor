@@ -65,7 +65,7 @@ void Client::close() {
     if (thread.joinable())
         thread.join();
     if (ws) {
-        std::cout << toString(ap.market) << ' ' << toString(ap.streamType) << " Closing\n";
+        std::cout << getUtcIsoTs() << ' ' << toString(ap.market) << ' ' << toString(ap.streamType) << " Closing\n";
         ws->close();
     }
     ws.reset();

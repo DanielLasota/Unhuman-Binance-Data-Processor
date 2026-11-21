@@ -1,5 +1,7 @@
 # Project map
 
+WebSocket lifecycle console messages (Starting, Closing, started changing ws and websockets switched successfully) use getUtcIsoTs from utils/TimeUtils.hpp as a UTC ISO 8601 millisecond prefix. Client and StreamService emit them directly through std::cout.
+
 ## Configuration parsing simplification - 2026-11-19
 
 `DataSinkCfg::fromFile` checks lookup errors directly for optional scalar fields and required/removed keys, selects save targets with direct branches, and reads the required ingress CPU array without an optional-field wrapper. Missing `streamTypes` in a market object retains Depth and Trade, matching legacy arrays; an explicit empty list still disables that market. `validate` obtains the active markets once and validates/normalizes each instrument in one character loop. Required settings, numeric bounds, duplicate rejection, credential precedence and filesystem error propagation remain enforced. No new types, helpers or dependencies were added.

@@ -1,5 +1,6 @@
 #include "core/StreamSrv.hpp"
 #include "utils/Runtime.hpp"
+#include "utils/TimeUtils.hpp"
 #include <iostream>
 #include <thread>
 #include <utility>
@@ -94,11 +95,11 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
                     cid = oldC->cid;
                     overlap.unlock();
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-                    std::cout << apStr << " websockets switched successfully\n";
+                    std::cout << getUtcIsoTs() << ' ' << apStr << " websockets switched successfully\n";
                 }
 
                 if (!newC && oldC->isOpen() && std::chrono::steady_clock::now() >= deadline && overlap.try_lock()) {
-                    std::cout << apStr << " started changing ws\n";
+                    std::cout << getUtcIsoTs() << ' ' << apStr << " started changing ws\n";
                     newC = std::make_unique<Client>(ap, !oldC->cid, srb, cfg.sCfg);
                     q.setSwitchingWsMode();
                     newC->run(srbMutex);

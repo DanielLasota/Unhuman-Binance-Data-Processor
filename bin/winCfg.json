@@ -25,6 +25,7 @@
         "btcusd_perp"
       ],
       "streamTypes": [
+        "Depth",
         "Trade"
       ]
     }

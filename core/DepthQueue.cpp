@@ -1,5 +1,6 @@
 #include "core/DepthQueue.hpp"
 
+// #include <iostream>
 #include "Exceptions.hpp"
 #include "utils/Runtime.hpp"
 #include <regex>
@@ -8,27 +9,36 @@
 
 
 void DepthQueue::ContinuousListeningStrategy::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
+    // std::cout << "ContinuousListeningStrategy::put: ... cid=" << cid << " whereas accepted cid=" << context.acceptedCid << std::endl;
+
     if (cid != context.acceptedCid)
         return;
 
     context.q.push_back({std::string(msg), ts});
+    // std::cout << "  ContinuousListeningStrategy added" << std::endl;
 }
 
 void DepthQueue::SwitchingWsStrategy::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
+    // std::cout << "SwitchingWsStrategy::put: ... cid=" << cid << " whereas accepted cid=" << context.acceptedCid << std::endl;
+
     if (cid == context.acceptedCid)
         context.q.push_back({std::string(msg), ts});
+
     appendMsgToCompareStruct(cid, context.pairsAmount, msg);
-    if (doLastTwoThrowsMatch(context.pairsAmount, twoLastThrows))
+
+    if (doLastTwoThrowsMatch(context.pairsAmount, twoLastThrows)) {
+        // std::cout << " >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> SWITCHED!!!" << std::endl;
         setNewClientIdAsAccepted();
+    }
 }
 
 void DepthQueue::SwitchingWsStrategy::appendMsgToCompareStruct(
     const bool id,
-    int pairsAmount,
+    const int pairsAmount_,
     const std::string_view msg
 ) {
     auto msgStr = delEventTs(msg);
-    maxLengths.try_emplace(id, pairsAmount);
+    maxLengths.try_emplace(id, pairsAmount_);
     auto &msgs = twoLastThrows[id];
     msgs.push_back(std::move(msgStr));
     while (msgs.size() > static_cast<std::size_t>(maxLengths.at(id)))
@@ -50,8 +60,7 @@ bool DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
     const auto &lastThrow = twoLastThrows.begin()->second;
     const auto &secondLastThrow = std::next(twoLastThrows.begin())->second;
 
-    if (lastThrow.size() != static_cast<std::size_t>(pairsAmount) ||
-        secondLastThrow.size() != static_cast<std::size_t>(pairsAmount))
+    if (lastThrow.size() != static_cast<std::size_t>(pairsAmount) || secondLastThrow.size() != static_cast<std::size_t>(pairsAmount))
         return false;
 
     std::set<std::string> lastThrowStreamsSet;
@@ -66,6 +75,17 @@ bool DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
     if (lastThrowStreamsSet.size() != static_cast<std::size_t>(pairsAmount) ||
         secondLastThrowStreamsSet.size() != static_cast<std::size_t>(pairsAmount))
         return false;
+
+    // std::cout << " " << "):\n";
+    // std::cout << "==========================================="<< "):\n";
+    // std::cout << "lastThrow (" << lastThrow.size() << "):\n";
+    // for (std::size_t i = 0; i < lastThrow.size(); ++i)
+    //     std::cout << "  [" << i << "] " << lastThrow[i] << '\n';
+    // std::cout << "secondLastThrow (" << secondLastThrow.size() << "):\n";
+    // for (std::size_t i = 0; i < secondLastThrow.size(); ++i)
+    //     std::cout << "  [" << i << "] " << secondLastThrow[i] << '\n';
+    // std::cout << "===========================================" << lastThrow.size() << "):\n";
+    // std::cout << std::flush;
 
     return lastThrow == secondLastThrow;
 }

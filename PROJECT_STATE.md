@@ -1,5 +1,11 @@
 # Project state
 
+## WebSocket lifecycle timestamps - 2026-11-21
+
+Added the existing getUtcIsoTs UTC millisecond prefix to Client Closing and StreamService rotation-start and successful-switch messages, matching Starting. Direct std::cout output remains in place. Preserved the user's DepthQueue edits and left Python untouched.
+
+Validation: Intel Debug and Release application builds passed; both executables returned usage on launch without configuration. Reviewed all four lifecycle messages for the shared timestamp prefix. No live connections or rotation were exercised. Evidence: build/WsTimestampCheck.log.
+
 ## TradeQueue unused pair count removal - 2026-11-19
 
 Removed the unused TradeQueue pairsAmount field and pairsN constructor argument. Its explicit constructor now accepts only market. Updated QueuePool and all 21 test constructor calls without changing the 17 test cases, their order, fixtures or assertions. The no-op updatePairsN compatibility method remains; DepthQueue still uses its pair count. Preserved existing user changes and left Python untouched. Updated MAP.md, IMPLEMENTATION.md and AGENTS.md.
