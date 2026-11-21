@@ -35,7 +35,7 @@ cmake --build build/cli --config Debug
 cmake --build build/cli --config Release
 ```
 
-One executable target, two build variants. CLion uses the shared `Debug` and `Release` profiles with the `Intel C++` toolchain:
+One executable target, two build variants. New single-config builds default to Release when no build type is supplied; Ninja Multi-Config also defaults to Release when `--config` is omitted. Existing cached build types remain unchanged. CLion uses the shared `Debug` and `Release` profiles with the `Intel C++` toolchain:
 
 | Variant | Purpose | Main flags |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ try {
 
 ## Offline tests
 
-The available tests and benchmarks need no Binance/B2 credentials. The legacy runtime/integration block is currently skipped. Enable the available targets in both variants:
+The available tests and benchmarks need no Binance/B2 credentials. Enable the available targets in both variants:
 
 ```powershell
 $env:CC = "icx-cl"
@@ -82,7 +82,7 @@ cmake --build build/cli --config Release
 ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
 ```
 
-CTest runs URLFactory, registered queue cases, the manual SRB test and both benchmarks. Run TradeQueueTest and DepthQueueTest without arguments for all 17 and 26 cases: the current CMake registration misses multiline declarations. Assertions remain enabled in Release. ClientBenchmark uses a 4 GiB ring plus prepared messages and needs substantial RAM; use a CTest name filter to select individual suites. Runtime and persistence integration tests are not currently available; see [MAP.md](MAP.md#build-and-verification).
+CTest runs URLFactory, the complete TradeQueueTest and DepthQueueTest suites (17 and 26 cases), the manual SRB test and both benchmarks. Each queue suite preserves the case order defined in C++; pass an exact case name to its executable to run one case. All targets inherit the application's shared compiler/linker options through `ubdp_options`, adding warnings-as-errors and keeping assertions enabled in Release. ClientBenchmark uses a 4 GiB ring plus prepared messages and needs substantial RAM; use `ctest -E 'ClientBenchmark|srbBenchmark'` to skip standalone benchmarks. Runtime and persistence integration tests are not currently available; see [MAP.md](MAP.md#build-and-verification).
 
 ## Configuration
 

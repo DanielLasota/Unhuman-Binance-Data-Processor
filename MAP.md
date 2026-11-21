@@ -22,7 +22,7 @@ Binance **archival sink**, not an order-book engine or listener: combined WebSoc
 | Cloud retry / recovery | [S3Client.cpp](cloud_storage_clients/S3Client.cpp): `uploadParts`; `DataWriter::sendZippedJson` | [EmergencySender.cpp](core/EmergencySender.cpp): `flushZipDirOnce`; `httpRequest` in `Network.cpp` | RAM ZIP first; five primary attempts then spool; recovery deletes only after success. |
 | Snapshot schedule / schema | [SnapshotSrv.cpp](core/SnapshotSrv.cpp): `calcNextSnapshotTime`, `requestSnapshotWithTimestamps` | `URLFactory::getDifferenceDepthSnapshotUrl`; `DataWriter` | Only configured Depth markets; `_rq`/`_rc` always epoch ms; independent of stream cutover. |
 | Config, CPUs, credentials | [DataSinkCfg.cpp](enums/DataSinkCfg.cpp): `fromFile`, `validate`; [sCfg.hpp](enums/sCfg.hpp) | [InstrumentMatrix.hpp](enums/InstrumentMatrix.hpp); [BlobConnParams.cpp](enums/BlobConnParams.cpp); [QueuePool.hpp](core/QueuePool.hpp) | JSON `ingressCpus` maps to C++ `cliCpus`; pools built once; see configuration below. |
-| Build, tests, performance evidence | [CMakeLists.txt](CMakeLists.txt); [Tests.cmake](cmake/Tests.cmake) | [Dependencies.cmake](cmake/Dependencies.cmake); [WriteCompilerInfo.cmake](cmake/WriteCompilerInfo.cmake); [test/benchmark](test/benchmark) | CTest misses multiline queue declarations; legacy integration block skipped; benchmarks are not end-to-end evidence. |
+| Build, tests, performance evidence | [CMakeLists.txt](CMakeLists.txt); [Tests.cmake](cmake/Tests.cmake) | [Dependencies.cmake](cmake/Dependencies.cmake); [WriteCompilerInfo.cmake](cmake/WriteCompilerInfo.cmake); [test/benchmark](test/benchmark) | CTest runs complete queue suites; runtime/integration targets unavailable; benchmarks are not end-to-end evidence. |
 
 ## System architecture
 
@@ -141,20 +141,20 @@ Config path / `savePath` resolve from cwd; `sourcePath` is absolute display meta
 | --- | --- |
 | `URLFactoryTest` | [URLFactoryTest.cpp](test/test/URLFactoryTest.cpp): market URLs, raw trade/depth suffixes, Spot unit query, REST case conversion without input mutation, invalid cases. |
 | `TradeQueueTest`, `DepthQueueTest` | [TradeQueueTest.cpp](test/test/TradeQueueTest.cpp), [DepthQueueTest.cpp](test/test/DepthQueueTest.cpp), [QueueTestSupport.hpp](test/test/QueueTestSupport.hpp): 17 trade / 26 depth compatibility cases, including queue state, timestamps and switching sequences. No-argument execution runs all cases; optional exact name selects one. |
-| CTest queue discovery | [Tests.cmake](cmake/Tests.cmake) regex only recognizes same-line `static void test_...(`: 10 trade / 11 depth cases registered, not the complete suites. Depth `test_comparison_algorithm_benchmark` times six puts over 1,000 runs; narrow comparison timing, not transport throughput. |
+| CTest queue suites | [Tests.cmake](cmake/Tests.cmake) registers `TradeQueueTest` and `DepthQueueTest` without arguments, running all 17 / 26 cases in their C++ execution order. Depth `test_comparison_algorithm_benchmark` times six puts over 1,000 runs; narrow comparison timing, not transport throughput. |
 | `SrbManualTest` / CTest `srbManualTest` | [srbManualTest.cpp](test/test/srbManualTest.cpp): enqueue five synthetic trades, close then drain; prints payloads and checks count/empty. Not a concurrent or comprehensive byte-integrity test. |
 | `SrbBenchmark` / CTest `srbBenchmark` | [SrbBenchmark.cpp](test/benchmark/SrbBenchmark.cpp): 16 MiB ring, 100 hardcoded trades per timed batch; 1,000 warmups, 10,000 samples. Consumer drains outside timing; put return values ignored. Reports batch min/median/p99, not per-message end-to-end latency. |
 | `ClientBenchmark` | [ClientBenchmark.cpp](test/benchmark/ClientBenchmark.cpp): loopback plaintext TCP -> actual WS/Client -> ring. 100k warmup, 10m prepared unique 224-byte payloads, three runs; 4 GiB ring plus frames (~6.2 GiB). CPU mapping hardcoded. Measures delivery after handshake, before post-run integrity/order drain; excludes TLS, queue filters, concurrent consumer and persistence. |
 | **Inactive** `SrbTest.cpp` | [SrbTest.cpp](test/test/SrbTest.cpp): `checkRing`, `checkPutAllocations`, `checkConcurrentChannel`; source includes wrap/full/empty, lifetime copy, large payload, pending-close, allocation counters and 400k-record producer/consumer checks with pauses. No active target calls these functions. |
-| **Skipped** runtime/integration | [Tests.cmake](cmake/Tests.cmake) returns when the absent `core/ArchiveSegmentStore.cpp` is detected; later runtime/collector/Python integration sources are also absent. Those names are historical references, not runnable coverage. |
+| **Unavailable** runtime/integration | Runtime/collector/Python integration sources and `core/ArchiveSegmentStore.cpp` are absent; [Tests.cmake](cmake/Tests.cmake) contains no targets for them. |
 
 After configuring with `-DBUILD_TESTING=ON` and building selected targets, the existing offline CTest selection is:
 
 ```text
-ctest --test-dir build/cli -C Debug -R "^(URLFactoryTest|TestTradeQueue::.*|TestDepthQueue::.*|srbManualTest)$" --output-on-failure --no-tests=error
+ctest --test-dir build/cli -C Debug -R "^(URLFactoryTest|TradeQueueTest|DepthQueueTest|srbManualTest)$" --output-on-failure --no-tests=error
 ```
 
-Use `-C Release` for the other profile and run `TradeQueueTest` / `DepthQueueTest` executables without arguments for full coverage. Unfiltered CTest includes expensive benchmarks. [scripts/BuildLinux.sh](scripts/BuildLinux.sh) selects Linux x86_64 Intel tooling, builds serially, runs CTest excluding both standalone benchmarks and checks runtime libraries; it still inherits queue-registration omissions. `.run/` provides application/benchmark Release configurations and a TradeQueue Debug configuration.
+Use `-C Release` for the other profile. Unfiltered CTest includes expensive benchmarks. [scripts/BuildLinux.sh](scripts/BuildLinux.sh) selects Linux x86_64 Intel tooling, builds serially, runs CTest excluding both standalone benchmarks and checks runtime libraries. `.run/` provides application/benchmark Release configurations and a TradeQueue Debug configuration.
 
 No reproducible current end-to-end report was found in tracked files; README's numeric figure lacks measurement attribution. [Architecture proposal](binance_architecture_v0_2/README.md), [DECISIONS.md](binance_architecture_v0_2/DECISIONS.md), [verification.json](binance_architecture_v0_2/verification.json): proposals/calculations/document checks, not achieved C++ throughput. FIXED-7, slabs/descriptors/reclaim and scale-out are not implemented here; its Linux inspection script is background tooling.
 
