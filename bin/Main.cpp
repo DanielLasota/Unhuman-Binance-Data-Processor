@@ -1,18 +1,16 @@
 #include "data_sink/DataSinkFacade.hpp"
+#include "CompilerInfo.hpp"
 #include <chrono>
 #include <csignal>
 #include <iostream>
 #include <thread>
 
 
+namespace {
+
 volatile std::sig_atomic_t stopRequested = 0;
 
-int main(const int argc, char *argv[]) {
-    if (argc != 2) {
-        std::cout << "Usage: " << argv[0] << " <config.json>\n";
-        return 1;
-    }
-
+void printCompilerInfo() {
     std::cout << "Compiler: Intel oneAPI " << __INTEL_LLVM_COMPILER / 10000 << '.' << __INTEL_LLVM_COMPILER / 100 % 100
               << '.' << __INTEL_LLVM_COMPILER % 100 << '\n';
     std::cout << "Compilation: "
@@ -33,15 +31,24 @@ int main(const int argc, char *argv[]) {
 #endif
               << '\n';
 
+    std::cout << "Compiler command (CMake, Main.cpp):" << compilerCommand << '\n';
+}
+
+void registerSignalHandlers() {
     std::signal(SIGINT, [](int) {
         stopRequested = 1;
     });
     std::signal(SIGTERM, [](int) {
         stopRequested = 1;
     });
+}
+
+int runApplication(const char *configPath) {
+    printCompilerInfo();
+    registerSignalHandlers();
 
     try { // TODO: check whether we can do wo it
-        const auto cfg = DataSinkCfg::fromFile(argv[1]);
+        const auto cfg = DataSinkCfg::fromFile(configPath);
         BinanceDataSink ds(cfg);
         ds.run();
 
@@ -53,4 +60,16 @@ int main(const int argc, char *argv[]) {
         std::cout << error.what() << '\n';
         return 1;
     }
+    return 0;
+}
+
+}
+
+int main(const int argc, char *argv[]) {
+    if (argc != 2) {
+        std::cout << "Usage: " << argv[0] << " <config.json>\n";
+        return 1;
+    }
+
+    return runApplication(argv[1]);
 }

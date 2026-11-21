@@ -120,6 +120,31 @@ target_link_libraries(UnhumanBinanceDataProcessor PRIVATE
         ${UBDP_RUNTIME_LIBS}
 )
 
+if(NOT CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
+    message(FATAL_ERROR "Compiler command reporting requires a Ninja or Makefiles generator.")
+endif()
+set_target_properties(UnhumanBinanceDataProcessor PROPERTIES EXPORT_COMPILE_COMMANDS ON)
+
+set(compilerInfoDir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
+set(compilerObjectDir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/UnhumanBinanceDataProcessor.dir")
+if(is_multi_config)
+    string(APPEND compilerObjectDir "/$<CONFIG>")
+endif()
+add_custom_command(
+        OUTPUT "${compilerInfoDir}/CompilerInfo.hpp"
+        COMMAND "${CMAKE_COMMAND}"
+                "-DcompileCommandsPath=${CMAKE_BINARY_DIR}/compile_commands.json"
+                "-DsourcePath=${CMAKE_CURRENT_SOURCE_DIR}/bin/Main.cpp"
+                "-DobjectPath=${compilerObjectDir}/bin/Main.cpp${CMAKE_CXX_OUTPUT_EXTENSION}"
+                "-DheaderPath=${compilerInfoDir}/CompilerInfo.hpp"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WriteCompilerInfo.cmake"
+        DEPENDS "${CMAKE_BINARY_DIR}/compile_commands.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WriteCompilerInfo.cmake"
+        VERBATIM
+)
+target_sources(UnhumanBinanceDataProcessor PRIVATE "${compilerInfoDir}/CompilerInfo.hpp")
+target_include_directories(UnhumanBinanceDataProcessor PRIVATE "${compilerInfoDir}")
+
 # -----------------------------------------------------------------------------
 # Tests
 # -----------------------------------------------------------------------------
