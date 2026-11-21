@@ -1,12 +1,16 @@
 #include "core/SRB.hpp"
+#include "CompilerInfo.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <iomanip>
 #include <iostream>
+#include <numeric>
 #include <string_view>
 
 
 int main() {
+    std::cout << "Compiler command (CMake, SrbBenchmark.cpp):" << compilerCommand << '\n' << std::flush;
     constexpr std::string_view messages[] = {
         R"({"stream":"btcusdt@trade","data":{"e":"trade","E":1793793600000000,"s":"BTCUSDT","t":4098000000,"p":"68245.13","q":"0.10000000","T":1793793599999958,"m":true,"M":true}})",
         R"({"stream":"ethusdt@trade","data":{"e":"trade","E":1793793600000137,"s":"ETHUSDT","t":4098000001,"p":"2481.20","q":"3.10173123","T":1793793600000095,"m":false,"M":true}})",
@@ -109,6 +113,10 @@ int main() {
         R"({"stream":"linkusdt@trade","data":{"e":"trade","E":1793793600013426,"s":"LINKUSDT","t":4098000098,"p":"11.0699","q":"9.26966054","T":1793793600013384,"m":false,"M":true}})",
         R"({"stream":"ltcusdt@trade","data":{"e":"trade","E":1793793600013563,"s":"LTCUSDT","t":4098000099,"p":"67.706","q":"12.27139177","T":1793793600013521,"m":true,"M":true}})",
     };
+    constexpr std::size_t messageCount = 10000;
+    std::array<std::string_view, messageCount> batch;
+    for (std::size_t i = 0; i < batch.size(); ++i)
+        batch[i] = messages[i % std::size(messages)];
     SRB srb(16 * 1024 * 1024);
     std::array<std::int64_t, 10000> samples;
     std::string msg;
@@ -117,7 +125,7 @@ int main() {
 
     for (int run = -1000; run < static_cast<int>(samples.size()); ++run) {
         const auto start = std::chrono::steady_clock::now();
-        for (const auto message : messages)
+        for (const auto message : batch)
             srb.putNowait(message, 1793793600000000000ULL, false);
         const auto end = std::chrono::steady_clock::now();
         if (run >= 0)
@@ -127,7 +135,15 @@ int main() {
     }
 
     std::ranges::sort(samples);
-    std::cout << "srbBenchmark: 100 trades, 1000 warmup + 10000 measured runs\n"
-              << "100 puts [ns]: min=" << samples.front() << ", median=" << samples[samples.size() / 2]
-              << ", p99=" << samples[samples.size() * 99 / 100] << '\n';
+    const auto mean = std::accumulate(samples.begin(), samples.end(), 0.0) / samples.size();
+    const auto median = (static_cast<double>(samples[samples.size() / 2 - 1]) + samples[samples.size() / 2]) / 2;
+    const auto p99 = samples[samples.size() * 99 / 100];
+    std::cout << std::fixed << std::setprecision(3) << "srbBenchmark: " << messageCount << " trades, 1000 warmup + "
+              << samples.size() << " measured runs\n"
+              << messageCount << " puts [ns]: min=" << samples.front() << ", median=" << median << ", p99=" << p99
+              << ", mean=" << mean << '\n'
+              << "Per put (batch time / " << messageCount
+              << ") [ns]: min=" << static_cast<double>(samples.front()) / messageCount
+              << ", median=" << median / messageCount << ", p99=" << static_cast<double>(p99) / messageCount
+              << ", mean=" << mean / messageCount << '\n';
 }

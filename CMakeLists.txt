@@ -97,30 +97,33 @@ add_executable(UnhumanBinanceDataProcessor
     utils/Runtime.cpp
 )
 target_link_libraries(UnhumanBinanceDataProcessor PRIVATE ubdp_options ${runtimeLibs})
-set_target_properties(UnhumanBinanceDataProcessor PROPERTIES EXPORT_COMPILE_COMMANDS ON)
+function(addCompilerInfo target source)
+    set_target_properties(${target} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
+    set(compilerInfoDir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/${target}")
+    set(compilerInfoHeader "${compilerInfoDir}/CompilerInfo.hpp")
+    set(compilerObjectDir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir")
+    if(isMultiConfig)
+        string(APPEND compilerObjectDir "/$<CONFIG>")
+    endif()
 
-set(compilerInfoDir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
-set(compilerInfoHeader "${compilerInfoDir}/CompilerInfo.hpp")
-set(compilerObjectDir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/UnhumanBinanceDataProcessor.dir")
-if(isMultiConfig)
-    string(APPEND compilerObjectDir "/$<CONFIG>")
-endif()
+    add_custom_command(
+        OUTPUT "${compilerInfoHeader}"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DcompileCommandsPath=${CMAKE_BINARY_DIR}/compile_commands.json"
+            "-DsourcePath=${CMAKE_CURRENT_SOURCE_DIR}/${source}"
+            "-DobjectPath=${compilerObjectDir}/${source}${CMAKE_CXX_OUTPUT_EXTENSION}"
+            "-DheaderPath=${compilerInfoHeader}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WriteCompilerInfo.cmake"
+        DEPENDS
+            "${CMAKE_BINARY_DIR}/compile_commands.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WriteCompilerInfo.cmake"
+        VERBATIM
+    )
+    target_sources(${target} PRIVATE "${compilerInfoHeader}")
+    target_include_directories(${target} PRIVATE "${compilerInfoDir}")
+endfunction()
 
-add_custom_command(
-    OUTPUT "${compilerInfoHeader}"
-    COMMAND "${CMAKE_COMMAND}"
-        "-DcompileCommandsPath=${CMAKE_BINARY_DIR}/compile_commands.json"
-        "-DsourcePath=${CMAKE_CURRENT_SOURCE_DIR}/bin/Main.cpp"
-        "-DobjectPath=${compilerObjectDir}/bin/Main.cpp${CMAKE_CXX_OUTPUT_EXTENSION}"
-        "-DheaderPath=${compilerInfoHeader}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WriteCompilerInfo.cmake"
-    DEPENDS
-        "${CMAKE_BINARY_DIR}/compile_commands.json"
-        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WriteCompilerInfo.cmake"
-    VERBATIM
-)
-target_sources(UnhumanBinanceDataProcessor PRIVATE "${compilerInfoHeader}")
-target_include_directories(UnhumanBinanceDataProcessor PRIVATE "${compilerInfoDir}")
+addCompilerInfo(UnhumanBinanceDataProcessor bin/Main.cpp)
 
 if(BUILD_TESTING)
     enable_testing()

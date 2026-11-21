@@ -1,4 +1,5 @@
 #include "core/Client.hpp"
+#include "CompilerInfo.hpp"
 #include "utils/Runtime.hpp"
 #include <algorithm>
 #include <array>
@@ -6,6 +7,7 @@
 #include <charconv>
 #include <iomanip>
 #include <iostream>
+#include <numeric>
 #include <thread>
 #ifdef _WIN32
 #include <winsock2.h>
@@ -230,6 +232,7 @@ class ClientBenchmark {
 };
 
 int main() try {
+    std::cout << "Compiler command (CMake, ClientBenchmark.cpp):" << compilerCommand << '\n' << std::flush;
     initializeNetwork();
     std::cout << "Client benchmark: loopback TCP -> WebSocket -> Client::poll -> successful SRB putNowait\n"
               << "No TLS, TQ/DDQ or concurrent SRB consumer; Client worker uses configured CPU affinity.\n"
@@ -250,8 +253,13 @@ int main() try {
                   << std::flush;
     }
     std::ranges::sort(seconds);
+    const auto mean = std::accumulate(seconds.begin(), seconds.end(), 0.0) / seconds.size();
     std::cout << "Median seconds=" << seconds[1] << " msg/s=" << messageCount / seconds[1]
-              << " minSeconds=" << seconds.front() << " maxSeconds=" << seconds.back() << '\n';
+              << " minSeconds=" << seconds.front() << " maxSeconds=" << seconds.back() << " meanSeconds=" << mean
+              << '\n'
+              << "Per put (delivery time / " << messageCount << ") [ns]: median=" << seconds[1] * 1e9 / messageCount
+              << " min=" << seconds.front() * 1e9 / messageCount << " max=" << seconds.back() * 1e9 / messageCount
+              << " mean=" << mean * 1e9 / messageCount << '\n';
 } catch (const std::exception &error) {
     std::cout << "Client benchmark failed: " << error.what() << '\n';
     return 1;
