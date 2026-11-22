@@ -142,7 +142,6 @@ class ClientBenchmark {
 #endif
             if (getsockname(listener.handle, reinterpret_cast<sockaddr *>(&address), &addressLength))
                 throw std::runtime_error("Benchmark loopback port lookup failed");
-            std::mutex mutex;
             Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, sCfg);
             client.url = "ws://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/benchmark";
             FailureState failure;
@@ -188,7 +187,7 @@ class ClientBenchmark {
                     failure.capture();
                 }
             });
-            client.run(mutex);
+            client.run();
             auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
             while (!client.isOpen()) {
                 failure.rethrow();

@@ -130,8 +130,12 @@ int main() {
         const auto end = std::chrono::steady_clock::now();
         if (run >= 0)
             samples[run] = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-        while (srb.getNowait(msg, ts, cid)) {
+        for (const auto message : batch) {
+            if (!srb.getNowait(msg, ts, cid) || msg != message || ts != 1793793600000000000ULL || cid)
+                throw std::runtime_error("SRB benchmark record integrity/count mismatch");
         }
+        if (!srb.empty())
+            throw std::runtime_error("SRB benchmark unexpected outstanding records");
     }
 
     std::ranges::sort(samples);
@@ -145,5 +149,6 @@ int main() {
               << "Per put (batch time / " << messageCount
               << ") [ns]: min=" << static_cast<double>(samples.front()) / messageCount
               << ", median=" << median / messageCount << ", p99=" << static_cast<double>(p99) / messageCount
-              << ", mean=" << mean / messageCount << '\n';
+              << ", mean=" << mean / messageCount << '\n'
+              << "Average throughput [puts/1s]: " << messageCount * 1'000'000'000.0 / mean << '\n';
 }

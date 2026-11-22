@@ -53,9 +53,6 @@ void StreamService::run() {
 }
 
 template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &q) {
-    auto &srb = srbPool.getSrb(ap.market, ap.streamType);
-
-    std::mutex srbMutex;
     std::unique_ptr<Client> oldC;
     std::unique_ptr<Client> newC;
     std::unique_lock overlap(overlapLock, std::defer_lock);
@@ -80,8 +77,8 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
         while (!stopFlag.load(std::memory_order_acquire)) {
             try {
                 if (!oldC) {
-                    oldC = std::make_unique<Client>(ap, cid, srb, cfg.sCfg);
-                    oldC->run(srbMutex);
+                    oldC = std::make_unique<Client>(ap, cid, srbPool.getSrb(ap.market, ap.streamType, cid), cfg.sCfg);
+                    oldC->run();
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
 
@@ -100,9 +97,14 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
 
                 if (!newC && oldC->isOpen() && std::chrono::steady_clock::now() >= deadline && overlap.try_lock()) {
                     std::cout << getUtcIsoTs() << ' ' << apStr << " started changing ws\n";
-                    newC = std::make_unique<Client>(ap, !oldC->cid, srb, cfg.sCfg);
+                    newC = std::make_unique<Client>(
+                        ap,
+                        !oldC->cid,
+                        srbPool.getSrb(ap.market, ap.streamType, !oldC->cid),
+                        cfg.sCfg
+                    );
                     q.setSwitchingWsMode();
-                    newC->run(srbMutex);
+                    newC->run();
                 }
 
                 std::this_thread::sleep_for(std::chrono::milliseconds(newC ? 10 : 10'000));
@@ -136,5 +138,6 @@ template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Que
             stopFlag.store(true, std::memory_order_release);
         }
     }
-    srb.close();
+    srbPool.getSrb(ap.market, ap.streamType, false).close();
+    srbPool.getSrb(ap.market, ap.streamType, true).close();
 }

@@ -1,4 +1,5 @@
 #include "core/Client.hpp"
+#include "core/QMsg.hpp"
 #include "utils/Runtime.hpp"
 #include <algorithm>
 #include <array>
@@ -7,11 +8,14 @@
 #include <cstring>
 #include <iostream>
 #include <new>
+#include <deque>
+#include <random>
 #include <thread>
 #include <vector>
 #ifdef _WIN32
 #include <malloc.h>
 #endif
+
 
 thread_local bool countAllocations = false;
 thread_local std::size_t allocations = 0;
@@ -126,6 +130,12 @@ void checkRing() {
 
 void checkPutAllocations() {
     sCfg sCfg;
+    sCfg.srbCapacityBytes = 2048;
+    sCfg.connTimeOutS = 15;
+    sCfg.uploadRetryIntervalS = 5;
+    sCfg.emergencyRetryIntervalS = 3600;
+    sCfg.downstreamCpu = 0;
+    sCfg.cliCpus = {1, 1, 1, 1, 1, 1};
     SRB ring(2048);
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, sCfg);
     std::string msg;
@@ -142,6 +152,79 @@ void checkPutAllocations() {
         assert(first && !full && allocations == 0);
         assert(ring.getNowait(msg, ts, cid) && msg == payload && ts == 42);
     }
+}
+
+void checkReferenceRing() {
+    std::mt19937_64 random(826493);
+    for (std::size_t capacity : {16, 32, 128, 512, 4096}) {
+        SRB ring(capacity);
+        std::deque<QMsg> expected;
+        std::size_t used = 0;
+        std::string msg;
+        std::uint64_t ts;
+        bool cid;
+        auto consume = [&] {
+            const bool available = !expected.empty();
+            assert(ring.peekTimestamp(ts) == available);
+            if (available) {
+                assert(ts == expected.front().ts);
+                assert(ring.peekTimestamp(ts) && ts == expected.front().ts);
+            }
+            assert(ring.getNowait(msg, ts, cid) == available);
+            if (available) {
+                assert(msg == expected.front().msg && ts == expected.front().ts && cid == (ts % 2 != 0));
+                used -= SRB::metaSize + msg.size();
+                expected.pop_front();
+            }
+            assert(ring.empty() == expected.empty());
+        };
+        for (std::uint64_t i = 0; i < 100000; ++i) {
+            if (random() % 3 == 0) {
+                consume();
+                continue;
+            }
+            const std::string payload(random() % (capacity + 1), static_cast<char>(i % 251));
+            const bool fits = payload.size() + SRB::metaSize <= capacity - used;
+            assert(ring.putNowait(payload, i, i % 2 != 0) == fits);
+            if (fits) {
+                used += SRB::metaSize + payload.size();
+                expected.push_back({payload, i});
+            }
+        }
+        ring.close();
+        while (!expected.empty())
+            consume();
+        consume();
+    }
+}
+
+void checkProducerHandoff() {
+    SRB ring(512);
+    std::atomic<bool> failed{false};
+    std::thread consumer([&] {
+        std::string msg;
+        std::uint64_t ts;
+        bool cid;
+        for (std::uint64_t i = 0; i < 20000; ++i) {
+            while (!ring.getNowait(msg, ts, cid))
+                std::this_thread::yield();
+            if (ts != i || msg != std::to_string(i) || cid != (i % 2 != 0))
+                failed.store(true);
+        }
+    });
+    for (std::uint64_t generation = 0; generation < 20; ++generation) {
+        std::thread producer([&] {
+            for (std::uint64_t i = generation * 1000; i < (generation + 1) * 1000; ++i) {
+                const auto msg = std::to_string(i);
+                while (!ring.putNowait(msg, i, i % 2 != 0))
+                    std::this_thread::yield();
+            }
+        });
+        producer.join();
+    }
+    ring.close();
+    consumer.join();
+    assert(!failed.load() && ring.empty());
 }
 
 void checkConcurrentChannel(bool pin) {
@@ -224,4 +307,46 @@ void checkConcurrentChannel(bool pin) {
               << ",\"putP99Ns\":" << putLatencies[putLatencies.size() * 99 / 100]
               << ",\"receiveP50Ns\":" << latencies[latencies.size() / 2]
               << ",\"receiveP99Ns\":" << latencies[latencies.size() * 99 / 100] << "}\n";
+}
+
+void checkClientFailure() {
+    sCfg cfg;
+    cfg.srbCapacityBytes = 128;
+    cfg.connTimeOutS = 15;
+    cfg.uploadRetryIntervalS = 5;
+    cfg.emergencyRetryIntervalS = 3600;
+    cfg.downstreamCpu = 0;
+    cfg.cliCpus.fill(-1);
+    SRB ring(cfg.srbCapacityBytes);
+    Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, cfg);
+    client.rethrowIfFailed();
+    client.run();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    bool observed = false;
+    while (!observed && std::chrono::steady_clock::now() < deadline) {
+        try {
+            client.rethrowIfFailed();
+        } catch (const std::invalid_argument &) {
+            observed = true;
+        }
+        std::this_thread::yield();
+    }
+    assert(observed);
+    bool closeFailed = false;
+    try {
+        client.close();
+    } catch (const std::invalid_argument &) {
+        closeFailed = true;
+    }
+    assert(closeFailed && !client.isOpen() && ring.empty());
+}
+
+int main() {
+    checkRing();
+    checkReferenceRing();
+    checkPutAllocations();
+    checkProducerHandoff();
+    checkConcurrentChannel(false);
+    checkClientFailure();
+    std::cout << "SRB boundaries, reference FIFO, allocation, handoff and concurrent checks passed\n";
 }

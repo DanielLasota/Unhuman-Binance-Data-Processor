@@ -35,6 +35,31 @@ addCompilerInfo(ClientBenchmark test/benchmark/ClientBenchmark.cpp)
 add_test(NAME ClientBenchmark COMMAND ClientBenchmark)
 set_tests_properties(ClientBenchmark PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
 
+add_executable(SrbTest
+    test/test/SrbTest.cpp
+    core/Client.cpp
+    core/SRB.cpp
+    core/WebSocket.cpp
+    core/Network.cpp
+    core/URLFactory.cpp
+    utils/Runtime.cpp
+)
+target_link_libraries(SrbTest PRIVATE ubdp_test_options ${runtimeLibs})
+add_test(NAME SrbTest COMMAND SrbTest)
+set_tests_properties(SrbTest PROPERTIES TIMEOUT 60)
+
+add_executable(QueueFeederTest
+    test/test/QueueFeederTest.cpp
+    core/QueueFeeder.cpp
+    core/SRB.cpp
+    core/TradeQueue.cpp
+    core/DepthQueue.cpp
+    utils/Runtime.cpp
+)
+target_link_libraries(QueueFeederTest PRIVATE ubdp_test_options Threads::Threads simdjson)
+add_test(NAME QueueFeederTest COMMAND QueueFeederTest)
+set_tests_properties(QueueFeederTest PROPERTIES TIMEOUT 60)
+
 foreach(queueType IN ITEMS TradeQueue DepthQueue)
     set(testTarget "${queueType}Test")
     add_executable(${testTarget} "test/test/${testTarget}.cpp" "core/${queueType}.cpp" utils/Runtime.cpp)
