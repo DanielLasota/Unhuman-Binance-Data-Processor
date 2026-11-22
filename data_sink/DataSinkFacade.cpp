@@ -25,7 +25,7 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
                 std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.sCfg.emergencyRetryIntervalS);
 
         if (this->cfg.sCfg.showLogo)
-            std::cout << '\n' << binanceArchiverLogo << '\n';
+            std::cout << '\n' << unhumanArchiverLogo << '\n';
 
         std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
     }
