@@ -7,6 +7,9 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#ifdef _WIN32
+#include <winsock2.h>
+#endif
 
 
 namespace {
@@ -87,6 +90,28 @@ WebSocket::WebSocket(const std::string &url, const std::string &caFile, int conn
     }
     configureHttp(handle, transportUrl, caFile, connectTimeoutSeconds);
     curl_easy_setopt(handle, CURLOPT_CONNECT_ONLY, 1L);
+#ifdef _WIN32
+    if (curl_easy_setopt(
+            handle,
+            CURLOPT_SOCKOPTFUNCTION,
+            +[](void *, curl_socket_t socket, curlsocktype) -> int {
+                const int receiveBytes = 2 * 1024 * 1024;
+                return setsockopt(
+                           socket,
+                           SOL_SOCKET,
+                           SO_RCVBUF,
+                           reinterpret_cast<const char *>(&receiveBytes),
+                           sizeof(receiveBytes)
+                       ) == 0
+                    ? CURL_SOCKOPT_OK
+                    : CURL_SOCKOPT_ERROR;
+            }
+        ) != CURLE_OK) {
+        curl_multi_cleanup(multi);
+        curl_easy_cleanup(handle);
+        throw std::runtime_error("Cannot configure WebSocket receive buffer");
+    }
+#endif
     if (curl_multi_add_handle(multi, handle) != CURLM_OK) {
         curl_multi_cleanup(multi);
         curl_easy_cleanup(handle);

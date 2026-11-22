@@ -21,12 +21,13 @@ class Client {
 
         Client(const AssetParams &ap, bool cid, SRB &srb, const sCfg &sCfg);
 
-        void run(std::mutex &mutex);
+        void run();
 
         void close();
 
         void rethrowIfFailed() const {
-            failure.rethrow();
+            if (failure.failed())
+                failure.rethrow();
         }
 
         bool putNowait(std::string_view msg, std::uint64_t ts) noexcept {
@@ -40,7 +41,7 @@ class Client {
     private:
         friend class ClientBenchmark;
 
-        bool poll(std::mutex &mutex);
+        bool poll();
 
         SRB &srb;
         sCfg sCfg;

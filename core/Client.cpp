@@ -14,22 +14,22 @@ Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const ::sCfg &sC
     url(URLFactory::getStreamUrl(ap)) {
 }
 
-void Client::run(std::mutex &mutex) {
-    thread = std::jthread([this, &mutex](std::stop_token stop) {
+void Client::run() {
+    thread = std::jthread([this](std::stop_token stop) {
         try {
             pinThread(sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]);
 
             std::cout
-            << getUtcIsoTs() << ' '
-            << toString(ap.market) << ' '
-            << toString(ap.streamType)
-            << " Core: " << sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]
+            << getUtcIsoTs()
+            << ' ' << toString(ap.market)
+            << ' ' << toString(ap.streamType)
+            << " cid=" << cid
+            << " Core=" << sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]
             << " Starting\n";
 
             ws = std::make_unique<WebSocket>(url, sCfg.caFile, sCfg.connTimeOutS);
             while (!stop.stop_requested()) {
-                poll(mutex); //todo: wyjebac te wszystkie checki z hot pathu
-                //todo: chyba bedzie trzeba wyjebac mutex, chyba bedzie trzeba zrobic tak, ze kazdy cli ma swoj srb.
+                poll();
                 open.store(ws->isOpen(), std::memory_order_release);
             }
         } catch (...) {
@@ -39,7 +39,7 @@ void Client::run(std::mutex &mutex) {
     });
 }
 
-bool Client::poll(std::mutex &mutex) {
+bool Client::poll() {
     const bool progress = ws->poll([&](const std::string_view msg, const std::uint64_t ns) {
         // if (msg.find("\"stream\"") == std::string_view::npos) {
         //     thread_local simdjson::dom::parser parser;
@@ -49,7 +49,6 @@ bool Client::poll(std::mutex &mutex) {
         //         throw std::runtime_error("WebSocket server requested reconnect or rejected a request");
         //     return;
         // }
-        const std::lock_guard lock(mutex);
         if (!putNowait(msg, ns))
             throw BufferOverrun("Ingress byte ring exhausted; stream stopped with explicit gap");
     });
@@ -65,7 +64,12 @@ void Client::close() {
     if (thread.joinable())
         thread.join();
     if (ws) {
-        std::cout << getUtcIsoTs() << ' ' << toString(ap.market) << ' ' << toString(ap.streamType) << " Closing\n";
+        std::cout
+        << getUtcIsoTs()
+        << ' ' << toString(ap.market)
+        << ' ' << toString(ap.streamType)
+        << " cid=" << cid
+        << " Closing\n";
         ws->close();
     }
     ws.reset();
