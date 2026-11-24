@@ -34,7 +34,7 @@
   "time": {
     "fileDurationSeconds": 60,
     "snapshotIntervalSeconds": 180,
-    "wsLifetimeSeconds": 30
+    "wsLifetimeSeconds": 1800
   },
   "blobConnParamsEnv": "C:/Users/daniel/Documents/env/binance1-test.env",
   "saveTarget": "backblaze",

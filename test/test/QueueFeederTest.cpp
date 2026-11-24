@@ -37,7 +37,7 @@ std::string depthMessage(std::size_t i, bool cid) {
         "@depth@100ms\",\"data\":{\"E\":" + std::to_string(cid ? 23 : 17) + ",\"u\":" + std::to_string(i) + "}}";
 }
 
-void checkMerge(int order) {
+void checkAlternating(int order) {
     auto cfg = makeCfg();
     cfg.instruments.usdMFutures.pairs = cfg.instruments.spot.pairs;
     QueuePool queuePool(cfg);
@@ -99,44 +99,96 @@ void checkSingleRing(bool cid) {
     q.acceptedCid = cid;
     q.notAcceptedCid = !cid;
     auto &srb = srbPool.getSrb(Market::Spot, StreamType::TradeStream, cid);
-    assert(srb.putNowait(tradeMessage(0), 3000, cid));
-    assert(srb.putNowait(tradeMessage(1), 1000, cid));
+    constexpr std::size_t count = 130;
+    for (std::size_t i = 0; i < count; ++i)
+        assert(srb.putNowait(tradeMessage(i), (count - i) * 1000, cid));
     for (auto &[key, ring] : srbPool.srbs)
         ring.close();
     QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
     feeder.run();
-    assert(q.getNowait() == withReceiveTimestamp(tradeMessage(0), 3));
-    assert(q.getNowait() == withReceiveTimestamp(tradeMessage(1), 1));
+    assert(q.qsize() == count);
+    for (std::size_t i = 0; i < count; ++i)
+        assert(q.getNowait() == withReceiveTimestamp(tradeMessage(i), count - i));
     assert(q.empty());
 }
 
-void checkSubUnitOrdering() {
+void checkTimestampWindow(std::uint64_t differenceNs, bool earlierCid) {
     auto cfg = makeCfg();
     cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
     QueuePool queuePool(cfg);
     SrbPool srbPool(cfg);
     auto &q = std::get<TradeQueue>(*queuePool.getQueue(Market::Spot, StreamType::TradeStream));
     q.setSwitchingWsMode();
+    const std::uint64_t tsA = 1'000'000'000 + (earlierCid ? differenceNs : 0);
+    const std::uint64_t tsB = 1'000'000'000 + (earlierCid ? 0 : differenceNs);
     for (bool cid : {false, true}) {
         auto &srb = srbPool.getSrb(Market::Spot, StreamType::TradeStream, cid);
-        assert(srb.putNowait(tradeMessage(0), cid ? 1000001 : 1000003, cid));
-        assert(srb.putNowait(tradeMessage(1), cid ? 1000002 : 1000004, cid));
+        assert(srb.putNowait(tradeMessage(0), cid ? tsB : tsA, cid));
+        assert(srb.putNowait(tradeMessage(1), cid ? tsB : tsA, cid));
         srb.close();
     }
     QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
     feeder.run();
-    assert(!q.didWsSwitch.load() && !q.acceptedCid && q.qsize() == 2);
-    assert(q.getNowait() == withReceiveTimestamp(tradeMessage(0), 1000));
-    assert(q.getNowait() == withReceiveTimestamp(tradeMessage(1), 1000));
+    const bool shouldSwitch = differenceNs <= 50'000'000;
+    assert(q.didWsSwitch.load() == shouldSwitch && q.acceptedCid == shouldSwitch && q.qsize() == 2);
+    assert(q.getNowait() == withReceiveTimestamp(tradeMessage(0), roundEpochNsToUs(tsA)));
+    assert(q.getNowait() == withReceiveTimestamp(tradeMessage(1), roundEpochNsToUs(shouldSwitch ? tsB : tsA)));
+    assert(q.empty());
 }
 
-void checkConcurrentDrain() {
+void checkBacklogAlignment(bool oldCid) {
+    auto cfg = makeCfg();
+    QueuePool queuePool(cfg);
+    SrbPool srbPool(cfg);
+    constexpr std::size_t count = 134;
+    for (auto &[key, queue] : queuePool.qLookup) {
+        std::visit(
+            [oldCid](auto &q) {
+                q.acceptedCid = oldCid;
+                q.notAcceptedCid = !oldCid;
+                q.setSwitchingWsMode();
+            },
+            queue
+        );
+        for (bool cid : {false, true}) {
+            auto &srb = srbPool.getSrb(key.first, key.second, cid);
+            for (std::size_t i = cid == oldCid ? 0 : 2; i < count; ++i) {
+                const auto msg = key.second == StreamType::TradeStream ? tradeMessage(i) : depthMessage(i, cid);
+                assert(srb.putNowait(msg, 1'000'000'000 + i * 100'000'000, cid));
+            }
+            srb.close();
+        }
+    }
+    QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
+    feeder.run();
+    for (auto &[key, queue] : queuePool.qLookup) {
+        std::visit(
+            [&](auto &q) {
+                assert(q.didWsSwitch.load() && q.acceptedCid == !oldCid && q.qsize() == count);
+                const std::size_t switchAt = key.second == StreamType::TradeStream ? 3 : 4;
+                for (std::size_t i = 0; i < count; ++i) {
+                    const bool cid = i < switchAt ? oldCid : !oldCid;
+                    const auto msg = key.second == StreamType::TradeStream ? tradeMessage(i) : depthMessage(i, cid);
+                    assert(q.getNowait() == withReceiveTimestamp(msg, 1'000'000 + i * 100'000));
+                }
+                assert(q.empty());
+            },
+            queue
+        );
+    }
+    for (auto &[key, srb] : srbPool.srbs)
+        assert(srb.empty());
+}
+
+void checkConcurrentDrain(bool acceptedCid) {
     auto cfg = makeCfg();
     cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
     cfg.sCfg.srbCapacityBytes = 1024;
     QueuePool queuePool(cfg);
     SrbPool srbPool(cfg);
     auto &q = std::get<TradeQueue>(*queuePool.getQueue(Market::Spot, StreamType::TradeStream));
+    q.acceptedCid = acceptedCid;
+    q.notAcceptedCid = !acceptedCid;
     QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
     std::thread consumer([&] {
         feeder.run();
@@ -167,10 +219,15 @@ void checkConcurrentDrain() {
 
 int main() {
     for (int order = 0; order < 3; ++order)
-        checkMerge(order);
+        checkAlternating(order);
     checkSingleRing(false);
     checkSingleRing(true);
-    checkSubUnitOrdering();
-    checkConcurrentDrain();
-    std::cout << "Dual-ring merge, ties, FIFO, TQ/DQ cutover and concurrent shutdown checks passed\n";
+    for (bool earlierCid : {false, true})
+        for (std::uint64_t differenceNs : {0ULL, 49'999'999ULL, 50'000'000ULL, 50'000'001ULL, 500'000'000ULL})
+            checkTimestampWindow(differenceNs, earlierCid);
+    checkBacklogAlignment(false);
+    checkBacklogAlignment(true);
+    checkConcurrentDrain(false);
+    checkConcurrentDrain(true);
+    std::cout << "Dual-ring timestamp alignment, tolerance, alternation, FIFO, cutover and shutdown checks passed\n";
 }
