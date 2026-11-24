@@ -1,5 +1,5 @@
-#include "core/QueueFeeder.hpp"
-#include "core/QueuePool.hpp"
+#include "core/QFeeder.hpp"
+#include "core/QPool.hpp"
 #include "core/SrbPool.hpp"
 #include "utils/Runtime.hpp"
 #include <cassert>
@@ -40,11 +40,11 @@ std::string depthMessage(std::size_t i, bool cid) {
 void checkAlternating(int order) {
     auto cfg = makeCfg();
     cfg.instruments.usdMFutures.pairs = cfg.instruments.spot.pairs;
-    QueuePool queuePool(cfg);
+    QPool qPool(cfg);
     SrbPool srbPool(cfg);
-    assert(srbPool.srbs.size() == 8);
+    assert(srbPool.srbPool.size() == 8);
     constexpr std::size_t count = 130;
-    for (auto &[key, queue] : queuePool.qLookup) {
+    for (auto &[key, queue] : qPool.qLookup) {
         std::visit(
             [](auto &q) {
                 q.setSwitchingWsMode();
@@ -64,9 +64,9 @@ void checkAlternating(int order) {
             srb.close();
         }
     }
-    QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
-    feeder.run();
-    for (auto &[key, queue] : queuePool.qLookup) {
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
+    qFeeder.run();
+    for (auto &[key, queue] : qPool.qLookup) {
         std::visit(
             [&](auto &q) {
                 assert(q.didWsSwitch.load() && q.acceptedCid && q.qsize() == count);
@@ -86,26 +86,26 @@ void checkAlternating(int order) {
             queue
         );
     }
-    for (auto &[key, srb] : srbPool.srbs)
+    for (auto &[key, srb] : srbPool.srbPool)
         assert(srb.empty());
 }
 
 void checkSingleRing(bool cid) {
     auto cfg = makeCfg();
     cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
-    QueuePool queuePool(cfg);
+    QPool qPool(cfg);
     SrbPool srbPool(cfg);
-    auto &q = std::get<TradeQueue>(*queuePool.getQueue(Market::Spot, StreamType::TradeStream));
+    auto &q = std::get<TradeQueue>(*qPool.getQueue(Market::Spot, StreamType::TradeStream));
     q.acceptedCid = cid;
     q.notAcceptedCid = !cid;
     auto &srb = srbPool.getSrb(Market::Spot, StreamType::TradeStream, cid);
     constexpr std::size_t count = 130;
     for (std::size_t i = 0; i < count; ++i)
         assert(srb.putNowait(tradeMessage(i), (count - i) * 1000, cid));
-    for (auto &[key, ring] : srbPool.srbs)
+    for (auto &[key, ring] : srbPool.srbPool)
         ring.close();
-    QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
-    feeder.run();
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
+    qFeeder.run();
     assert(q.qsize() == count);
     for (std::size_t i = 0; i < count; ++i)
         assert(q.getNowait() == withReceiveTimestamp(tradeMessage(i), count - i));
@@ -115,9 +115,9 @@ void checkSingleRing(bool cid) {
 void checkTimestampWindow(std::uint64_t differenceNs, bool earlierCid) {
     auto cfg = makeCfg();
     cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
-    QueuePool queuePool(cfg);
+    QPool qPool(cfg);
     SrbPool srbPool(cfg);
-    auto &q = std::get<TradeQueue>(*queuePool.getQueue(Market::Spot, StreamType::TradeStream));
+    auto &q = std::get<TradeQueue>(*qPool.getQueue(Market::Spot, StreamType::TradeStream));
     q.setSwitchingWsMode();
     const std::uint64_t tsA = 1'000'000'000 + (earlierCid ? differenceNs : 0);
     const std::uint64_t tsB = 1'000'000'000 + (earlierCid ? 0 : differenceNs);
@@ -127,8 +127,8 @@ void checkTimestampWindow(std::uint64_t differenceNs, bool earlierCid) {
         assert(srb.putNowait(tradeMessage(1), cid ? tsB : tsA, cid));
         srb.close();
     }
-    QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
-    feeder.run();
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
+    qFeeder.run();
     const bool shouldSwitch = differenceNs <= 50'000'000;
     assert(q.didWsSwitch.load() == shouldSwitch && q.acceptedCid == shouldSwitch && q.qsize() == 2);
     assert(q.getNowait() == withReceiveTimestamp(tradeMessage(0), roundEpochNsToUs(tsA)));
@@ -138,10 +138,10 @@ void checkTimestampWindow(std::uint64_t differenceNs, bool earlierCid) {
 
 void checkBacklogAlignment(bool oldCid) {
     auto cfg = makeCfg();
-    QueuePool queuePool(cfg);
+    QPool qPool(cfg);
     SrbPool srbPool(cfg);
     constexpr std::size_t count = 134;
-    for (auto &[key, queue] : queuePool.qLookup) {
+    for (auto &[key, queue] : qPool.qLookup) {
         std::visit(
             [oldCid](auto &q) {
                 q.acceptedCid = oldCid;
@@ -159,9 +159,9 @@ void checkBacklogAlignment(bool oldCid) {
             srb.close();
         }
     }
-    QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
-    feeder.run();
-    for (auto &[key, queue] : queuePool.qLookup) {
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
+    qFeeder.run();
+    for (auto &[key, queue] : qPool.qLookup) {
         std::visit(
             [&](auto &q) {
                 assert(q.didWsSwitch.load() && q.acceptedCid == !oldCid && q.qsize() == count);
@@ -176,7 +176,7 @@ void checkBacklogAlignment(bool oldCid) {
             queue
         );
     }
-    for (auto &[key, srb] : srbPool.srbs)
+    for (auto &[key, srb] : srbPool.srbPool)
         assert(srb.empty());
 }
 
@@ -184,14 +184,14 @@ void checkConcurrentDrain(bool acceptedCid) {
     auto cfg = makeCfg();
     cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
     cfg.sCfg.srbCapacityBytes = 1024;
-    QueuePool queuePool(cfg);
+    QPool qPool(cfg);
     SrbPool srbPool(cfg);
-    auto &q = std::get<TradeQueue>(*queuePool.getQueue(Market::Spot, StreamType::TradeStream));
+    auto &q = std::get<TradeQueue>(*qPool.getQueue(Market::Spot, StreamType::TradeStream));
     q.acceptedCid = acceptedCid;
     q.notAcceptedCid = !acceptedCid;
-    QueueFeeder feeder(queuePool, srbPool, cfg.sCfg);
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
     std::thread consumer([&] {
-        feeder.run();
+        qFeeder.run();
     });
     std::array<std::thread, 2> producers;
     constexpr std::size_t count = 20000;
@@ -207,13 +207,13 @@ void checkConcurrentDrain(bool acceptedCid) {
     }
     for (auto &producer : producers)
         producer.join();
-    for (auto &[key, srb] : srbPool.srbs)
+    for (auto &[key, srb] : srbPool.srbPool)
         srb.close();
     consumer.join();
     assert(q.qsize() == count);
     for (std::size_t i = 0; i < count; ++i)
         assert(q.getNowait() == withReceiveTimestamp(tradeMessage(i), i));
-    for (auto &[key, srb] : srbPool.srbs)
+    for (auto &[key, srb] : srbPool.srbPool)
         assert(srb.empty());
 }
 

@@ -8,16 +8,16 @@
 class SrbPool {
     public:
         explicit SrbPool(const DataSinkCfg &cfg) {
-            for (auto market : cfg.instruments.getMarkets())
-                for (auto streamType : cfg.instruments.getStreamTypes(market)) {
-                    srbs.try_emplace(2 * apSrbIdx(market, streamType), cfg.sCfg.srbCapacityBytes);
-                    srbs.try_emplace(2 * apSrbIdx(market, streamType) + 1, cfg.sCfg.srbCapacityBytes);
+            for (const auto m : cfg.instruments.getMarkets())
+                for (const auto st : cfg.instruments.getStreamTypes(m)) {
+                    srbPool.try_emplace(2 * apSrbIdx(m, st), cfg.sCfg.srbCapacityBytes);
+                    srbPool.try_emplace(2 * apSrbIdx(m, st) + 1, cfg.sCfg.srbCapacityBytes);
                 }
         }
 
-        std::map<std::size_t, SRB> srbs;
+        std::map<std::size_t, SRB> srbPool;
 
-        SRB &getSrb(Market market, StreamType streamType, bool cid) {
-            return srbs.at(2 * apSrbIdx(market, streamType) + static_cast<std::size_t>(cid));
+        SRB &getSrb(const Market m, const StreamType st, const bool cid) {
+            return srbPool.at(2 * apSrbIdx(m, st) + static_cast<std::size_t>(cid));
         }
 };
