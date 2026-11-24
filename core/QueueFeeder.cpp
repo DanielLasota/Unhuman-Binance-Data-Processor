@@ -13,6 +13,7 @@ QueueFeeder::QueueFeeder(QueuePool &queuePool, SrbPool &srbPool, const sCfg &sCf
 
 void QueueFeeder::run() {
     pinThread(runtimeCfg.downstreamCpu);
+    constexpr std::uint64_t receiveToleranceNs = 50'000'000;
     std::string msg;
     std::uint64_t ts;
     bool cid;
@@ -22,7 +23,7 @@ void QueueFeeder::run() {
     do {
         allDone = true;
         for (auto &[key, queue] : queuePool.qLookup) {
-            std::visit( //todo: sprobowac najprostsze na swiecie rozwiazanie gdzie sciagamy po jednej wiadomosci per set ab albo round robin i uj
+            std::visit(
                 [&](auto &q) {
                     auto &srbA = srbPool.getSrb(key.first, key.second, false);
                     auto &srbB = srbPool.getSrb(key.first, key.second, true);
@@ -35,7 +36,13 @@ void QueueFeeder::run() {
                         const bool hasB = srbB.peekTimestamp(tsB);
                         if (!hasA && !hasB)
                             break;
-                        const bool takeB = hasB && (!hasA || tsB < tsA || (tsA == tsB && next));
+                        bool takeB = hasB && (!hasA || next);
+                        if (hasA && hasB) {
+                            if (tsA < tsB && tsB - tsA > receiveToleranceNs)
+                                takeB = false;
+                            else if (tsB < tsA && tsA - tsB > receiveToleranceNs)
+                                takeB = true;
+                        }
                         auto &srb = takeB ? srbB : srbA;
                         if (!srb.getNowait(msg, ts, cid))
                             throw std::logic_error("SRB record disappeared after peek");
