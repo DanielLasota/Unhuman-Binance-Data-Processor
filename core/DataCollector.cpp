@@ -1,14 +1,14 @@
 #include "core/DataCollector.hpp"
 #include "core/DataWriter.hpp"
-#include "core/QueuePool.hpp"
+#include "core/QPool.hpp"
 #include "utils/FileUtils.hpp"
 #include "utils/Runtime.hpp"
 #include <tuple>
 
 
-DataCollector::DataCollector(const DataSinkCfg &cfg, QueuePool &queuePool, const std::atomic<bool> &stopFlag):
+DataCollector::DataCollector(const DataSinkCfg &cfg, QPool &qPool, const std::atomic<bool> &stopFlag):
     cfg(cfg),
-    queuePool(queuePool),
+    qPool(qPool),
     stopFlag(stopFlag) {
 }
 
@@ -25,7 +25,7 @@ void DataCollector::run() {
         running = sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.time.fileDurationSeconds));
         std::map<std::tuple<Market, StreamType, std::string>, std::string> buffers;
 
-        for (auto &[key, queue] : queuePool.qLookup) {
+        for (auto &[key, queue] : qPool.qLookup) {
             std::visit(
                 [&](auto &q) {
                     for (auto remaining = q.qsize(); remaining > 0; --remaining) {

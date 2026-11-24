@@ -1,7 +1,7 @@
 #pragma once
 
 #include "enums/DataSinkCfg.hpp"
-#include "core/QueueFeeder.hpp"
+#include "core/QFeeder.hpp"
 #include "core/DataCollector.hpp"
 #include "core/StreamSrv.hpp"
 #include "core/SnapshotSrv.hpp"
@@ -25,11 +25,11 @@ class BinanceDataSink {
     private:
         DataSinkCfg cfg;
 
-        QueuePool queuePool;
+        QPool qPool;
         SrbPool srbPool;
-        std::unique_ptr<QueueFeeder> queueFeeder;
+        std::unique_ptr<QFeeder> qFeeder;
         std::unique_ptr<DataCollector> dataCollector;
-        std::unique_ptr<StreamService> streamSrv;
+        std::unique_ptr<StreamSrv> streamSrv;
         std::unique_ptr<SnapshotSrv> snapshotSrv;
         std::unique_ptr<EmergencySender> emergencySender;
 

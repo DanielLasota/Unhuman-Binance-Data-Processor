@@ -48,17 +48,17 @@ target_link_libraries(SrbTest PRIVATE ubdp_test_options ${runtimeLibs})
 add_test(NAME SrbTest COMMAND SrbTest)
 set_tests_properties(SrbTest PROPERTIES TIMEOUT 60)
 
-add_executable(QueueFeederTest
-    test/test/QueueFeederTest.cpp
-    core/QueueFeeder.cpp
+add_executable(QFeederTest
+    test/test/QFeederTest.cpp
+    core/QFeeder.cpp
     core/SRB.cpp
     core/TradeQueue.cpp
     core/DepthQueue.cpp
     utils/Runtime.cpp
 )
-target_link_libraries(QueueFeederTest PRIVATE ubdp_test_options Threads::Threads simdjson)
-add_test(NAME QueueFeederTest COMMAND QueueFeederTest)
-set_tests_properties(QueueFeederTest PROPERTIES TIMEOUT 60)
+target_link_libraries(QFeederTest PRIVATE ubdp_test_options Threads::Threads simdjson)
+add_test(NAME QFeederTest COMMAND QFeederTest)
+set_tests_properties(QFeederTest PROPERTIES TIMEOUT 60)
 
 foreach(queueType IN ITEMS TradeQueue DepthQueue)
     set(testTarget "${queueType}Test")

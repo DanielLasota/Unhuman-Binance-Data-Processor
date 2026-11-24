@@ -7,27 +7,27 @@
 #include <vector>
 
 
-StreamService::StreamService(
+StreamSrv::StreamSrv(
     DataSinkCfg cfg,
-    QueuePool &queuePool,
+    QPool &qPool,
     std::atomic<bool> &stopFlag,
     SrbPool &srbPool,
     FailureState &failure
 ):
     cfg(std::move(cfg)),
-    queuePool(queuePool),
+    qPool(qPool),
     stopFlag(stopFlag),
     srbPool(srbPool),
     failure(failure) {
 }
 
-void StreamService::run() {
+void StreamSrv::run() {
     std::vector<std::thread> tasks;
 
     try {
         pinThread(cfg.sCfg.downstreamCpu);
 
-        for (auto &[key, queue] : queuePool.qLookup) {
+        for (auto &[key, queue] : qPool.qLookup) {
             AssetParams ap{key.first, key.second, cfg.instruments.getPairs(key.first), {}};
             tasks.emplace_back([this, ap, &queue] {
                 std::visit(
@@ -48,11 +48,11 @@ void StreamService::run() {
         if (t.joinable())
             t.join();
 
-    for (auto &[key, srb] : srbPool.srbs)
+    for (auto &[key, srb] : srbPool.srbPool)
         srb.close();
 }
 
-template <class Queue> void StreamService::streamLoop(const AssetParams &ap, Queue &q) {
+template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &q) {
     std::unique_ptr<Client> oldC;
     std::unique_ptr<Client> newC;
     std::unique_lock overlap(overlapLock, std::defer_lock);

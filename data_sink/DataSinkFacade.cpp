@@ -4,19 +4,25 @@
 #include <iostream>
 
 
+std::unique_ptr<BinanceDataSink> launchDataSink(const DataSinkCfg &cfg) {
+    auto _ = std::make_unique<BinanceDataSink>(cfg);
+    _->run();
+    return _;
+}
+
 BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
     cfg(cfg),
-    queuePool(cfg),
+    qPool(cfg),
     srbPool(cfg) {
         this->cfg.validate();
         initializeNetwork();
 
-        queueFeeder = std::make_unique<QueueFeeder>(queuePool, srbPool, this->cfg.sCfg);
-        streamSrv = std::make_unique<StreamService>(this->cfg, queuePool, stopFlag, srbPool, failure);
-        dataCollector = std::make_unique<DataCollector>(this->cfg, queuePool, collectorStopFlag);
+        qFeeder = std::make_unique<QFeeder>(qPool, srbPool, this->cfg.sCfg.downstreamCpu);
+        streamSrv = std::make_unique<StreamSrv>(this->cfg, qPool, stopFlag, srbPool, failure);
+        dataCollector = std::make_unique<DataCollector>(this->cfg, qPool, collectorStopFlag);
 
         if (this->cfg.sCfg.snapshots && std::ranges::any_of(this->cfg.instruments.getMarkets(), [&](auto market) {
-                return queuePool.getQueue(market, StreamType::DifferenceDepthStream) != nullptr;
+                return qPool.getQueue(market, StreamType::DifferenceDepthStream) != nullptr;
             }))
             snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
 
@@ -62,7 +68,7 @@ void BinanceDataSink::run() {
 
         t2 = std::thread([this, guarded] {
             guarded([this] {
-                queueFeeder->run();
+                qFeeder->run();
             });
         });
 
@@ -90,7 +96,7 @@ void BinanceDataSink::run() {
         failure.capture();
         stopFlag.store(true, std::memory_order_release);
         if (!t3.joinable())
-            for (auto &[key, srb] : srbPool.srbs)
+            for (auto &[key, srb] : srbPool.srbPool)
                 srb.close();
         throw;
     }
@@ -127,10 +133,4 @@ bool BinanceDataSink::isRunning() const {
 
 void BinanceDataSink::rethrowIfFailed() const {
     failure.rethrow();
-}
-
-std::unique_ptr<BinanceDataSink> launchDataSink(const DataSinkCfg &cfg) {
-    auto sink = std::make_unique<BinanceDataSink>(cfg);
-    sink->run();
-    return sink;
 }

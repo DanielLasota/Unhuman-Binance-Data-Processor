@@ -1,18 +1,18 @@
-#include "core/QueueFeeder.hpp"
-#include "core/QueuePool.hpp"
+#include "core/QFeeder.hpp"
+#include "core/QPool.hpp"
 #include "core/SrbPool.hpp"
 #include "utils/Runtime.hpp"
 #include <array>
 
 
-QueueFeeder::QueueFeeder(QueuePool &queuePool, SrbPool &srbPool, const sCfg &sCfg):
-    queuePool(queuePool),
+QFeeder::QFeeder(QPool &qPool, SrbPool &srbPool, const int cpu):
+    qPool(qPool),
     srbPool(srbPool),
-    runtimeCfg(sCfg) {
+    cpu(cpu) {
 }
 
-void QueueFeeder::run() {
-    pinThread(runtimeCfg.downstreamCpu);
+void QFeeder::run() {
+    pinThread(cpu);
     constexpr std::uint64_t receiveToleranceNs = 50'000'000;
     std::string msg;
     std::uint64_t ts;
@@ -22,7 +22,7 @@ void QueueFeeder::run() {
 
     do {
         allDone = true;
-        for (auto &[key, queue] : queuePool.qLookup) {
+        for (auto &[key, queue] : qPool.qLookup) {
             std::visit(
                 [&](auto &q) {
                     auto &srbA = srbPool.getSrb(key.first, key.second, false);

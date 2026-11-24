@@ -82,7 +82,7 @@ add_executable(UnhumanBinanceDataProcessor
     core/DepthQueue.cpp
     core/EmergencySender.cpp
     core/Network.cpp
-    core/QueueFeeder.cpp
+    core/QFeeder.cpp
     core/SnapshotSrv.cpp
     core/SRB.cpp
     core/StreamSrv.cpp
