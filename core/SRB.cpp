@@ -38,31 +38,26 @@ void SRB::copyOut(const std::size_t pos, char *destination, const std::size_t ln
         std::memcpy(destination + first, data.get(), ln - first);
 }
 
-void SRB::putWrapped(const std::size_t pos, const std::string_view msg, const std::uint64_t ts, const bool cid) noexcept {
+void SRB::putWrapped(const std::size_t pos, const std::string_view msg, const std::uint64_t ts) noexcept {
     const auto ln = static_cast<std::uint32_t>(msg.size());
-    const auto id = static_cast<std::uint8_t>(cid);
-    copyIn(pos, reinterpret_cast<const char *>(&id), sizeof(id));
-    copyIn(pos + sizeof(id), reinterpret_cast<const char *>(&ts), sizeof(ts));
-    copyIn(pos + sizeof(id) + sizeof(ts), reinterpret_cast<const char *>(&ln), sizeof(ln));
+    copyIn(pos, reinterpret_cast<const char *>(&ts), sizeof(ts));
+    copyIn(pos + sizeof(ts), reinterpret_cast<const char *>(&ln), sizeof(ln));
     copyIn(pos + metaSize, msg.data(), msg.size());
 }
 
-bool SRB::getNowait(std::string &msg, std::uint64_t &ts, bool &cid) {
+bool SRB::getNowait(std::string &msg, std::uint64_t &ts) {
     const auto pos = read.load(std::memory_order_relaxed);
 
     if (pos == write.load(std::memory_order_acquire))
         return false;
 
-    std::uint8_t id;
     std::uint32_t ln;
 
-    copyOut(pos, reinterpret_cast<char *>(&id), sizeof(id));
-    copyOut(pos + sizeof(id), reinterpret_cast<char *>(&ts), sizeof(ts));
-    copyOut(pos + sizeof(id) + sizeof(ts), reinterpret_cast<char *>(&ln), sizeof(ln));
+    copyOut(pos, reinterpret_cast<char *>(&ts), sizeof(ts));
+    copyOut(pos + sizeof(ts), reinterpret_cast<char *>(&ln), sizeof(ln));
 
     msg.resize(ln);
     copyOut(pos + metaSize, msg.data(), ln);
-    cid = id != 0;
 
     read.store(pos + metaSize + ln, std::memory_order_release);
 
@@ -73,6 +68,6 @@ bool SRB::peekTimestamp(std::uint64_t &ts) const noexcept {
     const auto pos = read.load(std::memory_order_relaxed);
     if (pos == write.load(std::memory_order_acquire))
         return false;
-    copyOut(pos + sizeof(std::uint8_t), reinterpret_cast<char *>(&ts), sizeof(ts));
+    copyOut(pos, reinterpret_cast<char *>(&ts), sizeof(ts));
     return true;
 }

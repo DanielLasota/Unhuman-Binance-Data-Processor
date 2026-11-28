@@ -14,11 +14,9 @@ int main() {
     constexpr std::string_view trade4 = R"({"stream":"btcusdt@trade","data":{"e":"trade","E":1700000000003000,"s":"BTCUSDT","t":4,"p":"65003.00","q":"0.004","T":1700000000003000,"m":true,"M":true}})";
     constexpr std::string_view trade5 = R"({"stream":"btcusdt@trade","data":{"e":"trade","E":1700000000004000,"s":"BTCUSDT","t":5,"p":"65004.00","q":"0.005","T":1700000000004000,"m":false,"M":true}})";
 
-    if (!srb.putNowait(trade1, 1700000000000000000ULL, false) ||
-        !srb.putNowait(trade2, 1700000000001000000ULL, false) ||
-        !srb.putNowait(trade3, 1700000000002000000ULL, false) ||
-        !srb.putNowait(trade4, 1700000000003000000ULL, false) ||
-        !srb.putNowait(trade5, 1700000000004000000ULL, false)) {
+    if (!srb.putNowait(trade1, 1700000000000000000ULL) || !srb.putNowait(trade2, 1700000000001000000ULL) ||
+        !srb.putNowait(trade3, 1700000000002000000ULL) || !srb.putNowait(trade4, 1700000000003000000ULL) ||
+        !srb.putNowait(trade5, 1700000000004000000ULL)) {
         std::cout << "SRB is full\n";
         return 1;
     }
@@ -28,11 +26,10 @@ int main() {
 
     std::string msg;
     std::uint64_t ts = 0;
-    bool cid = false;
     int count = 0;
-    while (srb.getNowait(msg, ts, cid)) {
+    while (srb.getNowait(msg, ts)) {
         ++count;
-        std::cout << "Message " << count << ": ts (epoch ns)=" << ts << ", cid=" << cid << '\n';
+        std::cout << "Message " << count << ": ts (epoch ns)=" << ts << '\n';
         std::cout << msg << '\n';
     }
 

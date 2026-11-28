@@ -92,38 +92,37 @@ void checkRing() {
     SRB ring(capacity);
     std::string msg;
     std::uint64_t ts = 0;
-    bool cid = false;
     msg.reserve(maximum);
-    assert(!ring.getNowait(msg, ts, cid));
+    assert(!ring.getNowait(msg, ts));
     std::string original(maximum, 'x');
-    assert(ring.putNowait(original, 7, true));
+    assert(ring.putNowait(original, 7));
     std::fill(original.begin(), original.end(), 'z');
-    assert(!ring.putNowait({}, 8, false));
-    assert(ring.getNowait(msg, ts, cid));
+    assert(!ring.putNowait({}, 8));
+    assert(ring.getNowait(msg, ts));
     assert(msg == std::string(maximum, 'x'));
-    assert(ts == 7 && cid);
-    assert(!ring.putNowait(std::string(maximum + 1, 'x'), 1, false));
+    assert(ts == 7);
+    assert(!ring.putNowait(std::string(maximum + 1, 'x'), 1));
     assert(ring.empty());
     for (std::size_t i = 0; i < 10000; ++i) {
         std::string payload(i % (maximum + 1), static_cast<char>(i % 251));
-        assert(ring.putNowait(payload, i, i % 2 != 0));
-        assert(ring.getNowait(msg, ts, cid));
-        assert(msg == payload && ts == i && cid == (i % 2 != 0));
+        assert(ring.putNowait(payload, i));
+        assert(ring.getNowait(msg, ts));
+        assert(msg == payload && ts == i);
         assert(ring.empty());
     }
-    assert(ring.putNowait({}, 42, true));
-    assert(ring.putNowait("pending", 43, false));
+    assert(ring.putNowait({}, 42));
+    assert(ring.putNowait("pending", 43));
     ring.close();
-    assert(ring.getNowait(msg, ts, cid) && msg.empty() && ts == 42 && cid);
-    assert(ring.getNowait(msg, ts, cid) && msg == "pending" && ts == 43 && !cid);
-    assert(!ring.getNowait(msg, ts, cid) && ring.producerDone.load());
+    assert(ring.getNowait(msg, ts) && msg.empty() && ts == 42);
+    assert(ring.getNowait(msg, ts) && msg == "pending" && ts == 43);
+    assert(!ring.getNowait(msg, ts) && ring.producerDone.load());
     SRB largeRing(8 * 1024 * 1024);
     const std::string largePayload(5 * 1024 * 1024, 'y');
     for (int i = 0; i < 3; ++i) {
-        assert(largeRing.putNowait(largePayload, 99, true));
-        assert(!largeRing.putNowait(largePayload, 100, false));
-        assert(largeRing.getNowait(msg, ts, cid));
-        assert(msg == largePayload && ts == 99 && cid);
+        assert(largeRing.putNowait(largePayload, 99));
+        assert(!largeRing.putNowait(largePayload, 100));
+        assert(largeRing.getNowait(msg, ts));
+        assert(msg == largePayload && ts == 99);
         assert(largeRing.empty());
     }
 }
@@ -140,17 +139,16 @@ void checkPutAllocations() {
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, sCfg);
     std::string msg;
     std::uint64_t ts = 0;
-    bool cid = false;
     msg.reserve(1024);
     const std::string payload(1024, 'x');
     allocations = 0;
     for (int i = 0; i < 10000; ++i) {
         countAllocations = true;
         bool first = client.putNowait(payload, 42);
-        bool full = ring.putNowait(payload, 43, true);
+        bool full = ring.putNowait(payload, 43);
         countAllocations = false;
         assert(first && !full && allocations == 0);
-        assert(ring.getNowait(msg, ts, cid) && msg == payload && ts == 42);
+        assert(ring.getNowait(msg, ts) && msg == payload && ts == 42);
     }
 }
 
@@ -162,7 +160,6 @@ void checkReferenceRing() {
         std::size_t used = 0;
         std::string msg;
         std::uint64_t ts;
-        bool cid;
         auto consume = [&] {
             const bool available = !expected.empty();
             assert(ring.peekTimestamp(ts) == available);
@@ -170,9 +167,9 @@ void checkReferenceRing() {
                 assert(ts == expected.front().ts);
                 assert(ring.peekTimestamp(ts) && ts == expected.front().ts);
             }
-            assert(ring.getNowait(msg, ts, cid) == available);
+            assert(ring.getNowait(msg, ts) == available);
             if (available) {
-                assert(msg == expected.front().msg && ts == expected.front().ts && cid == (ts % 2 != 0));
+                assert(msg == expected.front().msg && ts == expected.front().ts);
                 used -= SRB::metaSize + msg.size();
                 expected.pop_front();
             }
@@ -185,7 +182,7 @@ void checkReferenceRing() {
             }
             const std::string payload(random() % (capacity + 1), static_cast<char>(i % 251));
             const bool fits = payload.size() + SRB::metaSize <= capacity - used;
-            assert(ring.putNowait(payload, i, i % 2 != 0) == fits);
+            assert(ring.putNowait(payload, i) == fits);
             if (fits) {
                 used += SRB::metaSize + payload.size();
                 expected.push_back({payload, i});
@@ -204,11 +201,10 @@ void checkProducerHandoff() {
     std::thread consumer([&] {
         std::string msg;
         std::uint64_t ts;
-        bool cid;
         for (std::uint64_t i = 0; i < 20000; ++i) {
-            while (!ring.getNowait(msg, ts, cid))
+            while (!ring.getNowait(msg, ts))
                 std::this_thread::yield();
-            if (ts != i || msg != std::to_string(i) || cid != (i % 2 != 0))
+            if (ts != i || msg != std::to_string(i))
                 failed.store(true);
         }
     });
@@ -216,7 +212,7 @@ void checkProducerHandoff() {
         std::thread producer([&] {
             for (std::uint64_t i = generation * 1000; i < (generation + 1) * 1000; ++i) {
                 const auto msg = std::to_string(i);
-                while (!ring.putNowait(msg, i, i % 2 != 0))
+                while (!ring.putNowait(msg, i))
                     std::this_thread::yield();
             }
         });
@@ -248,7 +244,7 @@ void checkConcurrentChannel(bool pin) {
             auto ts = epochNs();
             for (;;) {
                 auto start = std::chrono::steady_clock::now();
-                bool success = ring.putNowait({payload.data(), length}, ts, i % 2 != 0);
+                bool success = ring.putNowait({payload.data(), length}, ts);
                 auto end = std::chrono::steady_clock::now();
                 if (success) {
                     if (i % 1024 == 0)
@@ -267,11 +263,10 @@ void checkConcurrentChannel(bool pin) {
             pinThread(2);
         std::string msg;
         std::uint64_t ts = 0;
-        bool cid = false;
         msg.reserve(1024);
         std::uint64_t expected = 0;
         for (;;) {
-            if (!ring.getNowait(msg, ts, cid)) {
+            if (!ring.getNowait(msg, ts)) {
                 if (ring.producerDone.load(std::memory_order_acquire) && ring.empty())
                     break;
                 std::this_thread::yield();
@@ -279,7 +274,7 @@ void checkConcurrentChannel(bool pin) {
             }
             std::uint64_t actual = 0;
             std::memcpy(&actual, msg.data(), sizeof(actual));
-            if (actual != expected || msg.size() != 64 + expected % 960 || !ts || cid != (expected % 2 != 0))
+            if (actual != expected || msg.size() != 64 + expected % 960 || !ts)
                 failed = true;
             for (std::size_t k = sizeof(actual); k < msg.size(); ++k)
                 if (msg[k] != static_cast<char>(expected % 251))

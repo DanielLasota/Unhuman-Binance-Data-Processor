@@ -16,7 +16,6 @@ void QFeeder::run() {
     constexpr std::uint64_t receiveToleranceNs = 50'000'000;
     std::string msg;
     std::uint64_t ts;
-    bool cid;
     bool allDone;
     std::array<bool, 6> nextCid{};
 
@@ -44,11 +43,11 @@ void QFeeder::run() {
                                 takeB = true;
                         }
                         auto &srb = takeB ? srbB : srbA;
-                        if (!srb.getNowait(msg, ts, cid))
+                        if (!srb.getNowait(msg, ts))
                             throw std::logic_error("SRB record disappeared after peek");
                         next = !takeB;
                         ts = key.first == Market::Spot ? roundEpochNsToUs(ts) : roundEpochNsToMs(ts);
-                        q.put(msg, ts, cid);
+                        q.put(msg, ts, takeB);
                     }
                     if (!srbA.producerDone.load(std::memory_order_acquire) || !srbA.empty() ||
                         !srbB.producerDone.load(std::memory_order_acquire) || !srbB.empty())

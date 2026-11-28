@@ -121,17 +121,16 @@ int main() {
     std::array<std::int64_t, 10000> samples;
     std::string msg;
     std::uint64_t ts;
-    bool cid;
 
     for (int run = -1000; run < static_cast<int>(samples.size()); ++run) {
         const auto start = std::chrono::steady_clock::now();
         for (const auto message : batch)
-            srb.putNowait(message, 1793793600000000000ULL, false);
+            srb.putNowait(message, 1793793600000000000ULL);
         const auto end = std::chrono::steady_clock::now();
         if (run >= 0)
             samples[run] = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
         for (const auto message : batch) {
-            if (!srb.getNowait(msg, ts, cid) || msg != message || ts != 1793793600000000000ULL || cid)
+            if (!srb.getNowait(msg, ts) || msg != message || ts != 1793793600000000000ULL)
                 throw std::runtime_error("SRB benchmark record integrity/count mismatch");
         }
         if (!srb.empty())
