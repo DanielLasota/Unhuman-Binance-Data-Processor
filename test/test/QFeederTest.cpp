@@ -59,7 +59,7 @@ void checkAlternating(int order) {
                                                : static_cast<unsigned>(!cid);
                 const auto ts = order == 1 ? 1000000 : 1000000 + i * 2000 + offset;
                 const auto msg = key.second == StreamType::TradeStream ? tradeMessage(i) : depthMessage(i, cid);
-                assert(srb.putNowait(msg, ts, cid));
+                assert(srb.putNowait(msg, ts));
             }
             srb.close();
         }
@@ -101,7 +101,7 @@ void checkSingleRing(bool cid) {
     auto &srb = srbPool.getSrb(Market::Spot, StreamType::TradeStream, cid);
     constexpr std::size_t count = 130;
     for (std::size_t i = 0; i < count; ++i)
-        assert(srb.putNowait(tradeMessage(i), (count - i) * 1000, cid));
+        assert(srb.putNowait(tradeMessage(i), (count - i) * 1000));
     for (auto &[key, ring] : srbPool.srbPool)
         ring.close();
     QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
@@ -123,8 +123,8 @@ void checkTimestampWindow(std::uint64_t differenceNs, bool earlierCid) {
     const std::uint64_t tsB = 1'000'000'000 + (earlierCid ? 0 : differenceNs);
     for (bool cid : {false, true}) {
         auto &srb = srbPool.getSrb(Market::Spot, StreamType::TradeStream, cid);
-        assert(srb.putNowait(tradeMessage(0), cid ? tsB : tsA, cid));
-        assert(srb.putNowait(tradeMessage(1), cid ? tsB : tsA, cid));
+        assert(srb.putNowait(tradeMessage(0), cid ? tsB : tsA));
+        assert(srb.putNowait(tradeMessage(1), cid ? tsB : tsA));
         srb.close();
     }
     QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
@@ -154,7 +154,7 @@ void checkBacklogAlignment(bool oldCid) {
             auto &srb = srbPool.getSrb(key.first, key.second, cid);
             for (std::size_t i = cid == oldCid ? 0 : 2; i < count; ++i) {
                 const auto msg = key.second == StreamType::TradeStream ? tradeMessage(i) : depthMessage(i, cid);
-                assert(srb.putNowait(msg, 1'000'000'000 + i * 100'000'000, cid));
+                assert(srb.putNowait(msg, 1'000'000'000 + i * 100'000'000));
             }
             srb.close();
         }
@@ -200,7 +200,7 @@ void checkConcurrentDrain(bool acceptedCid) {
             auto &srb = srbPool.getSrb(Market::Spot, StreamType::TradeStream, cid != 0);
             for (std::size_t i = 0; i < count; ++i) {
                 const auto msg = tradeMessage(i);
-                while (!srb.putNowait(msg, i * 1000, cid != 0))
+                while (!srb.putNowait(msg, i * 1000))
                     std::this_thread::yield();
             }
         });

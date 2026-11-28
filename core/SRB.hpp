@@ -20,11 +20,11 @@ inline std::size_t apSrbIdx(Market m, const StreamType st) {
 
 class SRB {
     public:
-        static constexpr std::size_t metaSize = sizeof(std::uint8_t) + sizeof(std::uint64_t) + sizeof(std::uint32_t);
+        static constexpr std::size_t metaSize = sizeof(std::uint64_t) + sizeof(std::uint32_t);
 
         explicit SRB(std::size_t capacity); //todo: add const std::size_t maxMsgBytes
 
-        bool putNowait(const std::string_view msg, const std::uint64_t ts, const bool cid) noexcept {
+        bool putNowait(const std::string_view msg, const std::uint64_t ts) noexcept {
             const auto pos = write.load(std::memory_order_relaxed);
 
             if (msg.size() > capacity - metaSize)
@@ -40,15 +40,13 @@ class SRB {
             const auto offset = pos & mask;
             if (total <= capacity - offset) [[likely]] {
                 const auto ln = static_cast<std::uint32_t>(msg.size());
-                const auto id = static_cast<std::uint8_t>(cid);
                 auto *destination = data.get() + offset;
-                std::memcpy(destination, &id, sizeof(id));
-                std::memcpy(destination + sizeof(id), &ts, sizeof(ts));
-                std::memcpy(destination + sizeof(id) + sizeof(ts), &ln, sizeof(ln));
+                std::memcpy(destination, &ts, sizeof(ts));
+                std::memcpy(destination + sizeof(ts), &ln, sizeof(ln));
                 if (ln)
                     std::memcpy(destination + metaSize, msg.data(), ln);
             } else {
-                putWrapped(pos, msg, ts, cid);
+                putWrapped(pos, msg, ts);
             }
 
             write.store(pos + total, std::memory_order_release);
@@ -56,7 +54,7 @@ class SRB {
             return true;
         }
 
-        bool getNowait(std::string &msg, std::uint64_t &ts, bool &cid);
+        bool getNowait(std::string &msg, std::uint64_t &ts);
 
         bool peekTimestamp(std::uint64_t &ts) const noexcept;
 
@@ -72,7 +70,7 @@ class SRB {
     private:
         friend class ClientBenchmark;
 
-        void putWrapped(std::size_t pos, std::string_view msg, std::uint64_t ts, bool cid) noexcept;
+        void putWrapped(std::size_t pos, std::string_view msg, std::uint64_t ts) noexcept;
 
         void copyIn(std::size_t pos, const char *src, std::size_t ln) const noexcept;
 

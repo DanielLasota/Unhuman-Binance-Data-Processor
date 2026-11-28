@@ -217,14 +217,13 @@ class ClientBenchmark {
             ring.close();
             std::string msg;
             std::uint64_t ts = 0;
-            bool cid = false;
             msg.reserve(payloadBytes);
             for (std::size_t i = 0; i < count; ++i) {
                 auto expected = std::string_view(frames).substr(i * frameBytes + 4, payloadBytes);
-                if (!ring.getNowait(msg, ts, cid) || msg != expected || cid || !ts)
+                if (!ring.getNowait(msg, ts) || msg != expected || !ts)
                     throw std::runtime_error("Benchmark record integrity/order mismatch at " + std::to_string(i));
             }
-            if (ring.getNowait(msg, ts, cid) || !ring.empty())
+            if (ring.getNowait(msg, ts) || !ring.empty())
                 throw std::runtime_error("Benchmark final drain mismatch");
             return std::chrono::duration<double>(end - begin).count();
         }

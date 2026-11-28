@@ -31,7 +31,7 @@ class Client {
         }
 
         bool putNowait(std::string_view msg, std::uint64_t ts) noexcept {
-            return srb.putNowait(msg, ts, cid);
+            return srb.putNowait(msg, ts);
         }
 
         bool isOpen() const {
