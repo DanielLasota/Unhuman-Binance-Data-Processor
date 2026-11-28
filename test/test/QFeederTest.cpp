@@ -2,6 +2,7 @@
 #include "core/QPool.hpp"
 #include "core/SrbPool.hpp"
 #include "utils/Runtime.hpp"
+#include <array>
 #include <cassert>
 #include <iostream>
 #include <thread>
@@ -112,7 +113,7 @@ void checkSingleRing(bool cid) {
     assert(q.empty());
 }
 
-void checkTimestampWindow(std::uint64_t differenceNs, bool earlierCid) {
+void checkTimestampIndependentAlternation(std::uint64_t differenceNs, bool earlierCid) {
     auto cfg = makeCfg();
     cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
     QPool qPool(cfg);
@@ -129,14 +130,13 @@ void checkTimestampWindow(std::uint64_t differenceNs, bool earlierCid) {
     }
     QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
     qFeeder.run();
-    const bool shouldSwitch = differenceNs <= 50'000'000;
-    assert(q.didWsSwitch.load() == shouldSwitch && q.acceptedCid == shouldSwitch && q.qsize() == 2);
+    assert(q.didWsSwitch.load() && q.acceptedCid && q.qsize() == 2);
     assert(q.getNowait() == withReceiveTimestamp(tradeMessage(0), roundEpochNsToUs(tsA)));
-    assert(q.getNowait() == withReceiveTimestamp(tradeMessage(1), roundEpochNsToUs(shouldSwitch ? tsB : tsA)));
+    assert(q.getNowait() == withReceiveTimestamp(tradeMessage(1), roundEpochNsToUs(tsB)));
     assert(q.empty());
 }
 
-void checkBacklogAlignment(bool oldCid) {
+void checkBacklogWithoutAlignment(bool oldCid) {
     auto cfg = makeCfg();
     QPool qPool(cfg);
     SrbPool srbPool(cfg);
@@ -164,11 +164,11 @@ void checkBacklogAlignment(bool oldCid) {
     for (auto &[key, queue] : qPool.qLookup) {
         std::visit(
             [&](auto &q) {
-                assert(q.didWsSwitch.load() && q.acceptedCid == !oldCid && q.qsize() == count);
-                const std::size_t switchAt = key.second == StreamType::TradeStream ? 3 : 4;
+                const bool shouldSwitch = key.second == StreamType::DifferenceDepthStream;
+                assert(q.didWsSwitch.load() == shouldSwitch);
+                assert(q.acceptedCid == (shouldSwitch ? !oldCid : oldCid) && q.qsize() == count);
                 for (std::size_t i = 0; i < count; ++i) {
-                    const bool cid = i < switchAt ? oldCid : !oldCid;
-                    const auto msg = key.second == StreamType::TradeStream ? tradeMessage(i) : depthMessage(i, cid);
+                    const auto msg = key.second == StreamType::TradeStream ? tradeMessage(i) : depthMessage(i, oldCid);
                     assert(q.getNowait() == withReceiveTimestamp(msg, 1'000'000 + i * 100'000));
                 }
                 assert(q.empty());
@@ -224,10 +224,10 @@ int main() {
     checkSingleRing(true);
     for (bool earlierCid : {false, true})
         for (std::uint64_t differenceNs : {0ULL, 49'999'999ULL, 50'000'000ULL, 50'000'001ULL, 500'000'000ULL})
-            checkTimestampWindow(differenceNs, earlierCid);
-    checkBacklogAlignment(false);
-    checkBacklogAlignment(true);
+            checkTimestampIndependentAlternation(differenceNs, earlierCid);
+    checkBacklogWithoutAlignment(false);
+    checkBacklogWithoutAlignment(true);
     checkConcurrentDrain(false);
     checkConcurrentDrain(true);
-    std::cout << "Dual-ring timestamp alignment, tolerance, alternation, FIFO, cutover and shutdown checks passed\n";
+    std::cout << "Dual-ring CID, timestamp-independent alternation, FIFO, backlog, cutover and shutdown checks passed\n";
 }
