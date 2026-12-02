@@ -17,6 +17,12 @@ addCompilerInfo(SrbBenchmark test/benchmark/SrbBenchmark.cpp)
 add_test(NAME srbBenchmark COMMAND SrbBenchmark)
 set_tests_properties(srbBenchmark PROPERTIES RUN_SERIAL TRUE)
 
+add_executable(PointerVectorBenchmark test/benchmark/PointerVectorBenchmark.cpp core/PointerVector.cpp)
+target_link_libraries(PointerVectorBenchmark PRIVATE ubdp_options)
+addCompilerInfo(PointerVectorBenchmark test/benchmark/PointerVectorBenchmark.cpp)
+add_test(NAME pointerVectorBenchmark COMMAND PointerVectorBenchmark)
+set_tests_properties(pointerVectorBenchmark PROPERTIES RUN_SERIAL TRUE)
+
 add_executable(SrbManualTest test/test/srbManualTest.cpp core/SRB.cpp)
 target_link_libraries(SrbManualTest PRIVATE ubdp_test_options)
 add_test(NAME srbManualTest COMMAND SrbManualTest)
