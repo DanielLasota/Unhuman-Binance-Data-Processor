@@ -258,7 +258,7 @@ void benchmark(const char *stream, const Records &records, std::size_t ringBytes
 
 int main() try {
     pinThread(producerCpu);
-    std::cout << "Compiler command (CMake, SrbBenchmark.cpp):" << compilerCommand << '\n';
+    std::cout << "Compiler command (CMake, SrbConcurrentBenchmark.cpp):" << compilerCommand << '\n';
     const auto nsPerTick = nanosecondsPerTick();
     const auto trade = loadRecords("UsdMFuturesTrade.tsv");
     const auto depth = loadRecords("UsdMFuturesDepth.tsv");
@@ -266,7 +266,7 @@ int main() try {
     for (const auto kib : ringSizesKiB) { benchmark("Depth", depth, kib * 1024, nsPerTick); }
 
 } catch (const std::exception &error) {
-    std::cerr << "SrbBenchmark failed: " << error.what() << '\n';
+    std::cerr << "SrbConcurrentBenchmark failed: " << error.what() << '\n';
     return 1;
 }
 

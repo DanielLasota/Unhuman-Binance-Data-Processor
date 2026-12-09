@@ -190,7 +190,7 @@ Before making changes:
 
 ## 14. Repository-specific testing and documentation
 
-- Keep regression tests and their support headers in `test/test/`, and `SrbBenchmark.cpp` and `ClientBenchmark.cpp` in `test/benchmark/`. Keep each hardcoded message in `test/benchmark/SrbBenchmark.cpp` on one source line, exempt from the 120-character column limit.
+- Keep regression tests and their support headers in `test/test/`, and `SrbConcurrentBenchmark.cpp`, `SrbSimpleBenchmark.cpp` and `ClientBenchmark.cpp` in `test/benchmark/`. Keep each hardcoded message in `test/benchmark/SrbConcurrentBenchmark.cpp` on one source line, exempt from the 120-character column limit.
 - Keep the user-requested filename `test/test/srbManualTest.cpp`; its optional CMake target is `SrbManualTest` and its CLion run configuration is `srbManualTest` (Release).
 - Queue regression test methods retain the exact Python `test_*` names, including existing typos. Preserve the adapted 17 TradeQueue and 26 DepthQueue cases, declaration/execution order, input strings, operations and assertions; do not normalize or repair the reference scenarios while porting. Other test identifiers use the normal casing rules. The removed pointer-identity tests and unrelated global-queue fixtures are approved exceptions to exact Python test preservation. Add necessary new correctness and performance checks without weakening the existing reference tests.
 - Build and run relevant tests for code changes; check Debug and Release for CMake changes. For URLFactory changes, enable `BUILD_TESTING` and run its CTest entry in both profiles. Available targets and skipped integration tests are listed in MAP.md.
