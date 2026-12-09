@@ -45,19 +45,39 @@ void SRB::putWrapped(const std::size_t pos, const std::string_view msg, const st
     copyIn(pos + metaSize, msg.data(), msg.size());
 }
 
+void SRB::copyPayload(const std::size_t pos, std::string &msg, const std::uint32_t ln) const {
+    msg.resize_and_overwrite(ln, [&](char *destination, std::size_t) noexcept {
+        copyOut(pos + metaSize, destination, ln);
+        return ln;
+    });
+}
+
 bool SRB::getNowait(std::string &msg, std::uint64_t &ts) {
     const auto pos = read.load(std::memory_order_relaxed);
 
-    if (pos == write.load(std::memory_order_acquire))
-        return false;
+    if (pos == cachedWrite) {
+        cachedWrite = write.load(std::memory_order_acquire);
+        if (pos == cachedWrite)
+            return false;
+    }
 
+    const auto offset = pos & mask;
+    const auto remaining = capacity - offset;
     std::uint32_t ln;
-
-    copyOut(pos, reinterpret_cast<char *>(&ts), sizeof(ts));
-    copyOut(pos + sizeof(ts), reinterpret_cast<char *>(&ln), sizeof(ln));
-
-    msg.resize(ln);
-    copyOut(pos + metaSize, msg.data(), ln);
+    if (remaining >= metaSize) [[likely]] {
+        const auto *record = data.get() + offset;
+        std::memcpy(&ts, record, sizeof(ts));
+        std::memcpy(&ln, record + sizeof(ts), sizeof(ln));
+        if (ln <= remaining - metaSize) [[likely]] {
+            msg.assign(record + metaSize, ln);
+        } else {
+            copyPayload(pos, msg, ln);
+        }
+    } else {
+        copyOut(pos, reinterpret_cast<char *>(&ts), sizeof(ts));
+        copyOut(pos + sizeof(ts), reinterpret_cast<char *>(&ln), sizeof(ln));
+        copyPayload(pos, msg, ln);
+    }
 
     read.store(pos + metaSize + ln, std::memory_order_release);
 
