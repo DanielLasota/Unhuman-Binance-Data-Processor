@@ -72,6 +72,8 @@ class SRB {
 
         void putWrapped(std::size_t pos, std::string_view msg, std::uint64_t ts) noexcept;
 
+        void copyPayload(std::size_t pos, std::string &msg, std::uint32_t ln) const;
+
         void copyIn(std::size_t pos, const char *src, std::size_t ln) const noexcept;
 
         void copyOut(std::size_t pos, char *destination, std::size_t ln) const noexcept;
@@ -83,6 +85,7 @@ class SRB {
         alignas(64) std::atomic<std::size_t> write{0};
         std::size_t cachedRead = 0;
         alignas(64) std::atomic<std::size_t> read{0};
+        std::size_t cachedWrite = 0;
 
         static_assert(std::atomic<std::size_t>::is_always_lock_free);
 };
