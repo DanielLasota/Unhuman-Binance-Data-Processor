@@ -2,14 +2,14 @@
 
 **Binance market data. Native C++. Built for archiving.**
 
-`C++26` · `Intel oneAPI` · `CMake` · `Windows x64`
+`C++26` Â· `Intel oneAPI` Â· `CMake` Â· `Windows x64`
 
 6 950 000
 
 > Configured WebSocket streams feed byte rings, Python-compatible TQ/DDQ filters and periodic JSON/ZIP archiving, with optional snapshots and Backblaze uploads.
 > Module responsibilities, runtime contracts and verification limits are in [MAP.md](MAP.md).
 
-[Quick start](#quick-start) · [Offline tests](#offline-tests) · [Configuration](#configuration) · [Screenshots](#screenshots)
+[Quick start](#quick-start) Â· [Offline tests](#offline-tests) Â· [Configuration](#configuration) Â· [Screenshots](#screenshots)
 
 ## Quick start
 
@@ -83,15 +83,36 @@ cmake --build build/cli --config Release
 ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
 ```
 
-CTest runs URLFactory, the complete TradeQueueTest and DepthQueueTest suites (17 and 26 cases), the manual SRB test, SrbTest, QFeederTest and all three benchmarks. Each queue suite preserves the case order defined in C++; pass an exact case name to its executable to run one case. All targets inherit the application's shared compiler/linker options through `ubdp_options`. Regression tests additionally use warnings-as-errors and keep assertions enabled in Release. Standalone benchmarks use the application's options directly, retaining `NDEBUG` in Release and assertions in Debug. ClientBenchmark uses a 4 GiB ring plus prepared messages and needs substantial RAM; use `ctest -E 'ClientBenchmark|srbBenchmark|pointerVectorBenchmark'` to skip standalone benchmarks. Runtime and persistence integration tests are not currently available; see [MAP.md](MAP.md#build-and-verification).
+CTest runs URLFactory, the complete TradeQueueTest and DepthQueueTest suites (17 and 26 cases), the manual SRB test, SrbTest, QFeederTest and the available benchmarks. CMake registers ClientBenchmark when its source is present. Each queue suite preserves the case order defined in C++; pass an exact case name to its executable to run one case. All targets inherit the application's shared compiler/linker options through `ubdp_options`. Regression tests additionally use warnings-as-errors and keep assertions enabled in Release. Standalone benchmarks use the application's options directly, retaining `NDEBUG` in Release and assertions in Debug. ClientBenchmark uses a 4 GiB ring plus prepared messages and needs substantial RAM; use `ctest -E 'ClientBenchmark|srbBenchmark|pointerVectorBenchmark'` to skip standalone benchmarks. Runtime and persistence integration tests are not currently available; see [MAP.md](MAP.md#build-and-verification).
 
 Each configured market/stream has two preallocated SPSC rings, one per connection CID. `srbCapacityBytes` is the capacity of each ring, so ring memory is twice that value per configured stream. The feeder performs 16 iterations per queue per pass, attempting one read from srb0 (CID=false), then one from srb1 (CID=true), independently of receive timestamps. It preserves each connection's FIFO and does not wait for an empty peer; this does not guarantee a live cutover.
 
-SrbBenchmark measures batches of 10,000 puts using the 100 hardcoded trade payloads repeatedly, with 1,000 warmups
-and 10,000 measured runs. It reports min, median, p99 and arithmetic mean in nanoseconds, followed by the same
-statistics divided by the batch size. ClientBenchmark also reports the mean and delivery time divided by its
-message count. These per-put values are batch averages, not individually measured put latencies; the client
-measurement includes loopback delivery and WebSocket processing.
+### SRB benchmark
+
+Set `producerCpu` and `consumerCpu` in `test/benchmark/SrbBenchmark.cpp` to logical CPUs on separate physical cores.
+Trade and depth each replay 10,000 captured USD-M payloads with original nanosecond receive timestamps.
+The TSVs preserve source order and the original 100 records. The additional 9,900 are sampled at the midpoints
+of equal row intervals among the remaining records in the first trade capture and the first five depth captures
+(CID A, November 30, 2026). The benchmark loads the fixtures before timing and replays them at saturation.
+
+Each capacity (64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB) gets three warmups and fifteen measured runs
+of one million completed messages per stream. The barrier records T0 before releasing the two pinned threads.
+The producer records T1 after the final successful put. The consumer records T2 after the final get into a reused
+string. The text report shows T1 and T2 relative to T0 from the run with median SPSC throughput.
+
+| Metric | Measurement |
+| --- | --- |
+| Producer elapsed / msg | (T1 - T0) / completed messages, including retries. |
+| SPSC throughput and payload throughput | Completed messages or payload bytes divided by (T2 - T0). |
+| Failed put attempts | Failed attempts / all put attempts in the median-throughput run. A full ring retries the same message. |
+| Maximum sustained throughput | Highest completed messages/s over one whole measured run. |
+| Producer latency p50, p99, p99.9 | A separate run times the successful put for every seventh message on the producer. The 142,858 samples include the timestamp probe cost. The report shows its empty-pair median for reference. |
+| Producer cycles/put | A separate run reads the producer thread cycle counter twice around the uninstrumented publication loop. Dividing by completed messages includes time spent executing retries. An unavailable counter is reported explicitly. |
+
+The latency probe brackets a local call with fenced TSC reads and calibrates TSC ticks to steady-clock nanoseconds
+on the pinned producer. Percentiles use nearest ranks. Windows uses the OS thread cycle counter (user and kernel)
+and Linux uses the per-thread hardware CPU cycles event (user mode).
+[Windows thread cycles](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime) · [Linux perf events](https://man7.org/linux/man-pages/man2/perf_event_open.2.html)
 
 ## Configuration
 
@@ -165,14 +186,14 @@ Configuration validation, directory creation and environment loading are impleme
 
 ## Screenshots
 
-![Binance Unfazed — screenshot 1](https://github.com/user-attachments/assets/a90a5dfc-88c9-4625-8c7e-5456468b6a41)
+![Binance Unfazed â€” screenshot 1](https://github.com/user-attachments/assets/a90a5dfc-88c9-4625-8c7e-5456468b6a41)
 
-![Binance Unfazed — screenshot 2](https://github.com/user-attachments/assets/afe41fee-8f34-4493-aabb-be7d6e8f25e7)
+![Binance Unfazed â€” screenshot 2](https://github.com/user-attachments/assets/afe41fee-8f34-4493-aabb-be7d6e8f25e7)
 
-![Binance Data Processor — screenshot 1](https://github.com/user-attachments/assets/a9461c8d-b5a7-43de-b1cc-96ef5df72f40)
+![Binance Data Processor â€” screenshot 1](https://github.com/user-attachments/assets/a9461c8d-b5a7-43de-b1cc-96ef5df72f40)
 
-![Binance Data Processor — screenshot 2](https://github.com/user-attachments/assets/93a9cece-21fd-406c-8555-fbb774188265)
+![Binance Data Processor â€” screenshot 2](https://github.com/user-attachments/assets/93a9cece-21fd-406c-8555-fbb774188265)
 
-![Binance Data Processor — screenshot 3](https://github.com/user-attachments/assets/5917b44c-e545-46f5-b5d0-3b3f5d322bb2)
+![Binance Data Processor â€” screenshot 3](https://github.com/user-attachments/assets/5917b44c-e545-46f5-b5d0-3b3f5d322bb2)
 
-![Binance Archiver — screenshot](https://github.com/DanielLasota/Binance-Archiver/assets/127039319/b400f859-60ef-4995-936d-d68ecab82ddf)
+![Binance Archiver â€” screenshot](https://github.com/DanielLasota/Binance-Archiver/assets/127039319/b400f859-60ef-4995-936d-d68ecab82ddf)

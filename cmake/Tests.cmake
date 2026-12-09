@@ -11,11 +11,12 @@ add_executable(URLFactoryTest test/test/URLFactoryTest.cpp core/URLFactory.cpp)
 target_link_libraries(URLFactoryTest PRIVATE ubdp_test_options)
 add_test(NAME URLFactoryTest COMMAND URLFactoryTest)
 
-add_executable(SrbBenchmark test/benchmark/SrbBenchmark.cpp core/SRB.cpp)
-target_link_libraries(SrbBenchmark PRIVATE ubdp_options)
+add_executable(SrbBenchmark test/benchmark/SrbBenchmark.cpp core/SRB.cpp utils/Runtime.cpp)
+target_link_libraries(SrbBenchmark PRIVATE ubdp_options Threads::Threads simdjson)
+target_compile_definitions(SrbBenchmark PRIVATE srbFixtureDir="${PROJECT_SOURCE_DIR}/test/benchmark")
 addCompilerInfo(SrbBenchmark test/benchmark/SrbBenchmark.cpp)
 add_test(NAME srbBenchmark COMMAND SrbBenchmark)
-set_tests_properties(srbBenchmark PROPERTIES RUN_SERIAL TRUE)
+set_tests_properties(srbBenchmark PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 
 add_executable(PointerVectorBenchmark test/benchmark/PointerVectorBenchmark.cpp core/PointerVector.cpp)
 target_link_libraries(PointerVectorBenchmark PRIVATE ubdp_options)
@@ -27,19 +28,21 @@ add_executable(SrbManualTest test/test/srbManualTest.cpp core/SRB.cpp)
 target_link_libraries(SrbManualTest PRIVATE ubdp_test_options)
 add_test(NAME srbManualTest COMMAND SrbManualTest)
 
-add_executable(ClientBenchmark
-    test/benchmark/ClientBenchmark.cpp
-    core/Client.cpp
-    core/SRB.cpp
-    core/WebSocket.cpp
-    core/Network.cpp
-    core/URLFactory.cpp
-    utils/Runtime.cpp
-)
-target_link_libraries(ClientBenchmark PRIVATE ubdp_options ${runtimeLibs})
-addCompilerInfo(ClientBenchmark test/benchmark/ClientBenchmark.cpp)
-add_test(NAME ClientBenchmark COMMAND ClientBenchmark)
-set_tests_properties(ClientBenchmark PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
+if(EXISTS "${PROJECT_SOURCE_DIR}/test/benchmark/ClientBenchmark.cpp")
+    add_executable(ClientBenchmark
+        test/benchmark/ClientBenchmark.cpp
+        core/Client.cpp
+        core/SRB.cpp
+        core/WebSocket.cpp
+        core/Network.cpp
+        core/URLFactory.cpp
+        utils/Runtime.cpp
+    )
+    target_link_libraries(ClientBenchmark PRIVATE ubdp_options ${runtimeLibs})
+    addCompilerInfo(ClientBenchmark test/benchmark/ClientBenchmark.cpp)
+    add_test(NAME ClientBenchmark COMMAND ClientBenchmark)
+    set_tests_properties(ClientBenchmark PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
 
 add_executable(SrbTest
     test/test/SrbTest.cpp
