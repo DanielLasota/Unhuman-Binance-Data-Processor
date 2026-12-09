@@ -36,7 +36,7 @@ cmake -S "$projectDir" -B "$buildDir" -G Ninja \
     "${compilerOptions[@]}"
 cmake --build "$buildDir" --parallel 1
 ctest --test-dir "$buildDir" --output-on-failure --no-tests=error \
-    -E 'ClientBenchmark|srbBenchmark|pointerVectorBenchmark'
+    -E 'ClientBenchmark|srb(Concurrent|Simple)Benchmark|pointerVectorBenchmark'
 dependencies=$(ldd "$buildDir/UnhumanBinanceDataProcessor")
 printf '%s\n' "$dependencies"
 if [[ "$dependencies" == *"not found"* ]]; then
