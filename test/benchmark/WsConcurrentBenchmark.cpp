@@ -39,7 +39,14 @@ Run measure(
     );
 }
 
-void benchmark(SSL_CTX *context, BIO *listener, const std::string &address, int serverCpu, const char *file) {
+void benchmark(
+    SSL_CTX *context,
+    BIO *listener,
+    const std::string &address,
+    const std::vector<int> &cpus,
+    const char *file
+) {
+    const int serverCpu = cpus.front();
     const auto batch = loadBatch(file);
     double sendTime = 0, wsTime = 0, tlsTime = 0, rawTime = 0, prepareTime = 0;
     std::array<double, rounds> rates, senderTimes;
