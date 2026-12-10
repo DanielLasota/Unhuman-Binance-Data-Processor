@@ -2,7 +2,14 @@
 
 
 namespace {
-void benchmark(SSL_CTX *context, BIO *listener, const std::string &address, int serverCpu, const char *file) {
+void benchmark(
+    SSL_CTX *context,
+    BIO *listener,
+    const std::string &address,
+    const std::vector<int> &cpus,
+    const char *file
+) {
+    const int serverCpu = cpus.front();
     const auto batch = loadBatch(file);
     double seconds = 0, controlSeconds = 0;
     std::array<double, rounds> rates;

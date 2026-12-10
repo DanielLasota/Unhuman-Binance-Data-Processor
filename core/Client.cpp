@@ -41,14 +41,6 @@ void Client::run() {
 
 bool Client::poll() {
     const bool progress = ws->poll([&](const std::string_view msg, const std::uint64_t ns) {
-        // if (msg.find("\"stream\"") == std::string_view::npos) {
-        //     thread_local simdjson::dom::parser parser;
-        //     const auto document = parser.parse(msg.data(), msg.size()).value();
-        //     simdjson::dom::element code;
-        //     if (msg.find("serverShutdown") != std::string_view::npos || !document["code"].get(code))
-        //         throw std::runtime_error("WebSocket server requested reconnect or rejected a request");
-        //     return;
-        // }
         if (!putNowait(msg, ns))
             throw BufferOverrun("Ingress byte ring exhausted; stream stopped with explicit gap");
     });

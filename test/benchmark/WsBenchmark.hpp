@@ -49,7 +49,21 @@ struct Batch {
         std::size_t payloadBytes = 0;
 };
 
-Batch loadBatch(const char *file) {
+void appendFrame(std::string &frames, std::string_view payload) {
+    const std::uint64_t size = payload.size();
+    frames += static_cast<char>(0x81);
+    if (size < 126)
+        frames += static_cast<char>(size);
+    else {
+        const int lengthBytes = size <= 65535 ? 2 : 8;
+        frames += static_cast<char>(lengthBytes == 2 ? 126 : 127);
+        for (int i = lengthBytes - 1; i >= 0; --i)
+            frames += static_cast<char>((size >> (8 * i)) & 255);
+    }
+    frames += payload;
+}
+
+Batch loadBatch(const char *file, auto onPayload) {
     std::ifstream input(std::filesystem::path(wsFixtureDir) / file);
     Batch batch;
     std::string payload;
@@ -57,22 +71,18 @@ Batch loadBatch(const char *file) {
         std::uint64_t ts;
         if (!(input >> ts) || input.get() != '\t' || !std::getline(input, payload) || payload.empty())
             fail("Invalid or missing benchmark record");
-        const std::uint64_t size = payload.size();
-        batch.frames += static_cast<char>(0x81);
-        if (size < 126)
-            batch.frames += static_cast<char>(size);
-        else {
-            const int lengthBytes = size <= 65535 ? 2 : 8;
-            batch.frames += static_cast<char>(lengthBytes == 2 ? 126 : 127);
-            for (int i = lengthBytes - 1; i >= 0; --i)
-                batch.frames += static_cast<char>((size >> (8 * i)) & 255);
-        }
-        batch.frames += payload;
-        batch.payloadBytes += size;
+        onPayload(payload, batch.frames.size());
+        appendFrame(batch.frames, payload);
+        batch.payloadBytes += payload.size();
     }
     if (input.peek() != std::char_traits<char>::eof())
         fail("Unexpected extra benchmark record");
     return batch;
+}
+
+inline Batch loadBatch(const char *file) {
+    return loadBatch(file, [](const auto &, std::size_t) {
+    });
 }
 
 void writeTls(SSL *tls, std::string_view bytes) {
@@ -172,7 +182,7 @@ int setSocketBuffer(curl_socket_t socket, int option) {
     return setsockopt(socket, SOL_SOCKET, option, reinterpret_cast<const char *>(&bytes), sizeof(bytes));
 }
 
-auto connectTls(const std::string &address) {
+inline auto connectTls(const std::string &address) {
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
     if (!curl)
         fail("Cannot initialize TLS drain");
@@ -240,8 +250,40 @@ void drainControl(
     });
 }
 
-Run measure(SSL_CTX *context, BIO *listener, int serverCpu, const Batch &batch, Receiver receiver, auto receiveClient) {
+auto acceptServer(SSL_CTX *context, BIO *listener, Receiver receiver) {
     std::unique_ptr<SSL, decltype(&SSL_free)> tls(SSL_new(context), SSL_free);
+    if (!tls || BIO_do_accept(listener) <= 0)
+        fail("TCP accept failed");
+    auto *socket = BIO_pop(listener);
+    if (setSocketBuffer(static_cast<curl_socket_t>(BIO_get_fd(socket, nullptr)), SO_SNDBUF))
+        fail("Cannot configure server send buffer");
+    SSL_set_bio(tls.get(), socket, socket);
+    if (SSL_accept(tls.get()) != 1)
+        fail("TLS handshake failed");
+    if (receiver == Receiver::WebSocket)
+        upgrade(tls.get());
+    auto *memory = BIO_new(BIO_s_mem());
+    if (!memory)
+        fail("Cannot allocate TLS record buffer");
+    SSL_set0_wbio(tls.get(), memory);
+    return tls;
+}
+
+std::string prepareRecord(SSL *tls, std::string_view frames) {
+    writeTls(tls, frames);
+    auto *memory = SSL_get_wbio(tls);
+    char *data = nullptr;
+    const auto size = BIO_get_mem_data(memory, &data);
+    if (size <= 0)
+        fail("Missing TLS records");
+    std::string record(data, static_cast<std::size_t>(size));
+    if (BIO_reset(memory) <= 0)
+        fail("Cannot reset TLS record buffer");
+    return record;
+}
+
+Run measure(SSL_CTX *context, BIO *listener, int serverCpu, const Batch &batch, Receiver receiver, auto receiveClient) {
+    std::unique_ptr<SSL, decltype(&SSL_free)> tls(nullptr, SSL_free);
     Clock::time_point start, sent, received;
     std::string protocol;
     std::array<double, batches> writeUs;
@@ -254,33 +296,14 @@ Run measure(SSL_CTX *context, BIO *listener, int serverCpu, const Batch &batch, 
     std::jthread server([&] {
         try {
             pinThread(serverCpu);
-            if (!tls || BIO_do_accept(listener) <= 0)
-                fail("TCP accept failed");
-            auto *socket = BIO_pop(listener);
-            if (setSocketBuffer(static_cast<curl_socket_t>(BIO_get_fd(socket, nullptr)), SO_SNDBUF))
-                fail("Cannot configure server send buffer");
-            SSL_set_bio(tls.get(), socket, socket);
-            if (SSL_accept(tls.get()) != 1)
-                fail("TLS handshake failed");
+            tls = acceptServer(context, listener, receiver);
+            auto *socket = SSL_get_rbio(tls.get());
             protocol = std::string(SSL_get_version(tls.get())) + " " + SSL_get_cipher_name(tls.get());
-            if (receiver == Receiver::WebSocket)
-                upgrade(tls.get());
-            auto *memory = BIO_new(BIO_s_mem());
-            if (!memory)
-                fail("Cannot allocate TLS record buffer");
-            SSL_set0_wbio(tls.get(), memory);
             const auto prepareStart = Clock::now();
             std::array<std::string, batches + 1> records;
             for (auto &record : records) {
-                writeTls(tls.get(), batch.frames);
-                char *data = nullptr;
-                const auto size = BIO_get_mem_data(memory, &data);
-                if (size <= 0)
-                    fail("Missing TLS records");
-                record.assign(data, static_cast<std::size_t>(size));
+                record = prepareRecord(tls.get(), batch.frames);
                 ciphertextBytes += record.size();
-                if (BIO_reset(memory) <= 0)
-                    fail("Cannot reset TLS record buffer");
             }
             prepareSeconds = std::chrono::duration<double>(Clock::now() - prepareStart).count();
             ciphertextBytes -= records.front().size();
@@ -330,7 +353,8 @@ Run measure(SSL_CTX *context, BIO *listener, int serverCpu, const Batch &batch, 
     };
 }
 
-int separateClientCpu() {
+std::vector<int> physicalCpus(std::size_t count) {
+    std::vector<int> cpus;
 #ifdef _WIN32
     DWORD bytes = 0;
     GetLogicalProcessorInformation(nullptr, &bytes);
@@ -341,8 +365,8 @@ int separateClientCpu() {
         fail("Cannot query CPU topology");
     for (const auto &core : cores) {
         const auto mask = core.ProcessorMask & allowed;
-        if (core.Relationship == RelationProcessorCore && !(core.ProcessorMask & 1) && mask)
-            return std::countr_zero(mask);
+        if (core.Relationship == RelationProcessorCore && mask)
+            cpus.push_back(std::countr_zero(mask));
     }
 #else
     cpu_set_t allowed;
@@ -355,20 +379,34 @@ int separateClientCpu() {
             fail("Cannot query CPU topology");
         return list;
     };
-    const auto server = siblings(0);
-    for (int cpu = 1; cpu < CPU_SETSIZE; ++cpu)
-        if (CPU_ISSET(cpu, &allowed) && siblings(cpu) != server)
-            return cpu;
+    std::vector<std::string> seen;
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (!CPU_ISSET(cpu, &allowed))
+            continue;
+        auto core = siblings(cpu);
+        if (std::ranges::find(seen, core) == seen.end()) {
+            seen.push_back(core);
+            cpus.push_back(cpu);
+        }
+    }
 #endif
-    fail("Need two available physical cores");
+    std::ranges::sort(cpus);
+    if (cpus.size() < count)
+        fail("Insufficient distinct physical cores in the allowed affinity mask");
+    cpus.resize(count);
+    return cpus;
 }
 
-int runBenchmark(const char *name, auto benchmark) try {
+int runBenchmark(const char *name, auto benchmark, std::size_t cpuCount = 2) try {
+#ifdef _WIN32
+    if (_putenv_s("no_proxy", "127.0.0.1") != 0)
+#else
+    if (setenv("no_proxy", "127.0.0.1", 1) != 0)
+#endif
+        fail("Cannot bypass proxies for loopback");
     initializeNetwork();
-    constexpr auto serverCpu = 0;
-    const auto clientCpu = separateClientCpu();
-
-    pinThread(clientCpu);
+    const auto cpus = physicalCpus(cpuCount);
+    pinThread(cpus.back());
     std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
 
     if (!context || SSL_CTX_use_certificate_file(context.get(), wsCert, SSL_FILETYPE_PEM) != 1 ||
@@ -382,12 +420,15 @@ int runBenchmark(const char *name, auto benchmark) try {
 
     const auto address = std::string("127.0.0.1:") + BIO_get_accept_port(listener.get());
 
-    std::cout << name << "\nCompiler command: " << compilerCommand << "\nServer CPU " << serverCpu << ", client CPU "
-              << clientCpu << "\nWarmup and batch " << batchMessages << " messages, " << messages
-              << " measured per run, " << rounds << " rounds per stream\n";
+    std::cout << name << "\nCompiler command: " << compilerCommand << "\nServer CPU " << cpus[0] << ", client CPU "
+              << cpus[1];
+    if (cpus.size() == 3)
+        std::cout << ", consumer CPU " << cpus[2];
+    std::cout << "\nWarmup and batch " << batchMessages << " messages, " << messages << " measured per run, " << rounds
+              << " rounds per stream\n";
 
     for (const auto *file : {"UsdMFuturesTrade.tsv", "UsdMFuturesDepth.tsv"})
-        benchmark(context.get(), listener.get(), address, serverCpu, file);
+        benchmark(context.get(), listener.get(), address, cpus, file);
 
     return 0;
 } catch (const std::exception &error) {

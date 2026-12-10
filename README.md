@@ -83,9 +83,59 @@ cmake --build build/cli --config Release
 ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
 ```
 
-CTest runs URLFactory, the complete TradeQueueTest and DepthQueueTest suites (17 and 26 cases), the manual SRB test, SrbTest, QFeederTest and the available benchmarks. CMake registers ClientBenchmark when its source is present. Each queue suite preserves the case order defined in C++; pass an exact case name to its executable to run one case. All targets inherit the application's shared compiler/linker options through `ubdp_options`. Regression tests additionally use warnings-as-errors and keep assertions enabled in Release. Standalone benchmarks use the application's options directly, retaining `NDEBUG` in Release and assertions in Debug. ClientBenchmark uses a 4 GiB ring plus prepared messages and needs substantial RAM; use `ctest -E 'ClientBenchmark|srb(Concurrent|Simple)Benchmark|pointerVectorBenchmark'` to skip standalone benchmarks. Runtime and persistence integration tests are not currently available; see [MAP.md](MAP.md#build-and-verification).
+CTest runs URLFactory, the complete TradeQueueTest and DepthQueueTest suites (17 and 26 cases), the manual SRB test, SrbTest, QFeederTest and the available benchmarks. CMake registers ClientBenchmark when its source is present. Each queue suite preserves the case order defined in C++; pass an exact case name to its executable to run one case. All targets inherit the application's shared compiler/linker options through `ubdp_options`. Regression tests additionally use warnings-as-errors and keep assertions enabled in Release. Standalone benchmarks use the application's options directly, retaining `NDEBUG` in Release and assertions in Debug. ClientBenchmark uses a 4 GiB ring plus prepared messages and needs substantial RAM; use `ctest -E '[Bb]enchmark'` to skip standalone benchmarks. Runtime and persistence integration tests are not currently available; see [MAP.md](MAP.md#build-and-verification).
 
 Each configured market/stream has two preallocated SPSC rings, one per connection CID. `srbCapacityBytes` is the capacity of each ring, so ring memory is twice that value per configured stream. The feeder performs 16 iterations per queue per pass, attempting one read from srb0 (CID=false), then one from srb1 (CID=true), independently of receive timestamps. It preserves each connection's FIFO and does not wait for an empty peer; this does not guarantee a live cutover.
+
+### End-to-end ingress benchmark
+
+With `BUILD_TESTING=ON`, OpenSSL development files and the OpenSSL CLI, build the Release target
+`EndToEndBenchmark`. For the multi-config build above, run:
+
+```sh
+ctest --test-dir build/cli -C Release -V --no-tests=error -R '^endToEndBenchmark$'
+```
+
+The benchmark selects three allowed logical CPUs on distinct physical cores from OS topology. After warmup,
+every pipeline and control run reads back all three singleton affinity masks and checks the CPU currently
+executing the consumer. A mismatch fails the run.
+The sender accepts a fresh certificate-verified loopback WSS connection per trial and prepares all TLS
+ciphertext in memory before warmup. Allow about 2.5 GiB of free RAM for the larger depth replay.
+The production Client publishes into a 64 MiB SRB. The consumer busy-polls `getNowait` into one reused string.
+
+For each USD-M dataset the consumer drains 10,000 warmup messages before the sender starts the timed
+million-message replay. Each of the 100 batches contains every original payload once. Successive batches
+start one fixture row later so swapping entire batches is detectable in the validation pass. Before the
+15 timed trials, a separate replay compares all 1,010,000 payloads byte for byte against the ordered TSV
+rows. Validation and timing use the same uninterrupted sender loop. The validation consumer checks each
+payload as it drains the ring. The timed consumer counts completed reads. After T2 an extra WebSocket
+frame checks the end boundary. A count or validation error, timeout, Client failure or BufferOverrun
+fails the benchmark, including during validation.
+
+T0 immediately precedes the first measured TCP write, T1 follows the final write, and T2 follows the
+millionth successful consumer read. Mmsg/s, elapsed ns/msg and payload MiB/s all use T2 minus T0.
+MiB/s counts JSON bytes.
+
+Each timed run is paired with a TCP capacity control. The order alternates across the 15 pairs. Both
+runs use the same sender, core placement, socket configuration, frame sequence, TLS record preparation
+and write sizes. In the control the second core drains ciphertext directly from the warmed TCP socket
+and the third core busy-polls an empty 64 MiB SRB. The benchmark checks the negotiated TLS parameters
+and the number of measured ciphertext bytes against the validation run. The control completes when
+the reader receives the full byte count. Its Mmsg/s are equivalent fixture messages per elapsed second.
+The report also gives sender write rates through T1 for both workloads, the paired control/pipeline drain-rate ratios and the number of pairs with a faster control.
+A ratio above one demonstrates spare delivery capacity under that control workload. A ratio near or
+below one leaves the sender, loopback transport and raw receiver as possible limits.
+
+Thread counters and the wall clock require separate OS reads. Each pipeline trial samples counters
+before releasing the sender, after the first successful get, before attempting the last get, and after T2.
+The two interior samples provide a lower bound on events within T0?T2. The two exterior samples provide
+an upper bound. Both counts use the same one million completed messages as their denominator. Run the executable with `--details` to print each trial's bounds, the time from T0 to completion of the first interior snapshot and the time from the
+start of the last interior snapshot to T2. IPC bounds use lower instructions / upper cycles and upper
+instructions / lower cycles. Summary statistics aggregate each endpoint across the 15 trials.
+
+Windows reports OS thread cycles. Linux requests per-thread user and kernel events for cycles,
+instructions, cache misses and branch misses. Permission-denied events and intervals without continuous
+PMU coverage are shown as unavailable. Counting includes kernel execution charged to the measured thread.
 
 ### SRB benchmark
 
