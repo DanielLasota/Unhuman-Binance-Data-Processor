@@ -79,3 +79,30 @@ foreach(queueType IN ITEMS TradeQueue DepthQueue)
     add_test(NAME ${testTarget} COMMAND ${testTarget})
     set_tests_properties(${testTarget} PROPERTIES LABELS "${queueType}" TIMEOUT 60)
 endforeach()
+
+find_package(OpenSSL 1.1.1 QUIET COMPONENTS SSL)
+find_program(wsOpenSslCli openssl)
+if(TARGET OpenSSL::SSL AND wsOpenSslCli)
+    set(wsCert "${CMAKE_CURRENT_BINARY_DIR}/wsBenchmarkCert.pem")
+    set(wsKey "${CMAKE_CURRENT_BINARY_DIR}/wsBenchmarkKey.pem")
+    add_custom_command(
+        OUTPUT "${wsCert}" "${wsKey}"
+        COMMAND "${wsOpenSslCli}" req -x509 -newkey rsa:2048 -nodes -days 3650
+            -subj /CN=127.0.0.1 -addext "subjectAltName=IP:127.0.0.1"
+            -keyout "${wsKey}" -out "${wsCert}"
+        VERBATIM
+    )
+    add_executable(WsConcurrentBenchmark test/benchmark/WsConcurrentBenchmark.cpp
+        core/WebSocket.cpp core/Network.cpp utils/Runtime.cpp "${wsCert}" "${wsKey}")
+    target_link_libraries(WsConcurrentBenchmark PRIVATE ubdp_options ${runtimeLibs} OpenSSL::SSL)
+    if(WIN32)
+        target_link_libraries(WsConcurrentBenchmark PRIVATE crypt32)
+    endif()
+    target_compile_definitions(WsConcurrentBenchmark PRIVATE wsCert="${wsCert}" wsKey="${wsKey}"
+        wsFixtureDir="${PROJECT_SOURCE_DIR}/test/benchmark")
+    addCompilerInfo(WsConcurrentBenchmark test/benchmark/WsConcurrentBenchmark.cpp)
+    add_test(NAME wsConcurrentBenchmark COMMAND WsConcurrentBenchmark)
+    set_tests_properties(wsConcurrentBenchmark PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+else()
+    message(STATUS "Skipping WsConcurrentBenchmark (requires OpenSSL SSL development files and openssl CLI)")
+endif()
