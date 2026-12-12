@@ -1,7 +1,6 @@
 #include "core/SRB.hpp"
 #include "enums/DataSinkCfg.hpp"
 #include "utils/Runtime.hpp"
-#include <format>
 #include <sstream>
 #include <simdjson.h>
 #include <bit>
@@ -50,7 +49,10 @@ std::string DataSinkCfg::prettyPrint() const {
            << "        emergencyRetryIntervalS=" << sCfg.emergencyRetryIntervalS << ",\n"
            << "        snapshots=" << sCfg.snapshots << ",\n"
            << "        downstreamCpu=" << sCfg.downstreamCpu << ",\n"
-           << "        ingressCpus=" << std::format("{}", sCfg.cliCpus) << ",\n"
+           << "        ingressCpus=[";
+    for (std::size_t i = 0; i < sCfg.cliCpus.size(); ++i)
+        output << (i ? ", " : "") << sCfg.cliCpus[i];
+    output << "],\n"
            << "        caFile=" << jsonQuote(sCfg.caFile) << "\n    )\n)";
     return output.str();
 }
