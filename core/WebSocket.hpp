@@ -26,6 +26,7 @@ class WebSocket {
         static void validateUpgrade(std::string_view response, std::string_view expectedAccept);
 
     private:
+        friend void runWsParserBenchmark(const char *file);
         enum class State {
             Connecting,
             Handshake,
