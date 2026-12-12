@@ -175,7 +175,17 @@ PutLatency measurePutLatency(SRB &ring, std::string &msg, const Records &records
     };
 }
 
-void benchmark(const char *stream, const Records &records, std::size_t ringBytes, double nsPerTick) {
+void row(const char *label, auto value, const char *unit = "") {
+    std::cout << std::left << std::setw(34) << label << std::right << std::setw(12) << value << unit << '\n';
+}
+
+void printSummaryMetrics(const Run &median) {
+    row("*1 msg mean put time", median.producerSeconds * 1e9 / messagesPerRun, " ns");
+    row("*time per 1s", messagesPerRun / median.consumerSeconds / 1e6, " Milion/s");
+    row("Failed put attempts", 100.0 * median.failed / (messagesPerRun + median.failed), "%");
+}
+
+Run benchmark(const char *stream, const Records &records, std::size_t ringBytes, double nsPerTick) {
     SRB ring(ringBytes);
     std::string msg;
     std::size_t payloadBytes = 0;
@@ -216,14 +226,9 @@ void benchmark(const char *stream, const Records &records, std::size_t ringBytes
     const auto latency = measurePutLatency(ring, msg, records, nsPerTick);
     const double avgBytes = static_cast<double>(payloadBytes) / records.size();
     const double rate = messagesPerRun / median.consumerSeconds;
-    auto row = [](const char *label, auto value, const char *unit = "") {
-        std::cout << std::left << std::setw(34) << label << std::right << std::setw(12) << value << unit << '\n';
-    };
     std::cout << "\nSRB Concurrent - " << stream << " - Saturation\n" << std::fixed << std::setprecision(3);
     row("=====================================================================", "", "");
-    row("*1 msg mean put time", median.producerSeconds * 1e9 / messagesPerRun, " ns");
-    row("*time per 1s", rate / 1e6, " Milion/s");
-    row("Failed put attempts", 100.0 * median.failed / (messagesPerRun + median.failed), "%");
+    printSummaryMetrics(median);
     row("Throughput", rate * avgBytes / 1048576.0, " MiB/s");
     row("Maximum sustained throughput (through 15 mln)", messagesPerRun / runs.front().consumerSeconds / 1e6, " M/s");
     row("Producer latency p99.9", latency.p999, " ns");
@@ -252,6 +257,7 @@ void benchmark(const char *stream, const Records &records, std::size_t ringBytes
     row("T1 last put - T0", median.producerSeconds * 1000, " ms");
     row("T2 last get - T0", median.consumerSeconds * 1000, " ms");
     row("=====================================================================", "", "");
+    return median;
 }
 }
 
@@ -261,9 +267,23 @@ int main() try {
     const auto nsPerTick = nanosecondsPerTick();
     const auto trade = loadRecords("UsdMFuturesTrade.tsv");
     const auto depth = loadRecords("UsdMFuturesDepth.tsv");
-    for (const auto kib : ringSizesKiB) { benchmark("Trade", trade, kib * 1024, nsPerTick); }
-    for (const auto kib : ringSizesKiB) { benchmark("Depth", depth, kib * 1024, nsPerTick); }
+    struct Result {
+            const char *stream;
+            int ringKiB;
+            Run median;
+    };
+    std::vector<Result> results;
+    for (const auto &[stream, records] : {std::pair{"Trade", &trade}, std::pair{"Depth", &depth}}) {
+        for (const auto kib : ringSizesKiB)
+            results.push_back({stream, kib, benchmark(stream, *records, kib * 1024, nsPerTick)});
+    }
 
+    std::cout << "\nSRB Concurrent - Summary\n";
+    for (const auto &[stream, kib, median] : results) {
+        std::cout << '\n' << stream << " - SRB " << (kib < 1024 ? kib : kib / 1024) << (kib < 1024 ? " KiB" : " MiB")
+                  << '\n';
+        printSummaryMetrics(median);
+    }
 } catch (const std::exception &error) {
     std::cerr << "SrbConcurrentBenchmark failed: " << error.what() << '\n';
     return 1;

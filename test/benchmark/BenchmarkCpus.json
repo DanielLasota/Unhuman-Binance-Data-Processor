@@ -1,5 +1,5 @@
 {
-    "sender_cpu": 14,
-    "client_cpu": 5,
-    "receiver_cpu": 7
+    "sender_cpu": 15,
+    "client_cpu": 3,
+    "receiver_cpu": 1
 }
