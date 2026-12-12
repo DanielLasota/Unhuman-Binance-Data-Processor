@@ -21,7 +21,7 @@ Binance **archival sink**, not an order-book engine or listener: combined WebSoc
 | ZIP, local files, name collisions | [DataWriter.cpp](core/DataWriter.cpp): `ArchiveOutput`, `saveData`; [ZipWriter.cpp](core/ZipWriter.cpp) | [FileUtils.cpp](utils/FileUtils.cpp): `getBaseOfBlobFileName`; collector and snapshots | Exclusive `.part` creation, hard-link publication; second-resolution names; no crash-recovery processing of `.part`. |
 | Cloud retry / recovery | [S3Client.cpp](cloud_storage_clients/S3Client.cpp): `uploadParts`; `DataWriter::sendZippedJson` | [EmergencySender.cpp](core/EmergencySender.cpp): `flushZipDirOnce`; `httpRequest` in `Network.cpp` | RAM ZIP first; five primary attempts then spool; recovery deletes only after success. |
 | Snapshot schedule / schema | [SnapshotSrv.cpp](core/SnapshotSrv.cpp): `calcNextSnapshotTime`, `requestSnapshotWithTimestamps` | `URLFactory::getDifferenceDepthSnapshotUrl`; `DataWriter` | Only configured Depth markets; `_rq`/`_rc` always epoch ms; independent of stream cutover. |
-| Config, CPUs, credentials | [DataSinkCfg.cpp](enums/DataSinkCfg.cpp): `fromFile`, `validate`; [sCfg.hpp](enums/sCfg.hpp) | [InstrumentMatrix.hpp](enums/InstrumentMatrix.hpp); [BlobConnParams.cpp](enums/BlobConnParams.cpp); [QPool.hpp](core/QPool.hpp) | JSON `ingressCpus` maps to C++ `cliCpus`; pools built once; see configuration below. |
+| Config, CPUs, credentials | [DataSinkCfg.cpp](enums/DataSinkCfg.cpp): `fromFile`, `validate`; [sCfg.hpp](enums/sCfg.hpp) | [InstrumentMatrix.hpp](enums/InstrumentMatrix.hpp); [BlobConnParams.cpp](enums/BlobConnParams.cpp); [QPool.hpp](core/QPool.hpp) | Named JSON `ingress_cpu` fields map to C++ `cliCpus`; pools built once; see configuration below. |
 | Build, tests, performance evidence | [CMakeLists.txt](CMakeLists.txt); [Tests.cmake](cmake/Tests.cmake) | [Dependencies.cmake](cmake/Dependencies.cmake); [WriteCompilerInfo.cmake](cmake/WriteCompilerInfo.cmake); [test/benchmark](test/benchmark) | CTest runs complete queue suites; runtime/integration targets unavailable; EndToEndBenchmark covers loopback WSS through concurrent SRB consumption. |
 
 ## System architecture
@@ -75,7 +75,7 @@ One process; `N` configured streams (up to six), normally `N` receive jthreads +
 | SnapshotSrv `t4` (optional) | Own cfg copy and per-fetch writer; borrows shared stop flag | Blocking GET supports cancellation; writer uploads do not receive the stop flag. |
 | EmergencySender `t5` (Backblaze only) | Own DataWriter; borrows shared stop flag | Scans completed `.zip` after each retry interval; recovery HTTP observes stop flag. No immediate startup flush. |
 
-**Affinity:** `pinThread` calls `SetThreadAffinityMask` / `pthread_setaffinity_np`, throwing on failure. Facade caller and all non-receive workers use `downstreamCpu`; receivers use `cliCpus[apSrbIdx(...)]` (same CPU for overlapping clients). Index order: Spot/USD-M/COIN-M trades, then depth. Both checked-in JSONs specify downstream `10`, ingress `[14,0,12,6,2,4]`: configuration, not verified physical-core/SMT topology. No wired NUMA allocation or CPU-isolation setup.
+**Affinity:** `pinThread` calls `SetThreadAffinityMask` / `pthread_setaffinity_np`, throwing on failure. Facade caller and all non-receive workers use `downstreamCpu`; receivers use `cliCpus[apSrbIdx(...)]` (same CPU for overlapping clients). Index order: Spot/USD-M/COIN-M trades, then depth. JSON field order is independent of the internal index. The Linux configuration uses CPU 0 downstream, CPU 1 for Spot Trade, CPU 2 for USD-M Trade and CPU 3 for USD-M Depth. No wired NUMA allocation or CPU-isolation setup.
 
 ## Architectural invariants and modification risks
 
@@ -127,7 +127,7 @@ Priority is investigation value, not measured bottleneck rank.
 
 ## Configuration and external boundaries
 
-[DataSinkCfg::fromFile](enums/DataSinkCfg.cpp) requires `sCfg` with `srbCapacityBytes`, `connTimeOutS`, `uploadRetryIntervalS`, `emergencyRetryIntervalS`, `downstreamCpu`, six `ingressCpus`; programmatic callers must initialize these too. `validate` lowercases pairs, rejects invalid/duplicate names or >1024 pairs/active market, checks times/capacity and creates output directory. Facade constructs pools before its own validation; CLI validates first.
+[DataSinkCfg::fromFile](enums/DataSinkCfg.cpp) requires `sCfg` with `srbCapacityBytes`, `connTimeOutS`, `uploadRetryIntervalS`, `emergencyRetryIntervalS`, `downstreamCpu` and six named `ingress_cpu` fields (or the legacy six-entry `ingressCpus` array); programmatic callers must initialize these too. `validate` lowercases pairs, rejects invalid/duplicate names or >1024 pairs/active market, checks times/capacity and creates output directory. Facade constructs pools before its own validation; CLI validates first.
 
 Config path / `savePath` resolve from cwd; `sourcePath` is absolute display metadata. Relative `blobConnParamsEnv` resolves from JSON directory. BlobConnParams owns credential parsing: explicit JSON endpoint/bucket > file > environment filling absent fields (not present-but-empty values). URLFactory owns raw `@trade` / `@depth@100ms` URLs and uppercases only a local REST pair copy.
 
