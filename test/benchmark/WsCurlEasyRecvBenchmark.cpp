@@ -41,7 +41,11 @@ void benchmark(
             });
         };
         auto control = [&](const auto &bytes, auto measureReceive) {
-            drainControl(address, batch.frames.size(), Receiver::Tcp, bytes, measureReceive);
+            drainControl(address, batch.frames.size(), Receiver::Tcp, [&](auto drainBytes) {
+                measureReceive([&] {
+                    drainBytes(bytes);
+                });
+            });
         };
         auto runControl = [&] {
             return measure(context, listener, serverCpu, batch, Receiver::Tcp, control);

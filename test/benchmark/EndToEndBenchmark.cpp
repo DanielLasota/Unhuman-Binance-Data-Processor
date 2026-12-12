@@ -269,6 +269,10 @@ Delivery delivery(const Replay &replay, Clock::time_point received) {
 
 struct Trial {
         Delivery pipeline, control;
+};
+
+struct Profile {
+        Delivery pipeline;
         std::array<Metrics, 3> counters;
         double headUs, tailUs;
 };
@@ -289,19 +293,14 @@ Delivery measureCapacity(
     std::jthread reader([&] {
         try {
             pinThread(cpus[1]);
-            drainControl(
-                address,
-                fixture.batch.frames.size(),
-                Receiver::Tcp,
-                replay.ciphertextBytes,
-                [&](auto drainBytes) {
-                    replay.prepared.wait();
-                    warmed.count_down();
-                    drainBytes();
-                    received = Clock::now();
-                    drained.store(true, std::memory_order_release);
-                }
-            );
+            drainControl(address, fixture.batch.frames.size(), Receiver::Tcp, [&](auto drainBytes) {
+                replay.prepared.wait();
+                const auto ciphertextBytes = replay.ciphertextBytes;
+                warmed.count_down();
+                drainBytes(ciphertextBytes);
+                received = Clock::now();
+                drained.store(true, std::memory_order_release);
+            });
         } catch (const std::exception &error) {
             fail(error.what());
         }
@@ -324,8 +323,14 @@ Delivery measureCapacity(
     return delivery(replay, received);
 }
 
-template <bool validate>
-Trial runTrial(
+enum class RunMode {
+    Validate,
+    Throughput,
+    Profile
+};
+
+template <RunMode mode>
+auto runTrial(
     SSL_CTX *context,
     BIO *listener,
     const std::string &address,
@@ -369,41 +374,50 @@ Trial runTrial(
         };
         for (std::size_t i = 0; i < batchMessages; ++i) {
             receive();
-            if constexpr (validate) {
+            if constexpr (mode == RunMode::Validate) {
                 if (payload != fixture.payloads[i])
                     fail("Warmup payload or order mismatch");
             }
         }
         verifyPlacement(sender, clientThread, cpus);
-        const std::array<ThreadCounters, 3> counters{
-            ThreadCounters(threadTarget(sender.native_handle(), "e2e-sender")),
-            ThreadCounters(threadTarget(clientThread, "e2e-client")),
-            ThreadCounters(currentTarget())
-        };
-        auto sample = [&] {
-            return std::array{counters[0].sample(), counters[1].sample(), counters[2].sample()};
-        };
         deadline = Clock::now() + std::chrono::seconds(120);
-        const auto before = sample();
-        replay.start.store(true, std::memory_order_release);
-        auto receiveAt = [&](std::size_t i) {
+        Profile profile{};
+        Clock::time_point t2, headEnd, tailStart;
+        if constexpr (mode == RunMode::Profile) {
+            const std::array<ThreadCounters, 3> counters{
+                ThreadCounters(threadTarget(sender.native_handle(), "e2e-sender")),
+                ThreadCounters(threadTarget(clientThread, "e2e-client")),
+                ThreadCounters(currentTarget())
+            };
+            auto sample = [&] {
+                return std::array{counters[0].sample(), counters[1].sample(), counters[2].sample()};
+            };
+            const auto before = sample();
+            replay.start.store(true, std::memory_order_release);
             receive();
-            if constexpr (validate) {
-                const auto row = (i / batchMessages + 1 + i % batchMessages) % batchMessages;
-                if (payload != fixture.payloads[row])
-                    fail("Measured-stream payload or order mismatch during validation");
+            const auto insideStart = sample();
+            headEnd = Clock::now();
+            for (std::size_t i = 1; i < messages - 1; ++i)
+                receive();
+            tailStart = Clock::now();
+            const auto insideEnd = sample();
+            receive();
+            t2 = Clock::now();
+            const auto after = sample();
+            for (std::size_t i = 0; i < counters.size(); ++i)
+                profile.counters[i] = metrics(before[i], insideStart[i], insideEnd[i], after[i]);
+        } else {
+            replay.start.store(true, std::memory_order_release);
+            for (std::size_t i = 0; i < messages; ++i) {
+                receive();
+                if constexpr (mode == RunMode::Validate) {
+                    const auto row = (i / batchMessages + 1 + i % batchMessages) % batchMessages;
+                    if (payload != fixture.payloads[row])
+                        fail("Measured-stream payload or order mismatch during validation");
+                }
             }
-        };
-        receiveAt(0);
-        const auto insideStart = sample();
-        const auto headEnd = Clock::now();
-        for (std::size_t i = 1; i < messages - 1; ++i)
-            receiveAt(i);
-        const auto tailStart = Clock::now();
-        const auto insideEnd = sample();
-        receiveAt(messages - 1);
-        const auto t2 = Clock::now();
-        const auto after = sample();
+            t2 = Clock::now();
+        }
         replay.finishReceiving();
         receive();
         if (payload != replay.endPayload)
@@ -414,13 +428,14 @@ Trial runTrial(
         replay.closed.store(true);
         replay.closed.notify_one();
         sender.join();
-        Trial trial{};
-        trial.pipeline = delivery(replay, t2);
-        trial.headUs = std::chrono::duration<double, std::micro>(headEnd - replay.t0).count();
-        trial.tailUs = std::chrono::duration<double, std::micro>(t2 - tailStart).count();
-        for (std::size_t i = 0; i < counters.size(); ++i)
-            trial.counters[i] = metrics(before[i], insideStart[i], insideEnd[i], after[i]);
-        return trial;
+        if constexpr (mode == RunMode::Profile) {
+            profile.pipeline = delivery(replay, t2);
+            profile.headUs = std::chrono::duration<double, std::micro>(headEnd - replay.t0).count();
+            profile.tailUs = std::chrono::duration<double, std::micro>(t2 - tailStart).count();
+            return profile;
+        } else {
+            return delivery(replay, t2);
+        }
     } catch (const BufferOverrun &error) {
         std::cerr << "BufferOverrun: ";
         fail(error.what());
@@ -429,7 +444,7 @@ Trial runTrial(
     }
 }
 
-void summary(const std::array<Trial, rounds> &trials, const std::string &name, auto project) {
+void summary(const auto &trials, const std::string &name, auto project) {
     std::vector<double> values;
     for (const auto &trial : trials) {
         const double value = project(trial);
@@ -458,7 +473,7 @@ void benchmark(
     const auto type =
         std::string_view(file) == "UsdMFuturesTrade.tsv" ? StreamType::TradeStream : StreamType::DifferenceDepthStream;
     std::cout << "\n=== " << file << " ===\nSRB " << ringBytes / 1048576 << " MiB, starting full validation\n";
-    const auto validated = runTrial<true>(context, listener, address, cpus, type, fixture).pipeline;
+    const auto validated = runTrial<RunMode::Validate>(context, listener, address, cpus, type, fixture);
     std::cout << "Validated " << batchMessages + messages << " ordered payloads byte for byte, " << validated.protocol
               << ", measured ciphertext " << validated.ciphertextBytes << " bytes\n"
               << "Verified singleton CPU affinities: Sender " << cpus[0] << ", Client " << cpus[1]
@@ -476,13 +491,13 @@ void benchmark(
     };
     int faster = 0;
     std::cout << std::fixed << std::setprecision(3)
-              << "\nRound   Send ms    E2E ms   E2E Mmsg/s   TCP send ms   TCP drain ms   TCP Mmsg/s   TCP/E2E\n";
+              << "\nRound   Send ms   *E2E ms   E2E Mmsg/s   TCP send ms   TCP drain ms   TCP Mmsg/s   TCP/E2E\n";
     for (std::size_t i = 0; i < trials.size(); ++i) {
         Delivery control;
         if (i % 2 == 0)
             control = measureCapacity(context, listener, address, cpus, fixture);
         auto &trial = trials[i];
-        trial = runTrial<false>(context, listener, address, cpus, type, fixture);
+        trial.pipeline = runTrial<RunMode::Throughput>(context, listener, address, cpus, type, fixture);
         if (i % 2 != 0)
             control = measureCapacity(context, listener, address, cpus, fixture);
         if (control.protocol != validated.protocol || trial.pipeline.protocol != validated.protocol ||
@@ -505,11 +520,11 @@ void benchmark(
     summary(trials, "T1-T0 ms", [](const Trial &trial) {
         return trial.pipeline.sendMs;
     });
-    summary(trials, "T2-T0 ms", [](const Trial &trial) {
+    summary(trials, "*T2-T0 ms (t of whole pipeline)", [](const Trial &trial) {
         return trial.pipeline.elapsedMs;
     });
-    summary(trials, "Mmsg/s", rate);
-    summary(trials, "ns/msg", [](const Trial &trial) {
+    summary(trials, "*Mmsg/s", rate);
+    summary(trials, "*ns/msg", [](const Trial &trial) {
         return trial.pipeline.elapsedMs * 1e6 / messages;
     });
     summary(trials, "payload MiB/s", [&](const Trial &trial) {
@@ -523,18 +538,28 @@ void benchmark(
     });
     summary(trials, "TCP control completed Mmsg/s equivalent", capacity);
     summary(trials, "Paired TCP control / pipeline", headroom);
-    summary(trials, "Counter start gap (us)", [](const Trial &trial) {
+    std::cout << "TCP control faster in " << faster << "/" << rounds << " pairs\n";
+
+    std::cout << "\nCPU profiling  |  " << rounds << " separate replays" << std::endl;
+    std::array<Profile, rounds> profiles;
+    for (auto &profile : profiles) {
+        profile = runTrial<RunMode::Profile>(context, listener, address, cpus, type, fixture);
+        if (profile.pipeline.protocol != validated.protocol ||
+            profile.pipeline.ciphertextBytes != validated.ciphertextBytes)
+            fail("CPU profiling replay differs from the validated workload");
+    }
+    headings();
+    summary(profiles, "Counter start gap (us)", [](const Profile &trial) {
         return trial.headUs;
     });
-    summary(trials, "Counter end gap (us)", [](const Trial &trial) {
+    summary(profiles, "Counter end gap (us)", [](const Profile &trial) {
         return trial.tailUs;
     });
-    std::cout << "TCP control faster in " << faster << "/" << rounds << " pairs\n";
     std::cout << std::setprecision(5);
     if (details) {
-        std::cout << "\nCPU counters per round (lower..upper)\n";
-        for (std::size_t i = 0; i < trials.size(); ++i) {
-            const auto &trial = trials[i];
+        std::cout << "\nCPU counters per profiling run (lower..upper)\n";
+        for (std::size_t i = 0; i < profiles.size(); ++i) {
+            const auto &trial = profiles[i];
             std::cout << "Round " << std::setw(2) << i + 1 << "   Boundary gaps (us)  start " << trial.headUs
                       << "   end " << trial.tailUs << '\n';
             for (std::size_t j = 0; j < threadNames.size(); ++j) {
@@ -552,16 +577,16 @@ void benchmark(
     for (std::size_t j = 0; j < threadNames.size(); ++j) {
         for (std::size_t k = 0; k < counterNames.size(); ++k) {
             const auto name = std::string(threadNames[j]) + " " + counterNames[k];
-            if (std::ranges::none_of(trials, [&](const Trial &trial) {
+            if (std::ranges::none_of(profiles, [&](const Profile &trial) {
                     return std::isfinite(trial.counters[j][k].lower);
                 })) {
                 std::cout << name << "  unavailable\n";
                 continue;
             }
-            summary(trials, name + " lower", [&](const Trial &trial) {
+            summary(profiles, name + " lower", [&](const Profile &trial) {
                 return trial.counters[j][k].lower;
             });
-            summary(trials, name + " upper", [&](const Trial &trial) {
+            summary(profiles, name + " upper", [&](const Profile &trial) {
                 return trial.counters[j][k].upper;
             });
         }
