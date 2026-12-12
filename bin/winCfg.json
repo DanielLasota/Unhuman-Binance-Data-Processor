@@ -47,6 +47,13 @@
     "uploadRetryIntervalS": 5,
     "emergencyRetryIntervalS": 3600,
     "downstreamCpu": 10,
-    "ingressCpus": [14, 0, 12, 6, 2, 4]
+    "ingress_cpu": {
+      "cpu_trade_spot": 14,
+      "cpu_depth_spot": 6,
+      "cpu_trade_usdm_futures": 0,
+      "cpu_depth_usdm_futures": 2,
+      "cpu_trade_coinm_futures": 12,
+      "cpu_depth_coinm_futures": 4
+    }
   }
 }
