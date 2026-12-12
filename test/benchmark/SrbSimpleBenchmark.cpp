@@ -80,8 +80,8 @@ void benchmark(const char *stream, const Records &records, std::size_t capacityK
         std::cout << std::left << std::setw(22) << label << std::right << std::setw(10) << value << unit << '\n';
     };
     std::cout << "\n" << stream << " - " << capacityKiB << " KiB\n" << std::fixed << std::setprecision(3);
-    row("time per 1s", messagesPerRun / seconds / 1e6, " Milion/s");
-    row("1 msg mean put time", seconds * 1e9 / messagesPerRun, " ns");
+    row("*time per 1s", messagesPerRun / seconds / 1e6, " Milion/s");
+    row("*1 msg mean put time", seconds * 1e9 / messagesPerRun, " ns");
     row("Failed put attempts", 0.0, "%");
 }
 }

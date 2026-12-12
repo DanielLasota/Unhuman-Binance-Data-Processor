@@ -222,8 +222,8 @@ void benchmark(const char *stream, const Records &records, std::size_t ringBytes
     };
     std::cout << "\nSRB Concurrent - " << stream << " - Saturation\n" << std::fixed << std::setprecision(3);
     row("=====================================================================", "", "");
-    row("1 msg mean put time", median.producerSeconds * 1e9 / messagesPerRun, " ns");
-    row("time per 1s", rate / 1e6, " Milion/s");
+    row("*1 msg mean put time", median.producerSeconds * 1e9 / messagesPerRun, " ns");
+    row("*time per 1s", rate / 1e6, " Milion/s");
     row("Failed put attempts", 100.0 * median.failed / (messagesPerRun + median.failed), "%");
     row("Throughput", rate * avgBytes / 1048576.0, " MiB/s");
     row("Maximum sustained throughput (through 15 mln)", messagesPerRun / runs.front().consumerSeconds / 1e6, " M/s");

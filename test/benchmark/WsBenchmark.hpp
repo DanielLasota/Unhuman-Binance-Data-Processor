@@ -201,13 +201,7 @@ inline auto connectTls(const std::string &address) {
     return curl;
 }
 
-void drainControl(
-    const std::string &address,
-    std::size_t warmupBytes,
-    Receiver receiver,
-    const std::uint64_t &ciphertextBytes,
-    auto measureReceive
-) {
+void drainControl(const std::string &address, std::size_t warmupBytes, Receiver receiver, auto measureReceive) {
     auto curl = connectTls(address);
     curl_socket_t socket = CURL_SOCKET_BAD;
     if (curl_easy_getinfo(curl.get(), CURLINFO_ACTIVESOCKET, &socket) != CURLE_OK || socket == CURL_SOCKET_BAD)
@@ -242,7 +236,7 @@ void drainControl(
             fail("Ciphertext drain failed");
         return false;
     };
-    measureReceive([&] {
+    measureReceive([&](std::uint64_t ciphertextBytes) {
         if (receiver == Receiver::Tls)
             drain(count, warmupBytes * batches, readTls);
         else

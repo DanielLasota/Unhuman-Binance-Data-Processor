@@ -126,12 +126,16 @@ The report also gives sender write rates through T1 for both workloads, the pair
 A ratio above one demonstrates spare delivery capacity under that control workload. A ratio near or
 below one leaves the sender, loopback transport and raw receiver as possible limits.
 
-Thread counters and the wall clock require separate OS reads. Each pipeline trial samples counters
-before releasing the sender, after the first successful get, before attempting the last get, and after T2.
-The two interior samples provide a lower bound on events within T0?T2. The two exterior samples provide
-an upper bound. Both counts use the same one million completed messages as their denominator. Run the executable with `--details` to print each trial's bounds, the time from T0 to completion of the first interior snapshot and the time from the
-start of the last interior snapshot to T2. IPC bounds use lower instructions / upper cycles and upper
-instructions / lower cycles. Summary statistics aggregate each endpoint across the 15 trials.
+For each dataset, the 15 throughput trials drain the SRB continuously without setting up or sampling CPU counters.
+After the 15 pipeline/control pairs, the benchmark runs 15 separate CPU profiles with the same warmup,
+payloads, sender and CPU placement. Only the throughput trials contribute to pipeline rates and TCP headroom.
+
+Each profiling run samples counters before releasing the sender, after the first successful get,
+before attempting the last get, and after T2. The two interior samples provide a lower bound on events
+between T0 and T2. The exterior samples provide an upper bound. Both counts use one million completed
+messages as their denominator. IPC bounds use lower instructions / upper cycles and upper instructions /
+lower cycles. The CPU summary aggregates each endpoint across the profiling runs. Use `--details` for
+individual CPU bounds and the time gaps between the interior snapshots and the wall-clock boundaries.
 
 Windows reports OS thread cycles. Linux requests per-thread user and kernel events for cycles,
 instructions, cache misses and branch misses. Permission-denied events and intervals without continuous

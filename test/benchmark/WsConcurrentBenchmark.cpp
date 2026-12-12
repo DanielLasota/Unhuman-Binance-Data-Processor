@@ -19,7 +19,11 @@ Run measure(
         receiver,
         [&](const auto &ciphertextBytes, auto measureReceive) {
             if (receiver != Receiver::WebSocket) {
-                drainControl(address, batch.frames.size(), receiver, ciphertextBytes, measureReceive);
+                drainControl(address, batch.frames.size(), receiver, [&](auto drainBytes) {
+                    measureReceive([&] {
+                        drainBytes(ciphertextBytes);
+                    });
+                });
             } else {
                 std::size_t count = 0;
                 WebSocket ws("wss://" + address, wsCert, 15);
@@ -88,8 +92,8 @@ void benchmark(
     std::ranges::sort(rates);
     const auto medianIndex = std::ranges::find(orderedRates, rates[rounds / 2]) - orderedRates.begin();
     const double millions = rounds * messages / 1e6;
-    std::cout << std::fixed << std::setprecision(3) << "WS avg                 " << millions / wsTime << " Mmsg/s\n"
-              << "WS elapsed / message   " << wsTime * 1000 / millions << " ns/msg\n"
+    std::cout << std::fixed << std::setprecision(3) << "*WS avg                 " << millions / wsTime << " Mmsg/s\n"
+              << "*WS elapsed / message   " << wsTime * 1000 / millions << " ns/msg\n"
               << "TLS-only avg           " << millions / tlsTime << " Mmsg/s\n"
               << "TLS-only elapsed / msg " << tlsTime * 1000 / millions << " ns/msg\n"
               << "WS min / median / max  " << rates.front() << " / " << rates[rounds / 2] << " / " << rates.back()
