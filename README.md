@@ -89,9 +89,9 @@ Each configured market/stream has two preallocated SPSC rings, one per connectio
 
 ### Benchmark CPU placement
 
-Edit [BenchmarkCpus.json](test/benchmark/BenchmarkCpus.json) before a run. All six standalone benchmarks read it
+Edit [BenchmarkCpus.json](test/benchmark/BenchmarkCpus.json) before a run. All seven standalone benchmarks read it
 at startup, including launches from CLion. Set `sender_cpu` for the loopback server, `client_cpu` for the
-network client and standalone put benchmarks, and `receiver_cpu` for the concurrent SRB consumer.
+network client, parser and standalone put benchmarks, and `receiver_cpu` for the concurrent SRB consumer.
 Use allowed logical CPU IDs on separate physical cores for the loopback benchmarks.
 
 Run all available benchmarks sequentially in the CLion Release build:
@@ -99,6 +99,20 @@ Run all available benchmarks sequentially in the CLion Release build:
 ```sh
 ctest --test-dir build/clion-release -C Release -j1 -V --no-tests=error -R '[Bb]enchmark$'
 ```
+
+### WebSocket parser benchmark
+
+Run `ctest --test-dir build/clion-release -C Release -V -R '^wsParserBenchmark$'` on a dedicated P-core with its
+SMT sibling idle. The single benchmark thread pins itself to `client_cpu`. Reserve the core or verify sibling
+activity independently. The larger depth replay needs about 2.3 GiB of free RAM.
+
+Each trade or depth round streams one million prebuilt, unmasked text frames from memory in 32,768-byte chunks
+with a shorter final chunk. The 10,000 captured USD-M payloads repeat in file order. A separate replay checks
+every callback against the original TSV bytes and fixed timestamp. Three warmups precede 20 timed rounds.
+Timing starts before the first append to the WebSocket input buffer and ends when the final production
+`parseFrames` call returns. The callback increments a counter. Each round and the median report Mmsg/s,
+elapsed ns per completed message and thread cycles per completed message. Windows reads `QueryThreadCycleTime`.
+Linux requires access to the per-thread userspace hardware CPU cycle counter.
 
 ### End-to-end ingress benchmark
 

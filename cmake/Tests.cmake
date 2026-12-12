@@ -21,6 +21,12 @@ foreach(kind IN ITEMS Concurrent Simple)
 endforeach()
 addCompilerInfo(SrbConcurrentBenchmark test/benchmark/SrbConcurrentBenchmark.cpp)
 
+add_executable(WsParserBenchmark test/benchmark/WsParserBenchmark.cpp core/WebSocket.cpp core/Network.cpp utils/Runtime.cpp)
+target_link_libraries(WsParserBenchmark PRIVATE ubdp_options ${runtimeLibs})
+target_compile_definitions(WsParserBenchmark PRIVATE benchmarkDir="${PROJECT_SOURCE_DIR}/test/benchmark")
+add_test(NAME wsParserBenchmark COMMAND WsParserBenchmark)
+set_tests_properties(wsParserBenchmark PROPERTIES RUN_SERIAL TRUE)
+
 add_executable(PointerVectorBenchmark test/benchmark/PointerVectorBenchmark.cpp core/PointerVector.cpp utils/Runtime.cpp)
 target_link_libraries(PointerVectorBenchmark PRIVATE ubdp_options Threads::Threads simdjson)
 target_compile_definitions(PointerVectorBenchmark PRIVATE benchmarkDir="${PROJECT_SOURCE_DIR}/test/benchmark")
