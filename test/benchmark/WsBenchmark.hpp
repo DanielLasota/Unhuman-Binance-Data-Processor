@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BenchmarkCpus.hpp"
 #include "CompilerInfo.hpp"
 #include "core/Network.hpp"
 #include "utils/Runtime.hpp"
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <barrier>
-#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +16,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <thread>
 #include <vector>
 #ifdef _WIN32
@@ -64,7 +65,7 @@ void appendFrame(std::string &frames, std::string_view payload) {
 }
 
 Batch loadBatch(const char *file, auto onPayload) {
-    std::ifstream input(std::filesystem::path(wsFixtureDir) / file);
+    std::ifstream input(std::filesystem::path(benchmarkDir) / file);
     Batch batch;
     std::string payload;
     for (std::size_t i = 0; i < batchMessages; ++i) {
@@ -347,8 +348,10 @@ Run measure(SSL_CTX *context, BIO *listener, int serverCpu, const Batch &batch, 
     };
 }
 
-std::vector<int> physicalCpus(std::size_t count) {
-    std::vector<int> cpus;
+std::vector<int> configuredCpus(std::size_t count) {
+    std::vector cpus{benchmarkCpu("sender_cpu"), benchmarkCpu("client_cpu")};
+    if (count == 3)
+        cpus.push_back(benchmarkCpu("receiver_cpu"));
 #ifdef _WIN32
     DWORD bytes = 0;
     GetLogicalProcessorInformation(nullptr, &bytes);
@@ -357,37 +360,33 @@ std::vector<int> physicalCpus(std::size_t count) {
     if (!GetLogicalProcessorInformation(cores.data(), &bytes) ||
         !GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system))
         fail("Cannot query CPU topology");
-    for (const auto &core : cores) {
-        const auto mask = core.ProcessorMask & allowed;
-        if (core.Relationship == RelationProcessorCore && mask)
-            cpus.push_back(std::countr_zero(mask));
+    DWORD_PTR selected = 0;
+    for (int cpu : cpus) {
+        if (static_cast<unsigned>(cpu) >= sizeof(selected) * 8 || !(allowed & (DWORD_PTR{1} << cpu)))
+            fail("Configured CPU is outside the allowed affinity mask");
+        selected |= DWORD_PTR{1} << cpu;
     }
+    const auto distinct = std::ranges::count_if(cores, [&](const auto &core) {
+        return core.Relationship == RelationProcessorCore && (core.ProcessorMask & selected);
+    });
 #else
     cpu_set_t allowed;
     if (sched_getaffinity(0, sizeof(allowed), &allowed))
         fail("Cannot query CPU affinity");
-    auto siblings = [](int cpu) {
+    std::set<std::string> cores;
+    for (int cpu : cpus) {
+        if (cpu >= CPU_SETSIZE || !CPU_ISSET(cpu, &allowed))
+            fail("Configured CPU is outside the allowed affinity mask");
         std::string list;
         if (!(std::ifstream("/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/topology/thread_siblings_list") >>
               list))
             fail("Cannot query CPU topology");
-        return list;
-    };
-    std::vector<std::string> seen;
-    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-        if (!CPU_ISSET(cpu, &allowed))
-            continue;
-        auto core = siblings(cpu);
-        if (std::ranges::find(seen, core) == seen.end()) {
-            seen.push_back(core);
-            cpus.push_back(cpu);
-        }
+        cores.insert(list);
     }
+    const auto distinct = cores.size();
 #endif
-    std::ranges::sort(cpus);
-    if (cpus.size() < count)
-        fail("Insufficient distinct physical cores in the allowed affinity mask");
-    cpus.resize(count);
+    if (static_cast<std::size_t>(distinct) != count)
+        fail("Configure a distinct physical core for each active loopback benchmark role");
     return cpus;
 }
 
@@ -399,7 +398,7 @@ int runBenchmark(const char *name, auto benchmark, std::size_t cpuCount = 2) try
 #endif
         fail("Cannot bypass proxies for loopback");
     initializeNetwork();
-    const auto cpus = physicalCpus(cpuCount);
+    const auto cpus = configuredCpus(cpuCount);
     pinThread(cpus.back());
     std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
 

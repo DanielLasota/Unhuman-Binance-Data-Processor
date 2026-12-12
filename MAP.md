@@ -135,6 +135,8 @@ Config path / `savePath` resolve from cwd; `sourcePath` is absolute display meta
 
 ## Build and verification
 
+The six standalone benchmarks read their logical CPU assignments from [BenchmarkCpus.json](test/benchmark/BenchmarkCpus.json) at startup. See [benchmark CPU placement](README.md#benchmark-cpu-placement) for the role mapping and the command to run the suite.
+
 [README.md](README.md#build): build commands. `BUILD_TESTING` defaults OFF. Enforced IntelLLVM Debug/Release flags: Windows `/Od /Zi` or `/O3 /QxHost`, both `/fp:precise /Qopt-streaming-stores:never`; Linux `-O0 -g` or `-O3 -xHost`, both `-fp-model=precise -qopt-streaming-stores=never`. Regression tests enable warnings-as-errors and undefine `NDEBUG`. Standalone benchmarks use the application's shared options directly, retaining `NDEBUG` in Release and assertions in Debug. Generated `CompilerInfo.hpp` embeds the matching Main.cpp command from `compile_commands.json`; startup also prints compiler macros. This excludes other units, linker and environment-injected options.
 
 | Target / evidence | Source and actual scope |

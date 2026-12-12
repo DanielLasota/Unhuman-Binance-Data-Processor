@@ -1,3 +1,4 @@
+#include "BenchmarkCpus.hpp"
 #include "CompilerInfo.hpp"
 #include "core/SRB.hpp"
 #include "utils/Runtime.hpp"
@@ -27,8 +28,6 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 using Records = std::vector<std::pair<std::uint64_t, std::string>>;
-constexpr int producerCpu = 0;
-constexpr int consumerCpu = 2;
 constexpr std::size_t uniqueMessages = 10'000;
 constexpr std::size_t messagesPerRun = 1'000'000;
 constexpr int warmups = 3;
@@ -38,7 +37,7 @@ constexpr std::array ringSizesKiB{64, 256, 1024, 4096, 16384, 65536};
 static_assert(messagesPerRun % uniqueMessages == 0);
 
 Records loadRecords(const char *file) {
-    std::ifstream input(std::filesystem::path(srbFixtureDir) / file);
+    std::ifstream input(std::filesystem::path(benchmarkDir) / file);
     Records records(uniqueMessages);
     for (auto &[rxTs, payload] : records) {
         if (!(input >> rxTs) || input.get() != '\t' || !std::getline(input, payload) || payload.empty())
@@ -98,7 +97,7 @@ Run measure(SRB &ring, std::string &msg, auto produce) {
     std::exception_ptr pinError;
     std::jthread consumer([&] {
         try {
-            pinThread(consumerCpu);
+            pinThread(benchmarkCpu("receiver_cpu"));
         } catch (...) {
             pinError = std::current_exception();
             start.arrive_and_drop();
@@ -238,8 +237,8 @@ void benchmark(const char *stream, const Records &records, std::size_t ringBytes
         row("Producer cycles/put", "unavailable");
     std::cout << '\n';
     row("Parameter", "Value");
-    row("Producer CPU", producerCpu);
-    row("Consumer CPU", consumerCpu);
+    row("Producer CPU", benchmarkCpu("client_cpu"));
+    row("Consumer CPU", benchmarkCpu("receiver_cpu"));
     if (ringBytes < 1024 * 1024)
         row("Ring capacity", ringBytes / 1024, " KiB");
     else
@@ -257,7 +256,7 @@ void benchmark(const char *stream, const Records &records, std::size_t ringBytes
 }
 
 int main() try {
-    pinThread(producerCpu);
+    pinThread(benchmarkCpu("client_cpu"));
     std::cout << "Compiler command (CMake, SrbConcurrentBenchmark.cpp):" << compilerCommand << '\n';
     const auto nsPerTick = nanosecondsPerTick();
     const auto trade = loadRecords("UsdMFuturesTrade.tsv");
