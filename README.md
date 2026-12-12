@@ -87,6 +87,19 @@ CTest runs URLFactory, the complete TradeQueueTest and DepthQueueTest suites (17
 
 Each configured market/stream has two preallocated SPSC rings, one per connection CID. `srbCapacityBytes` is the capacity of each ring, so ring memory is twice that value per configured stream. The feeder performs 16 iterations per queue per pass, attempting one read from srb0 (CID=false), then one from srb1 (CID=true), independently of receive timestamps. It preserves each connection's FIFO and does not wait for an empty peer; this does not guarantee a live cutover.
 
+### Benchmark CPU placement
+
+Edit [BenchmarkCpus.json](test/benchmark/BenchmarkCpus.json) before a run. All six standalone benchmarks read it
+at startup, including launches from CLion. Set `sender_cpu` for the loopback server, `client_cpu` for the
+network client and standalone put benchmarks, and `receiver_cpu` for the concurrent SRB consumer.
+Use allowed logical CPU IDs on separate physical cores for the loopback benchmarks.
+
+Run all available benchmarks sequentially in the CLion Release build:
+
+```sh
+ctest --test-dir build/clion-release -C Release -j1 -V --no-tests=error -R '[Bb]enchmark$'
+```
+
 ### End-to-end ingress benchmark
 
 With `BUILD_TESTING=ON`, OpenSSL development files and the OpenSSL CLI, build the Release target
@@ -96,7 +109,7 @@ With `BUILD_TESTING=ON`, OpenSSL development files and the OpenSSL CLI, build th
 ctest --test-dir build/cli -C Release -V --no-tests=error -R '^endToEndBenchmark$'
 ```
 
-The benchmark selects three allowed logical CPUs on distinct physical cores from OS topology. After warmup,
+The benchmark checks the three configured CPUs against OS topology. After warmup,
 every pipeline and control run reads back all three singleton affinity masks and checks the CPU currently
 executing the consumer. A mismatch fails the run.
 The sender accepts a fresh certificate-verified loopback WSS connection per trial and prepares all TLS
@@ -143,7 +156,7 @@ PMU coverage are shown as unavailable. Counting includes kernel execution charge
 
 ### SRB benchmark
 
-Set `producerCpu` and `consumerCpu` in `test/benchmark/SrbConcurrentBenchmark.cpp` to logical CPUs on separate physical cores.
+The SRB producer runs on `client_cpu` and the concurrent consumer on `receiver_cpu`.
 Trade and depth each replay 10,000 captured USD-M payloads with original nanosecond receive timestamps.
 The TSVs preserve source order and the original 100 records. The additional 9,900 are sampled at the midpoints
 of equal row intervals among the remaining records in the first trade capture and the first five depth captures
@@ -168,7 +181,7 @@ on the pinned producer. Percentiles use nearest ranks. Windows uses the OS threa
 and Linux uses the per-thread hardware CPU cycles event (user mode).
 [Windows thread cycles](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime) · [Linux perf events](https://man7.org/linux/man-pages/man2/perf_event_open.2.html)
 
-The single-threaded `SrbSimpleBenchmark` replays the same TSVs, capacities and run counts on producer CPU 0.
+The single-threaded `SrbSimpleBenchmark` replays the same TSVs, capacities and run counts on `client_cpu`.
 It packs whole records, including SRB metadata, into batches of up to 75% of ring capacity. Only the put loop
 is timed. The same thread drains each batch afterwards. Rate and mean time per message use the median summed
 put time. A rejected put fails the run, so every valid run has zero failed attempts.

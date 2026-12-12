@@ -1,3 +1,4 @@
+#include "BenchmarkCpus.hpp"
 #include "core/SRB.hpp"
 #include "utils/Runtime.hpp"
 #include <algorithm>
@@ -17,7 +18,7 @@ constexpr std::size_t uniqueMessages = 10'000;
 constexpr std::size_t messagesPerRun = 1'000'000;
 
 Records loadRecords(const char *file) {
-    std::ifstream input(std::filesystem::path(srbFixtureDir) / file);
+    std::ifstream input(std::filesystem::path(benchmarkDir) / file);
     Records records(uniqueMessages);
     for (auto &[rxTs, payload] : records) {
         if (!(input >> rxTs) || input.get() != '\t' || !std::getline(input, payload) || payload.empty())
@@ -87,7 +88,7 @@ void benchmark(const char *stream, const Records &records, std::size_t capacityK
 }
 
 int main() try {
-    pinThread(0);
+    pinThread(benchmarkCpu("client_cpu"));
     const auto trade = loadRecords("UsdMFuturesTrade.tsv");
     const auto depth = loadRecords("UsdMFuturesDepth.tsv");
 
