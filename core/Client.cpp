@@ -17,15 +17,14 @@ Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const ::sCfg &sC
 void Client::run() {
     thread = std::jthread([this](std::stop_token stop) {
         try {
-            const int cpu = sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)];
-            pinThread(cpu);
+            pinThread(sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]);
 
             std::cout
             << getUtcIsoTs()
             << ' ' << toString(ap.market)
             << ' ' << toString(ap.streamType)
             << " cid=" << cid
-            << " Core=" << cpu
+            << " Core=" << sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]
             << " Starting\n";
 
             ws = std::make_unique<WebSocket>(url, sCfg.caFile, sCfg.connTimeOutS);

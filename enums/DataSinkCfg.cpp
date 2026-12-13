@@ -11,15 +11,6 @@
 #include <stdexcept>
 
 
-constexpr std::array ingressCpuKeys{
-    "cpu_trade_spot",
-    "cpu_trade_usdm_futures",
-    "cpu_trade_coinm_futures",
-    "cpu_depth_spot",
-    "cpu_depth_usdm_futures",
-    "cpu_depth_coinm_futures"
-};
-
 std::string DataSinkCfg::prettyPrint() const {
     std::ostringstream output;
     output.imbue(std::locale::classic());
@@ -58,11 +49,10 @@ std::string DataSinkCfg::prettyPrint() const {
            << "        emergencyRetryIntervalS=" << sCfg.emergencyRetryIntervalS << ",\n"
            << "        snapshots=" << sCfg.snapshots << ",\n"
            << "        downstreamCpu=" << sCfg.downstreamCpu << ",\n"
-           << "        ingress_cpu={\n";
-    for (std::size_t i = 0; i < ingressCpuKeys.size(); ++i)
-        output << "            " << ingressCpuKeys[i] << ": " << sCfg.cliCpus[i]
-               << (i + 1 == ingressCpuKeys.size() ? "\n" : ",\n");
-    output << "        },\n"
+           << "        ingressCpus=[";
+    for (std::size_t i = 0; i < sCfg.cliCpus.size(); ++i)
+        output << (i ? ", " : "") << sCfg.cliCpus[i];
+    output << "],\n"
            << "        caFile=" << jsonQuote(sCfg.caFile) << "\n    )\n)";
     return output.str();
 }
@@ -197,7 +187,8 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
           "connTimeOutS",
           "uploadRetryIntervalS",
           "emergencyRetryIntervalS",
-          "downstreamCpu"})
+          "downstreamCpu",
+          "ingressCpus"})
         if (sCfg[key].error() == simdjson::NO_SUCH_FIELD)
             throw std::invalid_argument(std::string("Missing sCfg.") + key);
     for (const auto key : {"slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"})
@@ -213,22 +204,15 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     readInt(sCfg, "downstreamCpu", r.downstreamCpu);
     readBool(sCfg, "snapshots", r.snapshots);
     readString(sCfg, "caFile", r.caFile);
-    auto ingress = sCfg["ingress_cpu"];
-    auto legacy = sCfg["ingressCpus"];
-    if (ingress.error() == simdjson::NO_SUCH_FIELD && legacy.error() == simdjson::NO_SUCH_FIELD)
-        throw std::invalid_argument("Missing sCfg.ingress_cpu");
-    if (!ingress.error() && !legacy.error())
-        throw std::invalid_argument("Specify only one of ingress_cpu and ingressCpus");
-    if (!legacy.error() && legacy.get_array().value().size() != ingressCpuKeys.size())
-        throw std::invalid_argument("ingressCpus must contain six entries");
-    for (std::size_t i = 0; i < ingressCpuKeys.size(); ++i) {
-        const auto key = ingressCpuKeys[i];
-        auto cpu = legacy.error() ? ingress[key] : legacy.at(i);
-        std::int64_t number;
-        if (cpu.get_int64().get(number) || number < 0 || number > 65535)
-            throw std::invalid_argument(std::string("Missing or invalid ingress CPU: ") + key);
-        r.cliCpus[i] = static_cast<int>(number);
+    std::size_t i = 0;
+    for (auto cpu : sCfg["ingressCpus"].get_array()) {
+        std::int64_t number = cpu.get_int64();
+        if (i >= r.cliCpus.size() || number < 0 || number > 65535)
+            throw std::invalid_argument("Invalid ingress CPU");
+        r.cliCpus[i++] = static_cast<int>(number);
     }
+    if (i != r.cliCpus.size())
+        throw std::invalid_argument("ingressCpus must contain six entries");
     std::string blobConnParamsEnv;
     readString(document, "blobConnParamsEnv", blobConnParamsEnv);
     if (!blobConnParamsEnv.empty()) {
