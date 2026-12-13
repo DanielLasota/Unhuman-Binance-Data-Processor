@@ -2,24 +2,24 @@
   "instruments": {
     "spot": {
       "pairs": [
-        "btcusdt",
-        "ethusdt",
-        "bnbusdt",
-        "solusdt",
-        "xrpusdt",
-        "dogeusdt",
-        "adausdt",
-        "shibusdt",
-        "ltcusdt",
-        "avaxusdt",
-        "trxusdt",
-        "dotusdt",
-        "bchusdt",
-        "suiusdt",
-        "pepeusdt",
-        "xlmusdt",
-        "linkusdt",
-        "virtualusdt"
+        "BTCUSDT",
+        "ETHUSDT",
+        "BNBUSDT",
+        "SOLUSDT",
+        "XRPUSDT",
+        "DOGEUSDT",
+        "ADAUSDT",
+        "SHIBUSDT",
+        "LTCUSDT",
+        "AVAXUSDT",
+        "TRXUSDT",
+        "DOTUSDT",
+        "BCHUSDT",
+        "SUIUSDT",
+        "PEPEUSDT",
+        "XLMUSDT",
+        "LINKUSDT",
+        "VIRTUALUSDT"
       ],
       "streamTypes": [
         "Trade"
@@ -27,24 +27,25 @@
     },
     "usdMFutures": {
       "pairs": [
-        "btcusdt",
-        "ethusdt",
-        "bnbusdt",
-        "solusdt",
-        "xrpusdt",
-        "dogeusdt",
-        "adausdt",
-        "shibusdt",
-        "ltcusdt",
-        "avaxusdt",
-        "trxusdt",
-        "dotusdt",
-        "bchusdt",
-        "suiusdt",
-        "pepeusdt",
-        "xlmusdt",
-        "linkusdt",
-        "virtualusdt"
+        "BTCUSDT",
+        "ETHUSDT",
+        "BNBUSDT",
+        "SOLUSDT",
+        "XRPUSDT",
+        "DOGEUSDT",
+        "ADAUSDT",
+        "LTCUSDT",
+        "AVAXUSDT",
+        "TRXUSDT",
+        "DOTUSDT",
+        "BCHUSDT",
+        "SUIUSDT",
+        "1000PEPEUSDT",
+        "XLMUSDT",
+        "LINKUSDT",
+        "HYPEUSDT",
+        "1000SHIBUSDT",
+        "VIRTUALUSDT"
       ],
       "streamTypes": [
         "Depth",
@@ -67,6 +68,6 @@
     "uploadRetryIntervalS": 5,
     "emergencyRetryIntervalS": 3600,
     "downstreamCpu": 0,
-    "ingressCpus": [1, 2, 3, 1, 2, 3]
+    "ingressCpus": [1, 3, 3, 1, 2, 3]
   }
 }
