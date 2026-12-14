@@ -21,7 +21,7 @@ foreach(kind IN ITEMS Concurrent Simple)
 endforeach()
 addCompilerInfo(SrbConcurrentBenchmark test/benchmark/SrbConcurrentBenchmark.cpp)
 
-add_executable(WsParserBenchmark test/benchmark/WsParserBenchmark.cpp core/WebSocket.cpp core/Network.cpp utils/Runtime.cpp)
+add_executable(WsParserBenchmark test/benchmark/WsParserBenchmark.cpp core/Ws.cpp core/Network.cpp utils/Runtime.cpp)
 target_link_libraries(WsParserBenchmark PRIVATE ubdp_options ${runtimeLibs})
 target_compile_definitions(WsParserBenchmark PRIVATE benchmarkDir="${PROJECT_SOURCE_DIR}/test/benchmark")
 add_test(NAME wsParserBenchmark COMMAND WsParserBenchmark)
@@ -43,7 +43,7 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/test/benchmark/ClientBenchmark.cpp")
         test/benchmark/ClientBenchmark.cpp
         core/Client.cpp
         core/SRB.cpp
-        core/WebSocket.cpp
+        core/Ws.cpp
         core/Network.cpp
         core/URLFactory.cpp
         utils/Runtime.cpp
@@ -58,7 +58,7 @@ add_executable(SrbTest
     test/test/SrbTest.cpp
     core/Client.cpp
     core/SRB.cpp
-    core/WebSocket.cpp
+    core/Ws.cpp
     core/Network.cpp
     core/URLFactory.cpp
     utils/Runtime.cpp
@@ -117,8 +117,8 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
         add_test(NAME ${testName} COMMAND ${target})
         set_tests_properties(${testName} PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
     endforeach()
-    target_sources(WsConcurrentBenchmark PRIVATE core/WebSocket.cpp)
-    target_sources(EndToEndBenchmark PRIVATE core/WebSocket.cpp core/Client.cpp core/SRB.cpp core/URLFactory.cpp)
+    target_sources(WsConcurrentBenchmark PRIVATE core/Ws.cpp)
+    target_sources(EndToEndBenchmark PRIVATE core/Ws.cpp core/Client.cpp core/SRB.cpp core/URLFactory.cpp)
 else()
     message(STATUS "Skipping loopback TLS benchmarks (requires OpenSSL SSL development files and openssl CLI)")
 endif()

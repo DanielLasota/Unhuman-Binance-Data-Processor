@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/SRB.hpp"
-#include "core/WebSocket.hpp"
+#include "core/Ws.hpp"
 #include "enums/AssetParams.hpp"
 #include "enums/sCfg.hpp"
 #include "utils/Runtime.hpp"
@@ -45,7 +45,7 @@ class Client {
 
         SRB &srb;
         sCfg sCfg;
-        std::unique_ptr<WebSocket> ws;
+        std::unique_ptr<Ws> ws;
         std::string url;
         std::atomic<bool> open{false};
         FailureState failure;
