@@ -1,5 +1,5 @@
 #include "WsBenchmark.hpp"
-#include "core/WebSocket.hpp"
+#include "core/Ws.hpp"
 
 
 namespace {
@@ -26,8 +26,8 @@ Run measure(
                 });
             } else {
                 std::size_t count = 0;
-                WebSocket ws("wss://" + address, wsCert, 15);
-                const WebSocket::MessageHandler handler = [&](std::string_view, std::uint64_t) {
+                Ws ws("wss://" + address, wsCert, 15);
+                const Ws::MessageHandler handler = [&](std::string_view, std::uint64_t) {
                     ++count;
                 };
                 auto poll = [&] {

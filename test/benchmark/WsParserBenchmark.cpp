@@ -1,5 +1,5 @@
 #include "BenchmarkCpus.hpp"
-#include "core/WebSocket.hpp"
+#include "core/Ws.hpp"
 #include "utils/Runtime.hpp"
 #include <algorithm>
 #include <array>
@@ -86,10 +86,10 @@ void runWsParserBenchmark(const char *file) {
     for (std::size_t i = 0; i < messages / uniqueMessages; ++i)
         frames += batch;
 
-    WebSocket socket("ws://127.0.0.1/", "", 1);
-    socket.state = WebSocket::State::Open;
+    Ws socket("ws://127.0.0.1/", "", 1);
+    socket.state = Ws::State::Open;
     constexpr std::uint64_t timestamp = 1;
-    const auto replay = [&](const WebSocket::MessageHandler &handler) {
+    const auto replay = [&](const Ws::MessageHandler &handler) {
         std::string_view remaining(frames);
         while (!remaining.empty()) {
             const auto chunk = remaining.substr(0, chunkBytes);
@@ -110,7 +110,7 @@ void runWsParserBenchmark(const char *file) {
             throw std::runtime_error("Incomplete WebSocket replay");
     };
     check();
-    const WebSocket::MessageHandler onMessage = [&](std::string_view, std::uint64_t) {
+    const Ws::MessageHandler onMessage = [&](std::string_view, std::uint64_t) {
         ++count;
     };
     for (int i = 0; i < warmups; ++i) {

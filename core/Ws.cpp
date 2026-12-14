@@ -1,4 +1,4 @@
-#include "core/WebSocket.hpp"
+#include "core/Ws.hpp"
 #include "utils/Runtime.hpp"
 #include <algorithm>
 #include <array>
@@ -38,7 +38,7 @@ bool containsToken(std::string_view value, std::string_view expected) {
 }
 }
 
-WebSocket::WebSocket(const std::string &url, const std::string &caFile, int connectTimeoutSeconds):
+Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds):
     deadline(std::chrono::steady_clock::now() + std::chrono::seconds(connectTimeoutSeconds)) {
     initializeNetwork();
     std::string transportUrl = url;
@@ -118,7 +118,7 @@ WebSocket::WebSocket(const std::string &url, const std::string &caFile, int conn
     }
 }
 
-WebSocket::~WebSocket() {
+Ws::~Ws() {
     if (multi && handle)
         curl_multi_remove_handle(multi, handle);
     if (handle)
@@ -127,7 +127,7 @@ WebSocket::~WebSocket() {
         curl_multi_cleanup(multi);
 }
 
-void WebSocket::validateUpgrade(std::string_view response, std::string_view expectedAccept) {
+void Ws::validateUpgrade(std::string_view response, std::string_view expectedAccept) {
     auto first = response.find("\r\n");
     if (first == std::string_view::npos ||
         (!response.substr(0, first).starts_with("HTTP/1.1 101 ") && response.substr(0, first) != "HTTP/1.1 101"))
@@ -151,7 +151,7 @@ void WebSocket::validateUpgrade(std::string_view response, std::string_view expe
         throw std::runtime_error("Invalid WebSocket upgrade response");
 }
 
-bool WebSocket::flushOutput() {
+bool Ws::flushOutput() {
     while (outputOffset < output.size()) {
         std::size_t sent = 0;
         auto result = curl_easy_send(handle, output.data() + outputOffset, output.size() - outputOffset, &sent);
@@ -166,7 +166,7 @@ bool WebSocket::flushOutput() {
     return true;
 }
 
-bool WebSocket::poll(const MessageHandler &handler) {
+bool Ws::poll(const MessageHandler &handler) {
     if (state == State::Closed)
         return false;
     if ((state == State::Connecting || state == State::Handshake || state == State::Closing) &&
@@ -221,7 +221,7 @@ bool WebSocket::poll(const MessageHandler &handler) {
     return progress;
 }
 
-void WebSocket::sendFrame(std::uint8_t opcode, std::string_view payload) {
+void Ws::sendFrame(std::uint8_t opcode, std::string_view payload) {
     if (payload.size() > 60000 || output.size() + payload.size() + 14 > 65536)
         throw std::runtime_error("WebSocket output limit exceeded");
     output += static_cast<char>(0x80 | opcode);
@@ -241,7 +241,7 @@ void WebSocket::sendFrame(std::uint8_t opcode, std::string_view payload) {
         output[start + i] = static_cast<char>(static_cast<unsigned char>(payload[i]) ^ mask[i & 3]);
 }
 
-void WebSocket::close() {
+void Ws::close() {
     if (state != State::Open) {
         state = State::Closed;
         return;
@@ -252,7 +252,7 @@ void WebSocket::close() {
     flushOutput();
 }
 
-void WebSocket::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
+void Ws::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
     std::size_t offset = 0;
     while (input.size() - offset >= 2) {
         auto *data = reinterpret_cast<const unsigned char *>(input.data() + offset);
