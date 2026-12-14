@@ -8,13 +8,13 @@
 #include <vector>
 
 
-class WebSocket {
+class Ws {
     public:
         using MessageHandler = std::function<void(std::string_view, std::uint64_t)>;
-        WebSocket(const std::string &url, const std::string &caFile, int connectTimeoutSeconds);
-        ~WebSocket();
-        WebSocket(const WebSocket &) = delete;
-        WebSocket &operator=(const WebSocket &) = delete;
+        Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds);
+        ~Ws();
+        Ws(const Ws &) = delete;
+        Ws &operator=(const Ws &) = delete;
         bool poll(const MessageHandler &handler);
         void close();
         bool isOpen() const noexcept {

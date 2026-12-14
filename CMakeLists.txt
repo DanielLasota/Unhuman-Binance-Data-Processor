@@ -88,7 +88,7 @@ add_executable(UnhumanBinanceDataProcessor
     core/StreamSrv.cpp
     core/TradeQueue.cpp
     core/URLFactory.cpp
-    core/WebSocket.cpp
+    core/Ws.cpp
     core/ZipWriter.cpp
     data_sink/DataSinkFacade.cpp
     enums/BlobConnParams.cpp

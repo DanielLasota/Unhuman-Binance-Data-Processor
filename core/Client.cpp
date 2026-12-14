@@ -27,7 +27,7 @@ void Client::run() {
             << " Core=" << sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]
             << " Starting\n";
 
-            ws = std::make_unique<WebSocket>(url, sCfg.caFile, sCfg.connTimeOutS);
+            ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS);
             while (!stop.stop_requested()) {
                 poll();
                 open.store(ws->isOpen(), std::memory_order_release);
