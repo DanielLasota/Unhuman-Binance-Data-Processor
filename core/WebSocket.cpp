@@ -1,6 +1,5 @@
 #include "core/WebSocket.hpp"
 #include "utils/Runtime.hpp"
-#include <simdjson.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -289,7 +288,7 @@ void WebSocket::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
             if (length >= 2) {
                 auto code = static_cast<unsigned char>(payload[0]) * 256 + static_cast<unsigned char>(payload[1]);
                 if (code < 1000 || code >= 5000 || code == 1004 || code == 1005 || code == 1006 || code == 1015 ||
-                    (code >= 1016 && code < 3000) || !simdjson::validate_utf8(payload.data() + 2, payload.size() - 2))
+                    (code >= 1016 && code < 3000))
                     throw std::runtime_error("Invalid WebSocket close code/reason");
             }
             sendFrame(8, payload);
@@ -300,16 +299,12 @@ void WebSocket::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
             if ((opcode == 0 && fragmentedOpcode == 0) || (opcode != 0 && fragmentedOpcode != 0))
                 throw std::runtime_error("Invalid WebSocket fragmentation");
             if (opcode != 0 && fin) {
-                if (!simdjson::validate_utf8(payload.data(), payload.size()))
-                    throw std::runtime_error("Invalid WebSocket UTF8");
                 handler(payload, ts);
             } else {
                 if (opcode != 0)
                     fragmentedOpcode = opcode;
                 fragments.append(payload);
                 if (fin) {
-                    if (!simdjson::validate_utf8(fragments.data(), fragments.size()))
-                        throw std::runtime_error("Invalid WebSocket UTF8");
                     handler(fragments, ts);
                     fragments.clear();
                     fragmentedOpcode = 0;
