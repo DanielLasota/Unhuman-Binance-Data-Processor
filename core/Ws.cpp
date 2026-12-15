@@ -9,11 +9,20 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #elif defined(__linux__)
-#include "core/WsTimestamp.h"
+#include <openssl/ssl.h>
+#include <system_error>
 #endif
 
 
 namespace {
+#ifdef __linux__
+CURLcode configureWsTls(CURL *, void *context, void *) {
+    auto *tls = static_cast<SSL_CTX *>(context);
+    SSL_CTX_set_read_ahead(tls, 0);
+    return SSL_CTX_get_read_ahead(tls) == 0 ? CURLE_OK : CURLE_SSL_CONNECT_ERROR;
+}
+#endif
+
 std::string lower(std::string_view value) {
     std::string result(value);
     std::ranges::transform(result, result.begin(), [](unsigned char ch) {
@@ -113,11 +122,12 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         throw std::runtime_error("Cannot configure WebSocket receive buffer");
     }
 #elif defined(__linux__)
-    if (curl_easy_setopt(handle, CURLOPT_SOCKOPTDATA, &receiveTimestampNs) != CURLE_OK ||
+    if (curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, configureWsTls) != CURLE_OK ||
+        curl_easy_setopt(handle, CURLOPT_SOCKOPTDATA, &receiveTimestamp) != CURLE_OK ||
         curl_easy_setopt(handle, CURLOPT_SOCKOPTFUNCTION, enableWsTimestamp) != CURLE_OK) {
         curl_multi_cleanup(multi);
         curl_easy_cleanup(handle);
-        throw std::runtime_error("Cannot configure WebSocket SO_TIMESTAMP");
+        throw WsTimestampError("Cannot configure WebSocket SO_TIMESTAMPNS_NEW or TLS read-ahead");
     }
 #endif
     if (curl_multi_add_handle(multi, handle) != CURLM_OK) {
@@ -160,10 +170,25 @@ void Ws::validateUpgrade(std::string_view response, std::string_view expectedAcc
         throw std::runtime_error("Invalid WebSocket upgrade response");
 }
 
+#ifdef __linux__
+void Ws::checkTimestamp() const {
+    if (receiveTimestamp.setupError)
+        throw WsTimestampError(
+            "Cannot enable WebSocket SO_TIMESTAMPNS_NEW: " +
+            std::generic_category().message(receiveTimestamp.setupError)
+        );
+    if (receiveTimestamp.missing)
+        throw WsTimestampError("Missing or invalid WebSocket SO_TIMESTAMPNS_NEW timestamp");
+}
+#endif
+
 bool Ws::flushOutput() {
     while (outputOffset < output.size()) {
         std::size_t sent = 0;
         auto result = curl_easy_send(handle, output.data() + outputOffset, output.size() - outputOffset, &sent);
+#ifdef __linux__
+        checkTimestamp();
+#endif
         if (result == CURLE_AGAIN)
             return false;
         if (result != CURLE_OK || sent == 0)
@@ -183,7 +208,11 @@ bool Ws::poll(const MessageHandler &handler) {
         throw std::runtime_error("WebSocket handshake/close timeout");
     if (state == State::Connecting) {
         int running = 0;
-        if (curl_multi_perform(multi, &running) != CURLM_OK)
+        const auto connectResult = curl_multi_perform(multi, &running);
+#ifdef __linux__
+        checkTimestamp();
+#endif
+        if (connectResult != CURLM_OK)
             throw std::runtime_error("WebSocket connect failed");
         int remaining = 0;
         auto *message = curl_multi_info_read(multi, &remaining);
@@ -204,12 +233,17 @@ bool Ws::poll(const MessageHandler &handler) {
     for (int drain = 0; drain < 32; ++drain) {
         std::size_t count = 0;
         auto result = curl_easy_recv(handle, bytes.data(), bytes.size(), &count);
+#ifdef __linux__
+        checkTimestamp();
+#endif
         if (result == CURLE_AGAIN)
             break;
         if (result != CURLE_OK || count == 0)
             throw std::runtime_error("WebSocket connection lost");
 #ifdef __linux__
-        const auto ts = receiveTimestampNs ? receiveTimestampNs : epochNs();
+        const auto ts = receiveTimestamp.ns;
+        if (!ts)
+            throw WsTimestampError("No kernel timestamp for WebSocket data");
 #else
         const auto ts = epochNs();
 #endif
