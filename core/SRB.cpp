@@ -69,7 +69,20 @@ bool SRB::getNowait(std::string &msg, std::uint64_t &ts) {
         std::memcpy(&ts, record, sizeof(ts));
         std::memcpy(&ln, record + sizeof(ts), sizeof(ln));
         if (ln <= remaining - metaSize) [[likely]] {
-            msg.assign(record + metaSize, ln);
+            if (ln - 160u <= 16u) [[likely]] {
+                if (remaining > 2176 && cachedWrite - pos > 2176) {
+                    __builtin_prefetch(record + 2048, 0, 3);
+                    __builtin_prefetch(record + 2112, 0, 3);
+                    __builtin_prefetch(record + 2176, 0, 3);
+                }
+                msg.resize_and_overwrite(ln, [&](char *destination, std::size_t) noexcept {
+                    std::memcpy(destination, record + metaSize, 160);
+                    std::memcpy(destination + ln - 16, record + metaSize + ln - 16, 16);
+                    return ln;
+                });
+            } else {
+                msg.assign(record + metaSize, ln);
+            }
         } else {
             copyPayload(pos, msg, ln);
         }
