@@ -39,6 +39,9 @@ class Ws {
         void parseFrames(const MessageHandler &handler, std::uint64_t ts);
         CURL *handle = nullptr;
         CURLM *multi = nullptr;
+#ifdef __linux__
+        std::uint64_t receiveTimestampNs = 0;
+#endif
         State state = State::Connecting;
         std::string input;
         std::string output;

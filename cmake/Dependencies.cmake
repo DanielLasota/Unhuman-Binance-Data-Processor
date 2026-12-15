@@ -38,6 +38,10 @@ FetchContent_Declare(zlib URL https://codeload.github.com/madler/zlib/tar.gz/ref
 FetchContent_Declare(curl URL https://codeload.github.com/curl/curl/tar.gz/refs/tags/curl-8_23_0 URL_HASH SHA256=d0605d5883124ef5ae64c6d2b307e1417c482b362583b57491fdf37d9a99a792 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_Declare(simdjson URL https://codeload.github.com/simdjson/simdjson/tar.gz/refs/tags/v5.0.5 URL_HASH SHA256=50bb17769e1054ff1bfcd5dbbfcf33544c77f6ebdb31a318436ea0e47f78f571 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(zlib curl simdjson)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_property(SOURCE "${curl_SOURCE_DIR}/lib/cf-socket.c" DIRECTORY "${curl_SOURCE_DIR}/lib"
+        APPEND PROPERTY COMPILE_OPTIONS "-include" "${PROJECT_SOURCE_DIR}/core/WsTimestamp.h")
+endif()
 endfunction()
 
 configureDependencies()
