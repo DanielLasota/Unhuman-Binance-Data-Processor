@@ -8,6 +8,8 @@
 #include <stdexcept>
 #ifdef _WIN32
 #include <winsock2.h>
+#elif defined(__linux__)
+#include "core/WsTimestamp.h"
 #endif
 
 
@@ -110,6 +112,13 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         curl_easy_cleanup(handle);
         throw std::runtime_error("Cannot configure WebSocket receive buffer");
     }
+#elif defined(__linux__)
+    if (curl_easy_setopt(handle, CURLOPT_SOCKOPTDATA, &receiveTimestampNs) != CURLE_OK ||
+        curl_easy_setopt(handle, CURLOPT_SOCKOPTFUNCTION, enableWsTimestamp) != CURLE_OK) {
+        curl_multi_cleanup(multi);
+        curl_easy_cleanup(handle);
+        throw std::runtime_error("Cannot configure WebSocket SO_TIMESTAMP");
+    }
 #endif
     if (curl_multi_add_handle(multi, handle) != CURLM_OK) {
         curl_multi_cleanup(multi);
@@ -199,7 +208,11 @@ bool Ws::poll(const MessageHandler &handler) {
             break;
         if (result != CURLE_OK || count == 0)
             throw std::runtime_error("WebSocket connection lost");
+#ifdef __linux__
+        const auto ts = receiveTimestampNs ? receiveTimestampNs : epochNs();
+#else
         const auto ts = epochNs();
+#endif
         progress = true;
         input.append(bytes.data(), count);
         if (state == State::Handshake) {

@@ -202,6 +202,8 @@ put time. A rejected put fails the run, so every valid run has zero failed attem
 
 ## Configuration
 
+WebSocket receive timestamps (`_E`) need no configuration. Linux uses the kernel's `SO_TIMESTAMP` from the last TCP read beneath TLS and falls back to application time if the read lacks a usable timestamp. Windows keeps the application timestamp taken immediately after the read. Messages completed together share a timestamp. Spot stores microseconds and Futures stores milliseconds. Exchange timestamps (`E`) and REST snapshot timing are unchanged.
+
 Pass the JSON configuration path as the single required argument on Windows and Linux. Relative paths resolve against the working directory; quote paths containing spaces. Missing or extra arguments print usage and return exit code 1. The shared CLion Release configuration runs from `bin/` with `winCfg.json` as its program argument. Edit [bin/winCfg.json](bin/winCfg.json) to change settings without rebuilding. The output path also resolves against the working directory.
 
 Backblaze settings come from the configured `blobConnParamsEnv` or the process variables `BACKBLAZE_ACCESS_KEY_ID`, `BACKBLAZE_SECRET_ACCESS_KEY`, `BACKBLAZE_ENDPOINT_URL` and `BACKBLAZE_BUCKET_NAME`. Relative `blobConnParamsEnv` paths resolve against the JSON directory. Both sCfg.downstreamCpu and the six-entry sCfg.ingressCpus array are required in JSON. Use bin/winCfg.json for Windows or bin/LinuxCfg.json for Linux.
