@@ -24,13 +24,14 @@ class SRB {
 
         explicit SRB(std::size_t capacity); //todo: add const std::size_t maxMsgBytes
 
-        bool putNowait(const std::string_view msg, const std::uint64_t ts) noexcept {
+        [[gnu::always_inline]] bool putNowait(const std::string_view msg, const std::uint64_t ts) noexcept {
             const auto pos = write.load(std::memory_order_relaxed);
 
             if (msg.size() > capacity - metaSize)
                 return false;
             const auto total = metaSize + msg.size();
-            if (total > capacity - (pos - cachedRead)) [[unlikely]] {
+            const auto freeBytes = capacity - (pos - cachedRead);
+            if (total > freeBytes) [[unlikely]] {
                 const auto readPos = read.load(std::memory_order_acquire);
                 if (total > capacity - (pos - readPos))
                     return false;
@@ -38,13 +39,27 @@ class SRB {
             }
 
             const auto offset = pos & mask;
-            if (total <= capacity - offset) [[likely]] {
+            const auto remaining = capacity - offset;
+            if (total <= remaining) [[likely]] {
                 const auto ln = static_cast<std::uint32_t>(msg.size());
                 auto *destination = data.get() + offset;
                 std::memcpy(destination, &ts, sizeof(ts));
                 std::memcpy(destination + sizeof(ts), &ln, sizeof(ln));
-                if (ln)
+                if (msg.size() - 160 <= 16) {
+                    if (remaining > 896 && freeBytes >= 960) [[likely]] {
+                        __builtin_prefetch(destination + 768, 1, 3);
+                        __builtin_prefetch(destination + 832, 1, 3);
+                        __builtin_prefetch(destination + 896, 1, 3);
+                    }
+#pragma clang loop unroll(full)
+                    for (std::size_t i = 0; i < 160; i += 32)
+                        std::memcpy(destination + metaSize + i, msg.data() + i, 32);
+                    std::memcpy(destination + total - 16, msg.data() + msg.size() - 16, 16);
+                } else if (ln >= 256) {
+                    copyLarge(destination + metaSize, msg.data(), ln);
+                } else if (ln) {
                     std::memcpy(destination + metaSize, msg.data(), ln);
+                }
             } else {
                 putWrapped(pos, msg, ts);
             }
@@ -70,6 +85,26 @@ class SRB {
     private:
         friend class ClientBenchmark;
 
+        [[gnu::always_inline]] static void copyLarge(char *destination, const char *source, std::uint32_t ln) noexcept {
+#pragma clang loop unroll(disable)
+            while (ln >= 640) {
+                __builtin_prefetch(destination + 512, 1, 3);
+                __builtin_prefetch(destination + 576, 1, 3);
+                std::memcpy(destination, source, 128);
+                destination += 128;
+                source += 128;
+                ln -= 128;
+            }
+#pragma clang loop unroll(disable)
+            while (ln > 64) {
+                std::memcpy(destination, source, 64);
+                destination += 64;
+                source += 64;
+                ln -= 64;
+            }
+            std::memcpy(destination + ln - 64, source + ln - 64, 64);
+        }
+
         void putWrapped(std::size_t pos, std::string_view msg, std::uint64_t ts) noexcept;
 
         void copyPayload(std::size_t pos, std::string &msg, std::uint32_t ln) const;
@@ -85,7 +120,7 @@ class SRB {
         alignas(64) std::atomic<std::size_t> write{0};
         std::size_t cachedRead = 0;
         alignas(64) std::atomic<std::size_t> read{0};
-        std::size_t cachedWrite = 0;
+        alignas(64) std::size_t cachedWrite = 0;
 
         static_assert(std::atomic<std::size_t>::is_always_lock_free);
 };
