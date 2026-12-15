@@ -202,7 +202,7 @@ put time. A rejected put fails the run, so every valid run has zero failed attem
 
 ## Configuration
 
-WebSocket receive timestamps (`_E`) need no configuration. Linux uses the kernel's `SO_TIMESTAMP` from the last TCP read beneath TLS and falls back to application time if the read lacks a usable timestamp. Windows keeps the application timestamp taken immediately after the read. Messages completed together share a timestamp. Spot stores microseconds and Futures stores milliseconds. Exchange timestamps (`E`) and REST snapshot timing are unchanged.
+WebSocket receive timestamps (`_E`) need no configuration. Linux requires kernel support for `SO_TIMESTAMPNS_NEW` and uses the kernel's nanosecond timestamp from the last TCP read beneath TLS. The sink stops with an error if it cannot enable timestamping or a nonempty read lacks a valid timestamp. Windows keeps the application timestamp taken immediately after the read. Linux disables TLS read-ahead, but TCP coalescing and messages completed together can still result in shared timestamps. QFeeder rounds to microseconds for Spot and milliseconds for Futures. Exchange timestamps (`E`) and REST snapshot timing are unchanged.
 
 Pass the JSON configuration path as the single required argument on Windows and Linux. Relative paths resolve against the working directory; quote paths containing spaces. Missing or extra arguments print usage and return exit code 1. The shared CLion Release configuration runs from `bin/` with `winCfg.json` as its program argument. Edit [bin/winCfg.json](bin/winCfg.json) to change settings without rebuilding. The output path also resolves against the working directory.
 

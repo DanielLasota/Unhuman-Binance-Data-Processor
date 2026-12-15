@@ -111,6 +111,8 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
 
             } catch (const BufferOverrun &) {
                 throw;
+            } catch (const WsTimestampError &) {
+                throw;
             } catch (const std::invalid_argument &) {
                 throw;
             } catch (const std::exception &) {

@@ -1,12 +1,21 @@
 #pragma once
 
 #include "core/Network.hpp"
+#ifdef __linux__
+#include "core/WsTimestamp.h"
+#endif
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+
+class WsTimestampError : public std::runtime_error {
+    public:
+        using std::runtime_error::runtime_error;
+};
 
 class Ws {
     public:
@@ -27,6 +36,7 @@ class Ws {
 
     private:
         friend void runWsParserBenchmark(const char *file);
+        friend class WsTimestampTest;
         enum class State {
             Connecting,
             Handshake,
@@ -40,7 +50,8 @@ class Ws {
         CURL *handle = nullptr;
         CURLM *multi = nullptr;
 #ifdef __linux__
-        std::uint64_t receiveTimestampNs = 0;
+        WsTimestamp receiveTimestamp{};
+        void checkTimestamp() const;
 #endif
         State state = State::Connecting;
         std::string input;
