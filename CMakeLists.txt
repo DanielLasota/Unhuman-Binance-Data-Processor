@@ -64,7 +64,7 @@ else()
         -O3
         -xHost
     )
-    list(APPEND runtimeLibs OpenSSL::Crypto)
+    list(APPEND runtimeLibs OpenSSL::SSL OpenSSL::Crypto)
 endif()
 
 target_compile_options(ubdp_options INTERFACE
