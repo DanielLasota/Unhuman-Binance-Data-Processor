@@ -127,6 +127,49 @@ void checkRing() {
     }
 }
 
+void checkPayloadCopies() {
+    constexpr std::size_t capacity = 4096;
+    SRB ring(capacity);
+    std::string msg;
+    std::uint64_t ts;
+    auto checkLength = [&](std::size_t length) {
+        std::string payload(length, '\0');
+        for (std::size_t i = 0; i < length; ++i)
+            payload[i] = static_cast<char>(i * 31 + length);
+        const auto expected = payload;
+        const auto total = SRB::metaSize + length;
+        const std::string padding(capacity + 1 - total - SRB::metaSize, 'p');
+        for (std::size_t start = 0; start < capacity; ++start) {
+            countAllocations = true;
+            allocations = 0;
+            const bool accepted = ring.putNowait(payload, start);
+            countAllocations = false;
+            assert(accepted && allocations == 0);
+            payload.assign(length, 'x');
+            assert(ring.peekTimestamp(ts) && ts == start);
+            assert(ring.getNowait(msg, ts) && msg == expected && ts == start);
+            payload = expected;
+            assert(ring.putNowait(padding, 2));
+            assert(ring.getNowait(msg, ts) && msg == padding && ts == 2);
+        }
+        for (auto freeBytes : {total - 1, total, total + 1}) {
+            const std::string prefix(capacity - freeBytes - SRB::metaSize, 'a');
+            assert(ring.putNowait(prefix, 3));
+            assert(ring.putNowait(payload, 4) == (freeBytes >= total));
+            assert(!ring.putNowait(payload, 5));
+            assert(ring.getNowait(msg, ts) && msg == prefix && ts == 3);
+            if (freeBytes < total)
+                assert(ring.putNowait(payload, 4));
+            assert(ring.getNowait(msg, ts) && msg == expected && ts == 4);
+            assert(ring.empty());
+        }
+    };
+    for (std::size_t length = 159; length <= 177; ++length)
+        checkLength(length);
+    for (const auto length : {255, 256, 257, 319, 320, 321, 639, 640, 641, 767, 768, 769, 2301})
+        checkLength(length);
+}
+
 void checkPutAllocations() {
     sCfg sCfg;
     sCfg.srbCapacityBytes = 2048;
@@ -339,6 +382,7 @@ void checkClientFailure() {
 int main() {
     checkRing();
     checkReferenceRing();
+    checkPayloadCopies();
     checkPutAllocations();
     checkProducerHandoff();
     checkConcurrentChannel(false);
