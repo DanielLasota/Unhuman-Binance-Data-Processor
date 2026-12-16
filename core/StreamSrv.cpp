@@ -70,6 +70,7 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
 
     try {
         bool cid = false;
+        bool reconnect = false;
         pinThread(cfg.sCfg.downstreamCpu);
 
         std::chrono::steady_clock::time_point deadline{};
@@ -78,13 +79,25 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
             try {
                 if (!oldC) {
                     oldC = std::make_unique<Client>(ap, cid, srbPool.getSrb(ap.market, ap.streamType, cid), cfg.sCfg);
-                    oldC->run();
+                    oldC->run(reconnect);
+                    reconnect = false;
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
                 }
 
-                oldC->rethrowIfFailed();
-                if (newC)
-                    newC->rethrowIfFailed();
+                for (auto *client : {oldC.get(), newC.get()}) {
+                    if (!client)
+                        continue;
+                    try {
+                        client->rethrowIfFailed();
+                    } catch (...) {
+                        std::cout << std::format(
+                            "{} {} StreamSrv detected failure\n",
+                            getUtcIsoTs(),
+                            client->connectionContext()
+                        );
+                        throw;
+                    }
+                }
 
                 if (newC && q.didWsSwitch.exchange(false, std::memory_order_acq_rel)) {
                     oldC->close();
@@ -120,6 +133,7 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
                     throw std::runtime_error("Connection failed during overlap; stopped without an unverified cutover");
                 closeClient(oldC.get());
                 oldC.reset();
+                reconnect = true;
 
                 sleepWithFlagCheck(stopFlag, std::chrono::seconds(1));
             }

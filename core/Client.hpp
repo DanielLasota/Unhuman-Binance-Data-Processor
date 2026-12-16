@@ -21,7 +21,9 @@ class Client {
 
         Client(const AssetParams &ap, bool cid, SRB &srb, const sCfg &sCfg);
 
-        void run();
+        void run(bool reconnect = false);
+
+        std::string connectionContext() const;
 
         void close();
 
@@ -42,6 +44,7 @@ class Client {
         friend class ClientBenchmark;
 
         bool poll();
+        void reportFailure(const char *reason) const noexcept;
 
         SRB &srb;
         sCfg sCfg;

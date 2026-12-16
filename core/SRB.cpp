@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <stdexcept>
 
@@ -13,6 +14,17 @@ SRB::SRB(const std::size_t capacity):
         capacity - metaSize > std::numeric_limits<std::uint32_t>::max())
         throw std::invalid_argument("SRB capacity must be a power of two between 16 bytes and 4 GiB");
     data = std::make_unique<char[]>(capacity);
+}
+
+std::string SRB::rejectionDetails(std::size_t messageBytes) const {
+    return std::format(
+        "reason={} srbUsedBytes={} srbCapacityBytes={} rejectedMessageBytes={} metadataBytes={}",
+        messageBytes > capacity - metaSize ? "oversized" : "insufficientSpace",
+        rejectedUsedBytes,
+        capacity,
+        messageBytes,
+        metaSize
+    );
 }
 
 void SRB::copyIn(const std::size_t pos, const char *src, const std::size_t ln) const noexcept {

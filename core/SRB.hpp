@@ -27,14 +27,18 @@ class SRB {
         [[gnu::always_inline]] bool putNowait(const std::string_view msg, const std::uint64_t ts) noexcept {
             const auto pos = write.load(std::memory_order_relaxed);
 
-            if (msg.size() > capacity - metaSize)
+            if (msg.size() > capacity - metaSize) [[unlikely]] {
+                rejectedUsedBytes = pos - read.load(std::memory_order_acquire);
                 return false;
+            }
             const auto total = metaSize + msg.size();
             const auto freeBytes = capacity - (pos - cachedRead);
             if (total > freeBytes) [[unlikely]] {
                 const auto readPos = read.load(std::memory_order_acquire);
-                if (total > capacity - (pos - readPos))
+                if (total > capacity - (pos - readPos)) {
+                    rejectedUsedBytes = pos - readPos;
                     return false;
+                }
                 cachedRead = readPos;
             }
 
@@ -68,6 +72,8 @@ class SRB {
 
             return true;
         }
+
+        std::string rejectionDetails(std::size_t messageBytes) const;
 
         bool getNowait(std::string &msg, std::uint64_t &ts);
 
@@ -119,6 +125,7 @@ class SRB {
 
         alignas(64) std::atomic<std::size_t> write{0};
         std::size_t cachedRead = 0;
+        std::size_t rejectedUsedBytes = 0;
         alignas(64) std::atomic<std::size_t> read{0};
         alignas(64) std::size_t cachedWrite = 0;
 

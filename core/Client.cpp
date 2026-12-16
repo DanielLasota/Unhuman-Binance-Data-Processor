@@ -4,6 +4,7 @@
 #include <simdjson.h>
 #include <chrono>
 #include <iostream>
+#include <utility>
 
 
 Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const ::sCfg &sCfg):
@@ -14,25 +15,45 @@ Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const ::sCfg &sC
     url(URLFactory::getStreamUrl(ap)) {
 }
 
-void Client::run() {
-    thread = std::jthread([this](std::stop_token stop) {
+std::string Client::connectionContext() const {
+    return std::format(
+        "{} {} cid={} Core={}",
+        toString(ap.market),
+        toString(ap.streamType),
+        static_cast<int>(cid),
+        sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]
+    );
+}
+
+void Client::reportFailure(const char *reason) const noexcept {
+    try {
+        std::cout << std::format(
+            "{} {} ERROR {} {}\n",
+            getUtcIsoTs(),
+            connectionContext(),
+            reason,
+            ws ? ws->diagnostics() : "state=Starting"
+        );
+    } catch (...) {
+    }
+}
+
+void Client::run(bool reconnect) {
+    thread = std::jthread([this, reconnect](std::stop_token stop) {
         try {
             pinThread(sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]);
-
-            std::cout
-            << getUtcIsoTs()
-            << ' ' << toString(ap.market)
-            << ' ' << toString(ap.streamType)
-            << " cid=" << cid
-            << " Core=" << sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]
-            << " Starting\n";
-
-            ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS);
+            auto context = connectionContext();
+            std::cout << std::format("{} {} {}\n", getUtcIsoTs(), context, reconnect ? "Reconnecting" : "Starting");
+            ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS, std::move(context));
             while (!stop.stop_requested()) {
                 poll();
                 open.store(ws->isOpen(), std::memory_order_release);
             }
+        } catch (const std::exception &error) {
+            reportFailure(error.what());
+            failure.capture();
         } catch (...) {
+            reportFailure("Unknown client exception");
             failure.capture();
         }
         open.store(false, std::memory_order_release);
@@ -42,7 +63,7 @@ void Client::run() {
 bool Client::poll() {
     const bool progress = ws->poll([&](const std::string_view msg, const std::uint64_t ns) {
         if (!putNowait(msg, ns))
-            throw BufferOverrun("Ingress byte ring exhausted; stream stopped with explicit gap");
+            throw BufferOverrun("Ingress byte ring exhausted " + srb.rejectionDetails(msg.size()));
     });
 
     if (ws->isClosed())
@@ -56,13 +77,13 @@ void Client::close() {
     if (thread.joinable())
         thread.join();
     if (ws) {
-        std::cout
-        << getUtcIsoTs()
-        << ' ' << toString(ap.market)
-        << ' ' << toString(ap.streamType)
-        << " cid=" << cid
-        << " Closing\n";
-        ws->close();
+        std::cout << std::format("{} {} Closing\n", getUtcIsoTs(), connectionContext());
+        try {
+            ws->close();
+        } catch (const std::exception &error) {
+            reportFailure(error.what());
+            throw;
+        }
     }
     ws.reset();
     failure.rethrow();

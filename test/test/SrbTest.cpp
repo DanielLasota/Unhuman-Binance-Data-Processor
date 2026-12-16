@@ -10,6 +10,7 @@
 #include <new>
 #include <deque>
 #include <random>
+#include <sstream>
 #include <thread>
 #include <vector>
 #ifdef _WIN32
@@ -101,7 +102,15 @@ void checkRing() {
     assert(ring.getNowait(msg, ts));
     assert(msg == std::string(maximum, 'x'));
     assert(ts == 7);
+    assert(
+        ring.rejectionDetails(0) ==
+        "reason=insufficientSpace srbUsedBytes=128 srbCapacityBytes=128 rejectedMessageBytes=0 metadataBytes=12"
+    );
     assert(!ring.putNowait(std::string(maximum + 1, 'x'), 1));
+    assert(
+        ring.rejectionDetails(maximum + 1) ==
+        "reason=oversized srbUsedBytes=0 srbCapacityBytes=128 rejectedMessageBytes=117 metadataBytes=12"
+    );
     assert(ring.empty());
     for (std::size_t i = 0; i < 10000; ++i) {
         std::string payload(i % (maximum + 1), static_cast<char>(i % 251));
@@ -358,6 +367,8 @@ void checkClientFailure() {
     SRB ring(cfg.srbCapacityBytes);
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, cfg);
     client.rethrowIfFailed();
+    std::ostringstream log;
+    auto *previous = std::cout.rdbuf(log.rdbuf());
     client.run();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     bool observed = false;
@@ -376,6 +387,9 @@ void checkClientFailure() {
     } catch (const std::invalid_argument &) {
         closeFailed = true;
     }
+    std::cout.rdbuf(previous);
+    assert(log.str().contains("Z SPOT TRADE_STREAM cid=0 Core=-1 ERROR "));
+    assert(log.str().contains("state=Starting"));
     assert(closeFailed && !client.isOpen() && ring.empty());
 }
 

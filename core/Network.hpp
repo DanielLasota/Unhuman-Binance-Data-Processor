@@ -7,12 +7,16 @@
 #include <string_view>
 #include <vector>
 
+
 void initializeNetwork();
 void secureRandom(void *data, std::size_t size);
 std::string websocketAccept(std::string_view key);
 std::string base64(std::string_view data);
 std::string urlEncode(std::string_view value);
 void configureHttp(CURL *handle, const std::string &url, const std::string &caFile, long timeoutSeconds);
+
+std::string quotedNetworkDetail(std::string_view value);
+std::string curlFailure(CURL *handle, std::string_view operation, CURLcode result);
 
 struct HttpResponse {
         long status = 0;

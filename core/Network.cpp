@@ -2,9 +2,11 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <system_error>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -13,6 +15,7 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #endif
+
 
 void initializeNetwork() {
     static std::once_flag flag;
@@ -103,6 +106,44 @@ void configureHttp(CURL *handle, const std::string &url, const std::string &caFi
     curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
     if (!caFile.empty())
         curl_easy_setopt(handle, CURLOPT_CAINFO, caFile.c_str());
+}
+
+std::string quotedNetworkDetail(std::string_view value) {
+    std::string text = "\"";
+    for (unsigned char ch : value) {
+        if (ch == '\n')
+            text += "\\n";
+        else if (ch == '\r')
+            text += "\\r";
+        else if (ch < 32 || ch >= 127)
+            text += std::format("\\x{:02x}", ch);
+        else {
+            if (ch == '"' || ch == '\\')
+                text += '\\';
+            text += static_cast<char>(ch);
+        }
+    }
+    text += '"';
+    return text;
+}
+
+std::string curlFailure(CURL *handle, std::string_view operation, CURLcode result) {
+    long socketError = 0;
+    if (result != CURLE_OK)
+        curl_easy_getinfo(handle, CURLINFO_OS_ERRNO, &socketError);
+    auto details = std::format(
+        "operation={} curlCode={} curlError={}",
+        operation,
+        static_cast<int>(result),
+        quotedNetworkDetail(curl_easy_strerror(result))
+    );
+    if (socketError)
+        details += std::format(
+            " socketError={} systemError={}",
+            socketError,
+            quotedNetworkDetail(std::system_category().message(static_cast<int>(socketError)))
+        );
+    return details;
 }
 
 HttpResponse httpRequest(
@@ -200,10 +241,14 @@ HttpResponse httpRequest(
         curl_easy_setopt(handle.get(), CURLOPT_XFERINFODATA, stopFlag);
     }
     auto result = curl_easy_perform(handle.get());
-    if (result != CURLE_OK)
-        throw std::runtime_error(std::string("HTTP transport failed: ") + curl_easy_strerror(result));
     curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &response.status);
-    if (response.status < 200 || response.status >= 300)
-        throw std::runtime_error("HTTP status " + std::to_string(response.status));
+    if (result != CURLE_OK || response.status < 200 || response.status >= 300)
+        throw std::runtime_error(
+            std::format(
+                "HTTP request failed httpStatus={} {}",
+                response.status,
+                curlFailure(handle.get(), "curl_easy_perform", result)
+            )
+        );
     return response;
 }

@@ -1,5 +1,6 @@
 #include "core/DataWriter.hpp"
 #include "utils/Runtime.hpp"
+#include "utils/TimeUtils.hpp"
 #include <iostream>
 #include <thread>
 
@@ -106,8 +107,14 @@ void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, c
         try {
             s3Client->uploadPayload(payload, fName + ".zip");
             return;
-        } catch (const std::exception &) {
-            std::cout << "Upload failed, attempt " << attempt << '/' << maxRetries << '\n';
+        } catch (const std::exception &error) {
+            std::cout << std::format(
+                "{} Upload failed, attempt {}/{} {}\n",
+                getUtcIsoTs(),
+                attempt,
+                maxRetries,
+                error.what()
+            );
             if (attempt < maxRetries)
                 std::this_thread::sleep_for(std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));
         }
@@ -126,8 +133,13 @@ bool DataWriter::uploadExistingFile(const std::filesystem::path &filePath, const
         try {
             uploadClient.uploadExistingFile(filePath);
             return true;
-        } catch (const std::exception &) {
-            std::cout << "Archive upload failed, attempt " << attempt << "/5; local ZIP retained\n";
+        } catch (const std::exception &error) {
+            std::cout << std::format(
+                "{} Archive upload failed, attempt {}/5 local ZIP retained {}\n",
+                getUtcIsoTs(),
+                attempt,
+                error.what()
+            );
             if (attempt < 5) {
                 if (stopFlag)
                     sleepWithFlagCheck(*stopFlag, std::chrono::seconds(cfg.sCfg.uploadRetryIntervalS));

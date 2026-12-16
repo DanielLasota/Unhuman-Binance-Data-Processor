@@ -1,11 +1,14 @@
 #include "core/Ws.hpp"
 #include "utils/Runtime.hpp"
+#include "utils/TimeUtils.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #ifdef _WIN32
 #include <winsock2.h>
 #elif defined(__linux__)
@@ -49,7 +52,8 @@ bool containsToken(std::string_view value, std::string_view expected) {
 }
 }
 
-Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds):
+Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds, std::string context):
+    context(std::move(context)),
     deadline(std::chrono::steady_clock::now() + std::chrono::seconds(connectTimeoutSeconds)) {
     initializeNetwork();
     std::string transportUrl = url;
@@ -99,41 +103,77 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         throw std::bad_alloc();
     }
     configureHttp(handle, transportUrl, caFile, connectTimeoutSeconds);
-    curl_easy_setopt(handle, CURLOPT_CONNECT_ONLY, 1L);
-#ifdef _WIN32
-    if (curl_easy_setopt(
-            handle,
-            CURLOPT_SOCKOPTFUNCTION,
-            +[](void *, curl_socket_t socket, curlsocktype) -> int {
-                const int receiveBytes = 2 * 1024 * 1024;
-                return setsockopt(
-                           socket,
-                           SOL_SOCKET,
-                           SO_RCVBUF,
-                           reinterpret_cast<const char *>(&receiveBytes),
-                           sizeof(receiveBytes)
-                       ) == 0
-                    ? CURL_SOCKOPT_OK
-                    : CURL_SOCKOPT_ERROR;
-            }
-        ) != CURLE_OK) {
+    auto setup = curl_easy_setopt(handle, CURLOPT_CONNECT_ONLY, 1L);
+    if (setup == CURLE_OK)
+        setup = curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, errorBuffer);
+    if (setup != CURLE_OK) {
         curl_multi_cleanup(multi);
         curl_easy_cleanup(handle);
-        throw std::runtime_error("Cannot configure WebSocket receive buffer");
+        throw std::runtime_error(
+            std::format(
+                "Cannot configure WebSocket transport curlCode={} curlError={}",
+                static_cast<int>(setup),
+                quotedNetworkDetail(curl_easy_strerror(setup))
+            )
+        );
+    }
+#ifdef _WIN32
+    setup = curl_easy_setopt(
+        handle,
+        CURLOPT_SOCKOPTFUNCTION,
+        +[](void *, curl_socket_t socket, curlsocktype) -> int {
+            const int receiveBytes = 2 * 1024 * 1024;
+            return setsockopt(
+                       socket,
+                       SOL_SOCKET,
+                       SO_RCVBUF,
+                       reinterpret_cast<const char *>(&receiveBytes),
+                       sizeof(receiveBytes)
+                   ) == 0
+                ? CURL_SOCKOPT_OK
+                : CURL_SOCKOPT_ERROR;
+        }
+    );
+    if (setup != CURLE_OK) {
+        curl_multi_cleanup(multi);
+        curl_easy_cleanup(handle);
+        throw std::runtime_error(
+            std::format(
+                "Cannot configure WebSocket receive buffer curlCode={} curlError={}",
+                static_cast<int>(setup),
+                quotedNetworkDetail(curl_easy_strerror(setup))
+            )
+        );
     }
 #elif defined(__linux__)
-    if (curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, configureWsTls) != CURLE_OK ||
-        curl_easy_setopt(handle, CURLOPT_SOCKOPTDATA, &receiveTimestamp) != CURLE_OK ||
-        curl_easy_setopt(handle, CURLOPT_SOCKOPTFUNCTION, enableWsTimestamp) != CURLE_OK) {
+    setup = curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, configureWsTls);
+    if (setup == CURLE_OK)
+        setup = curl_easy_setopt(handle, CURLOPT_SOCKOPTDATA, &receiveTimestamp);
+    if (setup == CURLE_OK)
+        setup = curl_easy_setopt(handle, CURLOPT_SOCKOPTFUNCTION, enableWsTimestamp);
+    if (setup != CURLE_OK) {
         curl_multi_cleanup(multi);
         curl_easy_cleanup(handle);
-        throw WsTimestampError("Cannot configure WebSocket SO_TIMESTAMPNS_NEW or TLS read-ahead");
+        throw WsTimestampError(
+            std::format(
+                "Cannot configure WebSocket SO_TIMESTAMPNS_NEW or TLS read-ahead curlCode={} curlError={}",
+                static_cast<int>(setup),
+                quotedNetworkDetail(curl_easy_strerror(setup))
+            )
+        );
     }
 #endif
-    if (curl_multi_add_handle(multi, handle) != CURLM_OK) {
+    const auto added = curl_multi_add_handle(multi, handle);
+    if (added != CURLM_OK) {
         curl_multi_cleanup(multi);
         curl_easy_cleanup(handle);
-        throw std::runtime_error("Cannot initialize transport");
+        throw std::runtime_error(
+            std::format(
+                "operation=curl_multi_add_handle curlMultiCode={} curlMultiError={}",
+                static_cast<int>(added),
+                quotedNetworkDetail(curl_multi_strerror(added))
+            )
+        );
     }
 }
 
@@ -144,6 +184,29 @@ Ws::~Ws() {
         curl_easy_cleanup(handle);
     if (multi)
         curl_multi_cleanup(multi);
+}
+
+std::string Ws::transportFailure(std::string_view operation, CURLcode result) const {
+    auto details = curlFailure(handle, operation, result);
+    if (errorBuffer[0])
+        details += std::format(" curlDetail={}", quotedNetworkDetail(std::string_view(errorBuffer)));
+    return details;
+}
+
+std::string Ws::diagnostics() const {
+    constexpr std::array names{"Connecting", "Handshake", "Open", "Closing", "Closed"};
+    return std::format(
+        "state={} inputSize={} inputCapacity={} fragmentsSize={} fragmentsCapacity={} "
+        "outputSize={} outputCapacity={} outputOffset={}",
+        names[static_cast<std::size_t>(state)],
+        input.size(),
+        input.capacity(),
+        fragments.size(),
+        fragments.capacity(),
+        output.size(),
+        output.capacity(),
+        outputOffset
+    );
 }
 
 void Ws::validateUpgrade(std::string_view response, std::string_view expectedAccept) {
@@ -174,8 +237,11 @@ void Ws::validateUpgrade(std::string_view response, std::string_view expectedAcc
 void Ws::checkTimestamp() const {
     if (receiveTimestamp.setupError)
         throw WsTimestampError(
-            "Cannot enable WebSocket SO_TIMESTAMPNS_NEW: " +
-            std::generic_category().message(receiveTimestamp.setupError)
+            std::format(
+                "Cannot enable WebSocket SO_TIMESTAMPNS_NEW socketError={} systemError={}",
+                receiveTimestamp.setupError,
+                quotedNetworkDetail(std::generic_category().message(receiveTimestamp.setupError))
+            )
         );
     if (receiveTimestamp.missing)
         throw WsTimestampError("Missing or invalid WebSocket SO_TIMESTAMPNS_NEW timestamp");
@@ -191,8 +257,10 @@ bool Ws::flushOutput() {
 #endif
         if (result == CURLE_AGAIN)
             return false;
-        if (result != CURLE_OK || sent == 0)
-            throw std::runtime_error("WebSocket send failed");
+        if (result != CURLE_OK)
+            throw std::runtime_error(transportFailure("curl_easy_send", result));
+        if (sent == 0)
+            throw std::runtime_error("operation=curl_easy_send curlCode=0 sentBytes=0");
         outputOffset += sent;
     }
     output.clear();
@@ -213,13 +281,22 @@ bool Ws::poll(const MessageHandler &handler) {
         checkTimestamp();
 #endif
         if (connectResult != CURLM_OK)
-            throw std::runtime_error("WebSocket connect failed");
+            throw std::runtime_error(
+                std::format(
+                    "operation=curl_multi_perform curlMultiCode={} curlMultiError={}",
+                    static_cast<int>(connectResult),
+                    quotedNetworkDetail(curl_multi_strerror(connectResult))
+                )
+            );
         int remaining = 0;
         auto *message = curl_multi_info_read(multi, &remaining);
         if (!message)
             return false;
-        if (message->msg != CURLMSG_DONE || message->data.result != CURLE_OK)
-            throw std::runtime_error("WebSocket TCP/TLS connect failed");
+        if (message->msg != CURLMSG_DONE)
+            throw std::runtime_error("Unexpected curl_multi_info_read message");
+        if (message->data.result != CURLE_OK)
+            throw std::runtime_error(transportFailure("connect", message->data.result));
+        errorBuffer[0] = 0;
         output = request;
         state = State::Handshake;
     }
@@ -238,8 +315,10 @@ bool Ws::poll(const MessageHandler &handler) {
 #endif
         if (result == CURLE_AGAIN)
             break;
-        if (result != CURLE_OK || count == 0)
-            throw std::runtime_error("WebSocket connection lost");
+        if (result != CURLE_OK)
+            throw std::runtime_error(transportFailure("curl_easy_recv", result));
+        if (count == 0)
+            throw std::runtime_error("operation=curl_easy_recv curlCode=0 EOF");
 #ifdef __linux__
         const auto ts = receiveTimestamp.ns;
         if (!ts)
@@ -259,6 +338,8 @@ bool Ws::poll(const MessageHandler &handler) {
             validateUpgrade(std::string_view(input).substr(0, end + 4), expectedAccept);
             input.erase(0, end + 4);
             state = State::Open;
+            if (!context.empty())
+                std::cout << std::format("{} {} Connected state=Open\n", getUtcIsoTs(), context);
         }
         parseFrames(handler, ts);
         if (state == State::Closing)
@@ -270,7 +351,12 @@ bool Ws::poll(const MessageHandler &handler) {
 
 void Ws::sendFrame(std::uint8_t opcode, std::string_view payload) {
     if (payload.size() > 60000 || output.size() + payload.size() + 14 > 65536)
-        throw std::runtime_error("WebSocket output limit exceeded");
+        throw std::runtime_error(
+            std::format(
+                "WebSocket output limit exceeded payloadBytes={} payloadLimit=60000 outputLimit=65536",
+                payload.size()
+            )
+        );
     output += static_cast<char>(0x80 | opcode);
     if (payload.size() < 126)
         output += static_cast<char>(0x80 | payload.size());
@@ -332,12 +418,22 @@ void Ws::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
         } else if (opcode == 8) {
             if (length == 1)
                 throw std::runtime_error("Invalid WebSocket close payload");
+            int code = 0;
             if (length >= 2) {
-                auto code = static_cast<unsigned char>(payload[0]) * 256 + static_cast<unsigned char>(payload[1]);
+                code = static_cast<unsigned char>(payload[0]) * 256 + static_cast<unsigned char>(payload[1]);
                 if (code < 1000 || code >= 5000 || code == 1004 || code == 1005 || code == 1006 || code == 1015 ||
                     (code >= 1016 && code < 3000))
-                    throw std::runtime_error("Invalid WebSocket close code/reason");
+                    throw std::runtime_error(std::format("Invalid WebSocket closeCode={}", code));
             }
+            if (!context.empty())
+                std::cout << std::format(
+                    "{} {} Peer close closeCode={} closeReason={} {}\n",
+                    getUtcIsoTs(),
+                    context,
+                    code ? std::to_string(code) : "none",
+                    quotedNetworkDetail(code ? payload.substr(2) : std::string_view{}),
+                    diagnostics()
+                );
             sendFrame(8, payload);
             state = State::Closing;
             deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);

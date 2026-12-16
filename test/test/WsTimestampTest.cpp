@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <thread>
 
 
@@ -65,9 +66,38 @@ void checkRead(Ws &client, std::string_view expected, std::uint64_t beforeSend, 
 }
 }
 
-#ifdef __linux__
 class WsTimestampTest {
     public:
+        static void checkDiagnostics() {
+            Ws ws("ws://127.0.0.1:1", {}, 5, "test");
+            require(quotedNetworkDetail("\r\n\x1b\"\\") == "\"\\r\\n\\x1b\\\"\\\\\"", "Unsafe network detail");
+            ws.state = Ws::State::Open;
+            ws.input = "\x01\x03xyz\x88\x06\x03\xe9"
+                       "bye\n";
+            std::ostringstream log;
+            auto *previous = std::cout.rdbuf(log.rdbuf());
+            ws.parseFrames({}, 1);
+            std::cout.rdbuf(previous);
+            const auto line = log.str();
+            require(line.contains("Z test Peer close closeCode=1001 closeReason=\"bye\\n\""), "Missing close details");
+            require(line.find('\n') == line.size() - 1, "Multiline peer close log");
+            require(line.contains("state=Open inputSize=13 inputCapacity="), "Missing input details");
+            require(line.contains("fragmentsSize=3 fragmentsCapacity="), "Missing fragment details");
+            require(line.contains("outputSize=0 outputCapacity="), "Missing output details");
+            require(!line.contains("xyz"), "Message payload logged");
+            ws.output.resize(65536);
+            try {
+                ws.sendFrame(10, "x");
+                require(false, "Output overflow accepted");
+            } catch (const std::runtime_error &error) {
+                require(std::string_view(error.what()).contains("outputLimit=65536"), "Missing output limit");
+                require(ws.diagnostics().contains("outputSize=65536"), "Missing output size");
+            }
+            const auto details = curlFailure(ws.handle, "curl_easy_recv", CURLE_RECV_ERROR);
+            require(details.contains("operation=curl_easy_recv curlCode=56 curlError="), "Missing curl details");
+        }
+
+#ifdef __linux__
         static void checkTls(Ws &client) {
             curl_tlssessioninfo *session = nullptr;
             require(
@@ -106,11 +136,12 @@ class WsTimestampTest {
             } catch (const WsTimestampError &) {
             }
         }
-};
 #endif
+};
 
 int main() {
     initializeNetwork();
+    WsTimestampTest::checkDiagnostics();
     std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
     require(
         context && SSL_CTX_use_certificate_file(context.get(), wsCert, SSL_FILETYPE_PEM) == 1,
@@ -123,7 +154,34 @@ int main() {
         server && listener && BIO_do_accept(listener.get()) > 0 && BIO_get_accept_port(listener.get()),
         "Cannot listen on loopback"
     );
-    Ws client(std::string("wss://127.0.0.1:") + BIO_get_accept_port(listener.get()), wsCert, 10);
+    const std::string address = std::string("127.0.0.1:") + BIO_get_accept_port(listener.get());
+    std::jthread httpServer([&] {
+        require(BIO_do_accept(listener.get()) > 0, "HTTP accept failed");
+        std::unique_ptr<BIO, decltype(&BIO_free_all)> socket(BIO_pop(listener.get()), BIO_free_all);
+        std::string request;
+        while (!request.contains("\r\n\r\n")) {
+            std::array<char, 1024> bytes;
+            const auto count = BIO_read(socket.get(), bytes.data(), static_cast<int>(bytes.size()));
+            require(count > 0, "HTTP read failed");
+            request.append(bytes.data(), count);
+        }
+        constexpr char reply[] = "HTTP/1.1 503 Unavailable\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret";
+        constexpr int length = sizeof(reply) - 1;
+        require(BIO_write(socket.get(), reply, length) == length, "HTTP write failed");
+    });
+    try {
+        httpRequest("http://" + address + "/private", "PUT", {}, {"Authorization: private"}, {}, 5);
+        require(false, "HTTP failure accepted");
+    } catch (const std::runtime_error &error) {
+        const std::string_view details(error.what());
+        require(
+            details.contains("httpStatus=503 operation=curl_easy_perform curlCode=0 curlError="),
+            "Missing HTTP details"
+        );
+        require(!details.contains("secret") && !details.contains("private"), "HTTP request or body logged");
+    }
+    httpServer.join();
+    Ws client("wss://" + address, wsCert, 10, "test");
     std::jthread handshake(upgrade, server.get(), listener.get());
     while (!client.isOpen())
         client.poll([](std::string_view, std::uint64_t) {
