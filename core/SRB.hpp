@@ -74,6 +74,7 @@ class SRB {
         }
 
         std::string rejectionDetails(std::size_t messageBytes) const;
+        std::string sample() const;
 
         bool getNowait(std::string &msg, std::uint64_t &ts);
 

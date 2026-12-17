@@ -116,7 +116,7 @@
   "time": {
     "fileDurationSeconds": 60,
     "snapshotIntervalSeconds": 180,
-    "wsLifetimeSeconds": 36000
+    "wsLifetimeSeconds": 120
   },
   "saveTarget": "backblaze",
   "sCfg": {

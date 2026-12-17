@@ -21,6 +21,7 @@ class BinanceDataSink {
         void requestStop() noexcept;
         bool isRunning() const;
         void rethrowIfFailed() const;
+        void sampleIngress() const noexcept;
 
     private:
         DataSinkCfg cfg;

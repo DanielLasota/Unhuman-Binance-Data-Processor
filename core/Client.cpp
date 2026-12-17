@@ -1,4 +1,5 @@
 #include "core/Client.hpp"
+#include "core/FlightRecorder.hpp"
 #include "core/URLFactory.hpp"
 #include "utils/TimeUtils.hpp"
 #include <simdjson.h>
@@ -27,14 +28,17 @@ std::string Client::connectionContext() const {
 
 void Client::reportFailure(const char *reason) const noexcept {
     try {
-        std::cout << std::format(
-            "{} {} ERROR {} {}\n",
-            getUtcIsoTs(),
-            connectionContext(),
-            reason,
-            ws ? ws->diagnostics() : "state=Starting"
-        );
+        const auto time = getUtcIsoTs();
+        const auto context = connectionContext();
+        const auto detail = std::format("{} {}{}", reason, ws ? ws->diagnostics() : "state=Starting", srb.sample());
+        const bool sent = FlightRecorder::emit("failure", context, detail);
+        std::cout << std::format("{} {} ERROR {} recorderSent={}\n", time, context, detail, sent);
     } catch (...) {
+        FlightRecorder::emit("failure", {}, "diagnostics=unavailable");
+        try {
+            std::cout << getUtcIsoTs() << " Client ERROR " << reason << " diagnostics=unavailable\n";
+        } catch (...) {
+        }
     }
 }
 
@@ -43,6 +47,7 @@ void Client::run(bool reconnect) {
         try {
             pinThread(sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]);
             auto context = connectionContext();
+            FlightRecorder::emit(reconnect ? "reconnecting" : "starting", context);
             std::cout << std::format("{} {} {}\n", getUtcIsoTs(), context, reconnect ? "Reconnecting" : "Starting");
             ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS, std::move(context));
             while (!stop.stop_requested()) {
@@ -73,6 +78,12 @@ bool Client::poll() {
 }
 
 void Client::close() {
+    if (FlightRecorder::active()) {
+        try {
+            FlightRecorder::emit("stopRequested", connectionContext());
+        } catch (...) {
+        }
+    }
     thread.request_stop();
     if (thread.joinable())
         thread.join();

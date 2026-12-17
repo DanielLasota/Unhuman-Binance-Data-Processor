@@ -1,5 +1,8 @@
 #include "data_sink/DataSinkFacade.hpp"
 #include "CompilerInfo.hpp"
+#ifdef __linux__
+#include "core/LinuxRecorder.hpp"
+#endif
 #include <chrono>
 #include <csignal>
 #include <iostream>
@@ -49,11 +52,23 @@ int runApplication(const char *configPath) {
 
     try { // TODO: check whether we can do wo it
         const auto cfg = DataSinkCfg::fromFile(configPath);
+#ifdef __linux__
+        LinuxRecorder recorder;
+        auto nextSample = std::chrono::steady_clock::now();
+#endif
         BinanceDataSink ds(cfg);
         ds.run();
 
-        while (ds.isRunning() && !stopRequested)
+        while (ds.isRunning() && !stopRequested) {
+#ifdef __linux__
+            if (FlightRecorder::active() && std::chrono::steady_clock::now() >= nextSample) {
+                recorder.check();
+                ds.sampleIngress();
+                nextSample = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            }
+#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
         ds.stop();
 
     } catch (const std::exception &error) {

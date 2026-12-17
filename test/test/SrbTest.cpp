@@ -97,11 +97,13 @@ void checkRing() {
     assert(!ring.getNowait(msg, ts));
     std::string original(maximum, 'x');
     assert(ring.putNowait(original, 7));
+    assert(ring.sample().contains("sampledUsedBytes=128 capacityBytes=128"));
     std::fill(original.begin(), original.end(), 'z');
     assert(!ring.putNowait({}, 8));
     assert(ring.getNowait(msg, ts));
     assert(msg == std::string(maximum, 'x'));
     assert(ts == 7);
+    assert(ring.sample().contains("sampledUsedBytes=0 capacityBytes=128"));
     assert(
         ring.rejectionDetails(0) ==
         "reason=insufficientSpace srbUsedBytes=128 srbCapacityBytes=128 rejectedMessageBytes=0 metadataBytes=12"

@@ -1,4 +1,7 @@
 #include "core/Ws.hpp"
+#ifdef __linux__
+#include "core/LinuxRecorder.hpp"
+#endif
 #include "utils/Runtime.hpp"
 #include <openssl/ssl.h>
 #include <array>
@@ -72,6 +75,21 @@ class WsTimestampTest {
             Ws ws("ws://127.0.0.1:1", {}, 5, "test");
             require(quotedNetworkDetail("\r\n\x1b\"\\") == "\"\\r\\n\\x1b\\\"\\\\\"", "Unsafe network detail");
             ws.state = Ws::State::Open;
+            ws.input = "\x81";
+            require(ws.diagnostics().contains("frameHeaderComplete=false"), "Short header");
+            ws.input = std::string("\x81\x7e\x01\x1f", 4) + std::string(37, 'x');
+            const auto incomplete = ws.diagnostics();
+            require(incomplete.contains("frameExpectedPayloadBytes=287"), "Extended frame length");
+            require(incomplete.contains("frameReceivedPayloadBytes=37"), "Received frame length");
+            require(incomplete.contains("frameMissingPayloadBytes=250"), "Missing frame length");
+            require(!incomplete.contains("xxxx"), "Leaked frame content");
+            ws.input = std::string("\x82\x7f\0\0\0\0\0\x01\0\0", 10);
+            require(ws.diagnostics().contains("frameMissingPayloadBytes=65536"), "64-bit frame length");
+            ws.input = "\x89\x02hi";
+            ws.parseFrames({}, 42);
+            require(ws.lastPingNs == 42 && ws.pongEnd && ws.pongQueuedNs && !ws.pongSentNs, "Pong not pending");
+            ws.output.clear();
+            ws.pongEnd = 0;
             ws.input = "\x01\x03xyz\x88\x06\x03\xe9"
                        "bye\n";
             std::ostringstream log;
@@ -84,6 +102,7 @@ class WsTimestampTest {
             require(line.contains("state=Open inputSize=13 inputCapacity="), "Missing input details");
             require(line.contains("fragmentsSize=3 fragmentsCapacity="), "Missing fragment details");
             require(line.contains("outputSize=0 outputCapacity="), "Missing output details");
+            require(line.contains("peerCloseCode=1001"), "Peer close not retained");
             require(!line.contains("xyz"), "Message payload logged");
             ws.output.resize(65536);
             try {
@@ -106,6 +125,12 @@ class WsTimestampTest {
                 "Missing OpenSSL session"
             );
             require(SSL_get_read_ahead(static_cast<SSL *>(session->internals)) == 0, "TLS read-ahead enabled");
+            const auto details = client.diagnostics();
+            require(details.contains("tlsVersion=TLS") && details.contains("cipher="), "TLS parameters missing");
+            require(details.contains("tlsTracing=true"), "TLS alert callback missing");
+            require(details.contains("tcpState=1 "), "TCP state missing");
+            require(details.contains("socketCookie=") && !details.contains("socketCookie=unknown"), "Missing cookie");
+            require(details.contains("remoteIp=127.0.0.1 "), "Missing peer");
         }
 
         static void checkMissingTimestamp(Ws &client, SSL *server) {
@@ -140,6 +165,11 @@ class WsTimestampTest {
 };
 
 int main() {
+#ifdef __linux__
+    std::unique_ptr<LinuxRecorder> recorder;
+    if (std::getenv("UBDP_LOOPBACK_RECORDER"))
+        recorder = std::make_unique<LinuxRecorder>();
+#endif
     initializeNetwork();
     WsTimestampTest::checkDiagnostics();
     std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
@@ -225,4 +255,31 @@ int main() {
 #ifdef __linux__
     WsTimestampTest::checkMissingTimestamp(client, server.get());
 #endif
+    std::unique_ptr<SSL, decltype(&SSL_free)> closing(SSL_new(context.get()), SSL_free);
+    Ws interrupted("wss://" + address, wsCert, 5, "interrupted");
+    std::jthread peer(upgrade, closing.get(), listener.get());
+    while (!interrupted.isOpen())
+        interrupted.poll({});
+    peer.join();
+    writeTls(closing.get(), "\x89\x02hi\x81\x0aprivate");
+    while (!interrupted.diagnostics().contains("frameMissingPayloadBytes=3"))
+        interrupted.poll({});
+    const auto pending = interrupted.diagnostics();
+    require(pending.contains("pongPending=false") && !pending.contains("pongSentNs=0 "), "Pong not flushed");
+    require(!pending.contains("private"), "Pending payload exposed");
+    require(SSL_shutdown(closing.get()) >= 0, "TLS shutdown failed");
+    try {
+        while (true)
+            interrupted.poll({});
+    } catch (const std::runtime_error &error) {
+        require(std::string_view(error.what()).contains("curl_easy_recv"), "Missing read failure");
+        const auto failure = interrupted.diagnostics();
+        require(failure.contains("frameMissingPayloadBytes=3"), "Missing truncated frame at EOF");
+        require(failure.contains("peerCloseCode=-1"), "Unexpected WebSocket Close");
+#ifdef __linux__
+        require(failure.contains("tlsRxAlert=256 "), "Inbound TLS close_notify missing");
+        if (recorder)
+            require(FlightRecorder::emit("failure", "interrupted", failure), "Recorder channel failed");
+#endif
+    }
 }

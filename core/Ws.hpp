@@ -45,6 +45,7 @@ class Ws {
             Closing,
             Closed
         };
+        std::string connectionDetails() const;
         std::string transportFailure(std::string_view operation, CURLcode result) const;
         void sendFrame(std::uint8_t opcode, std::string_view payload);
         bool flushOutput();
@@ -53,8 +54,26 @@ class Ws {
         CURLM *multi = nullptr;
 #ifdef __linux__
         WsTimestamp receiveTimestamp{};
+        struct TlsEvents {
+                bool enabled = false;
+                int incoming = -1;
+                int outgoing = -1;
+                std::uint64_t incomingNs = 0;
+                std::uint64_t outgoingNs = 0;
+        } tlsEvents;
         void checkTimestamp() const;
 #endif
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+        std::uint64_t lastPlaintextNs = 0;
+        std::uint64_t lastMessageNs = 0;
+        std::uint64_t lastPingNs = 0;
+        std::uint64_t pongQueuedNs = 0;
+        std::uint64_t pongSentNs = 0;
+        std::size_t pongEnd = 0;
+        int lastOpcode = -1;
+        int peerCloseCode = -1;
+        bool localCloseRequested = false;
+        std::string established;
         State state = State::Connecting;
         std::string input;
         std::string output;

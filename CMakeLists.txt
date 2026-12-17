@@ -97,6 +97,11 @@ add_executable(UnhumanBinanceDataProcessor
     utils/Runtime.cpp
 )
 target_link_libraries(UnhumanBinanceDataProcessor PRIVATE ubdp_options ${runtimeLibs})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    configure_file(scripts/FlightRecorder.py FlightRecorder.py COPYONLY)
+    target_compile_definitions(UnhumanBinanceDataProcessor PRIVATE
+        UBDP_RECORDER_PATH="${CMAKE_CURRENT_BINARY_DIR}/FlightRecorder.py")
+endif()
 function(addCompilerInfo target source)
     set_target_properties(${target} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
     set(compilerInfoDir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/${target}")

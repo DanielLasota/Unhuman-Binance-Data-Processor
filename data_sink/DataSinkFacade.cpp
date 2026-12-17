@@ -1,4 +1,5 @@
 #include "data_sink/DataSinkFacade.hpp"
+#include "core/FlightRecorder.hpp"
 #include "core/Logo.hpp"
 #include "core/Network.hpp"
 #include <iostream>
@@ -129,6 +130,15 @@ void BinanceDataSink::requestStop() noexcept {
 
 bool BinanceDataSink::isRunning() const {
     return started && !stopFlag.load(std::memory_order_acquire);
+}
+
+void BinanceDataSink::sampleIngress() const noexcept {
+    try {
+        for (const auto &[index, ring] : srbPool.srbPool)
+            FlightRecorder::emit("ingress", std::to_string(index), ring.sample());
+    } catch (...) {
+        FlightRecorder::emit("sampleFailed", {});
+    }
 }
 
 void BinanceDataSink::rethrowIfFailed() const {

@@ -1,4 +1,5 @@
 #include "core/Ws.hpp"
+#include "core/FlightRecorder.hpp"
 #include "utils/Runtime.hpp"
 #include "utils/TimeUtils.hpp"
 #include <algorithm>
@@ -12,19 +13,43 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #elif defined(__linux__)
+#include "core/TcpDiagnostics.hpp"
 #include <openssl/ssl.h>
 #include <system_error>
 #endif
 
 
 namespace {
-#ifdef __linux__
-CURLcode configureWsTls(CURL *, void *context, void *) {
-    auto *tls = static_cast<SSL_CTX *>(context);
-    SSL_CTX_set_read_ahead(tls, 0);
-    return SSL_CTX_get_read_ahead(tls) == 0 ? CURLE_OK : CURLE_SSL_CONNECT_ERROR;
+std::string pendingFrame(std::string_view input) {
+    if (input.empty())
+        return " pendingFrame=none";
+    const auto first = static_cast<unsigned char>(input.front());
+    auto details = std::format(" frameOpcode={} frameFin={}", first & 15, (first & 128) != 0);
+    if (input.size() < 2)
+        return details + " frameHeaderComplete=false";
+    const auto second = static_cast<unsigned char>(input[1]);
+    std::uint64_t length = second & 127;
+    const std::size_t header = length == 126 ? 4 : length == 127 ? 10 : 2;
+    if ((first & 112) || (second & 128))
+        return details + " frameHeaderInvalid=true";
+    if (input.size() < header)
+        return details + " frameHeaderComplete=false";
+    if (header != 2) {
+        length = 0;
+        for (std::size_t i = 2; i < header; ++i)
+            length = length * 256 + static_cast<unsigned char>(input[i]);
+    }
+    const auto received = std::min<std::uint64_t>(length, input.size() - header);
+    return details +
+        std::format(
+               " frameHeaderComplete=true frameHeaderBytes={} frameExpectedPayloadBytes={}"
+               " frameReceivedPayloadBytes={} frameMissingPayloadBytes={}",
+               header,
+               length,
+               received,
+               length - received
+        );
 }
-#endif
 
 std::string lower(std::string_view value) {
     std::string result(value);
@@ -146,7 +171,38 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         );
     }
 #elif defined(__linux__)
-    setup = curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, configureWsTls);
+    setup = curl_easy_setopt(handle, CURLOPT_SSL_CTX_DATA, &tlsEvents);
+    if (setup == CURLE_OK)
+        setup = curl_easy_setopt(
+            handle,
+            CURLOPT_SSL_CTX_FUNCTION,
+            +[](CURL *, void *context, void *data) -> CURLcode {
+                auto *tls = static_cast<SSL_CTX *>(context);
+                SSL_CTX_set_read_ahead(tls, 0);
+                static const int index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
+                if (index >= 0 && !SSL_CTX_get_info_callback(tls) && SSL_CTX_set_ex_data(tls, index, data) == 1) {
+                    static_cast<TlsEvents *>(data)->enabled = true;
+                    SSL_CTX_set_info_callback(
+                        tls,
+                        +[](const SSL *ssl, int where, int value) {
+                            if (!(where & SSL_CB_ALERT))
+                                return;
+                            auto *events = static_cast<TlsEvents *>(SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), index));
+                            if (!events)
+                                return;
+                            if (where & SSL_CB_READ) {
+                                events->incoming = value;
+                                events->incomingNs = epochNs();
+                            } else {
+                                events->outgoing = value;
+                                events->outgoingNs = epochNs();
+                            }
+                        }
+                    );
+                }
+                return SSL_CTX_get_read_ahead(tls) == 0 ? CURLE_OK : CURLE_SSL_CONNECT_ERROR;
+            }
+        );
     if (setup == CURLE_OK)
         setup = curl_easy_setopt(handle, CURLOPT_SOCKOPTDATA, &receiveTimestamp);
     if (setup == CURLE_OK)
@@ -193,9 +249,37 @@ std::string Ws::transportFailure(std::string_view operation, CURLcode result) co
     return details;
 }
 
+std::string Ws::connectionDetails() const {
+    char *local = nullptr;
+    char *remote = nullptr;
+    long localPort = 0;
+    long remotePort = 0;
+    curl_easy_getinfo(handle, CURLINFO_LOCAL_IP, &local);
+    curl_easy_getinfo(handle, CURLINFO_PRIMARY_IP, &remote);
+    curl_easy_getinfo(handle, CURLINFO_LOCAL_PORT, &localPort);
+    curl_easy_getinfo(handle, CURLINFO_PRIMARY_PORT, &remotePort);
+    auto result = std::format(
+        " localIp={} localPort={} remoteIp={} remotePort={}",
+        local && *local ? local : "unknown",
+        localPort,
+        remote && *remote ? remote : "unknown",
+        remotePort
+    );
+#ifdef __linux__
+    result += TcpDiagnostics::identity(handle);
+    curl_tlssessioninfo *session = nullptr;
+    if (state == State::Open && curl_easy_getinfo(handle, CURLINFO_TLS_SSL_PTR, &session) == CURLE_OK && session &&
+        session->backend == CURLSSLBACKEND_OPENSSL && session->internals) {
+        auto *ssl = static_cast<SSL *>(session->internals);
+        result += std::format(" tlsVersion={} cipher={}", SSL_get_version(ssl), SSL_get_cipher_name(ssl));
+    }
+#endif
+    return result;
+}
+
 std::string Ws::diagnostics() const {
     constexpr std::array names{"Connecting", "Handshake", "Open", "Closing", "Closed"};
-    return std::format(
+    auto details = std::format(
         "state={} inputSize={} inputCapacity={} fragmentsSize={} fragmentsCapacity={} "
         "outputSize={} outputCapacity={} outputOffset={}",
         names[static_cast<std::size_t>(state)],
@@ -207,6 +291,37 @@ std::string Ws::diagnostics() const {
         output.capacity(),
         outputOffset
     );
+    details += established.empty() ? connectionDetails() : established;
+    details += std::format(
+        " ageMs={} lastPlaintextRxNs={} lastMessageRxNs={} lastPingRxNs={} pongQueuedNs={} pongSentNs={}"
+        " pongPending={} lastOpcode={} fragmentedOpcode={} peerCloseCode={} localCloseRequested={}",
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(),
+        lastPlaintextNs,
+        lastMessageNs,
+        lastPingNs,
+        pongQueuedNs,
+        pongSentNs,
+        pongEnd != 0,
+        lastOpcode,
+        fragmentedOpcode,
+        peerCloseCode,
+        localCloseRequested
+    );
+#ifdef __linux__
+    details += std::format(
+        " lastTcpRxNs={} tlsTracing={} tlsRxAlert={} tlsRxAlertNs={} tlsTxAlert={} tlsTxAlertNs={}",
+        receiveTimestamp.ns,
+        tlsEvents.enabled,
+        tlsEvents.incoming,
+        tlsEvents.incomingNs,
+        tlsEvents.outgoing,
+        tlsEvents.outgoingNs
+    );
+    details += TcpDiagnostics::snapshot(handle);
+#endif
+    if (state == State::Open && peerCloseCode < 0)
+        details += pendingFrame(input);
+    return details;
 }
 
 void Ws::validateUpgrade(std::string_view response, std::string_view expectedAccept) {
@@ -262,6 +377,10 @@ bool Ws::flushOutput() {
         if (sent == 0)
             throw std::runtime_error("operation=curl_easy_send curlCode=0 sentBytes=0");
         outputOffset += sent;
+        if (pongEnd && outputOffset >= pongEnd) {
+            pongSentNs = epochNs();
+            pongEnd = 0;
+        }
     }
     output.clear();
     outputOffset = 0;
@@ -297,6 +416,11 @@ bool Ws::poll(const MessageHandler &handler) {
         if (message->data.result != CURLE_OK)
             throw std::runtime_error(transportFailure("connect", message->data.result));
         errorBuffer[0] = 0;
+        try {
+            established = connectionDetails();
+            FlightRecorder::emit("transport", context, established);
+        } catch (...) {
+        }
         output = request;
         state = State::Handshake;
     }
@@ -327,6 +451,7 @@ bool Ws::poll(const MessageHandler &handler) {
         const auto ts = epochNs();
 #endif
         progress = true;
+        lastPlaintextNs = ts;
         input.append(bytes.data(), count);
         if (state == State::Handshake) {
             auto end = input.find("\r\n\r\n");
@@ -338,8 +463,15 @@ bool Ws::poll(const MessageHandler &handler) {
             validateUpgrade(std::string_view(input).substr(0, end + 4), expectedAccept);
             input.erase(0, end + 4);
             state = State::Open;
+#ifdef __linux__
+            try {
+                established = connectionDetails();
+            } catch (...) {
+            }
+#endif
+            FlightRecorder::emit("connected", context, established);
             if (!context.empty())
-                std::cout << std::format("{} {} Connected state=Open\n", getUtcIsoTs(), context);
+                std::cout << std::format("{} {} Connected state=Open{}\n", getUtcIsoTs(), context, established);
         }
         parseFrames(handler, ts);
         if (state == State::Closing)
@@ -375,6 +507,7 @@ void Ws::sendFrame(std::uint8_t opcode, std::string_view payload) {
 }
 
 void Ws::close() {
+    localCloseRequested = true;
     if (state != State::Open) {
         state = State::Closed;
         return;
@@ -412,9 +545,13 @@ void Ws::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
             break;
         std::string_view payload(input.data() + offset + header, static_cast<std::size_t>(length));
         offset += header + static_cast<std::size_t>(length);
-        if (opcode == 9)
+        lastOpcode = opcode;
+        if (opcode == 9) {
+            lastPingNs = ts;
             sendFrame(10, payload);
-        else if (opcode == 10) {
+            pongQueuedNs = epochNs();
+            pongEnd = output.size();
+        } else if (opcode == 10) {
         } else if (opcode == 8) {
             if (length == 1)
                 throw std::runtime_error("Invalid WebSocket close payload");
@@ -424,6 +561,21 @@ void Ws::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
                 if (code < 1000 || code >= 5000 || code == 1004 || code == 1005 || code == 1006 || code == 1015 ||
                     (code >= 1016 && code < 3000))
                     throw std::runtime_error(std::format("Invalid WebSocket closeCode={}", code));
+            }
+            peerCloseCode = code;
+            if (FlightRecorder::active()) {
+                try {
+                    FlightRecorder::emit(
+                        "peerClose",
+                        context,
+                        std::format(
+                            "code={} reason={}",
+                            code,
+                            quotedNetworkDetail(code ? payload.substr(2) : std::string_view{})
+                        )
+                    );
+                } catch (...) {
+                }
             }
             if (!context.empty())
                 std::cout << std::format(
@@ -442,12 +594,14 @@ void Ws::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
             if ((opcode == 0 && fragmentedOpcode == 0) || (opcode != 0 && fragmentedOpcode != 0))
                 throw std::runtime_error("Invalid WebSocket fragmentation");
             if (opcode != 0 && fin) {
+                lastMessageNs = ts;
                 handler(payload, ts);
             } else {
                 if (opcode != 0)
                     fragmentedOpcode = opcode;
                 fragments.append(payload);
                 if (fin) {
+                    lastMessageNs = ts;
                     handler(fragments, ts);
                     fragments.clear();
                     fragmentedOpcode = 0;

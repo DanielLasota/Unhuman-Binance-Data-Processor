@@ -1,4 +1,5 @@
 #include "core/StreamSrv.hpp"
+#include "core/FlightRecorder.hpp"
 #include "utils/Runtime.hpp"
 #include "utils/TimeUtils.hpp"
 #include <iostream>
@@ -90,6 +91,7 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
                     try {
                         client->rethrowIfFailed();
                     } catch (...) {
+                        FlightRecorder::emit("detected", client->connectionContext());
                         std::cout << std::format(
                             "{} {} StreamSrv detected failure\n",
                             getUtcIsoTs(),

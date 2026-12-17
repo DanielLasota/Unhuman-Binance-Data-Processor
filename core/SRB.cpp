@@ -27,6 +27,21 @@ std::string SRB::rejectionDetails(std::size_t messageBytes) const {
     );
 }
 
+std::string SRB::sample() const {
+    const auto consumed = read.load(std::memory_order_acquire);
+    const auto produced = write.load(std::memory_order_acquire);
+    const auto used = produced - consumed;
+    const bool stable = consumed == read.load(std::memory_order_acquire) && used <= capacity;
+    return std::format(
+        " sampledUsedBytes={} capacityBytes={} consumed={} produced={} producerDone={}",
+        stable ? std::to_string(used) : "unstable",
+        capacity,
+        consumed,
+        produced,
+        producerDone.load(std::memory_order_acquire)
+    );
+}
+
 void SRB::copyIn(const std::size_t pos, const char *src, const std::size_t ln) const noexcept {
     if (!ln)
         return;
