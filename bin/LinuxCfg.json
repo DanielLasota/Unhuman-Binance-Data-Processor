@@ -7,19 +7,7 @@
         "BNBUSDT",
         "SOLUSDT",
         "XRPUSDT",
-        "DOGEUSDT",
-        "ADAUSDT",
-        "SHIBUSDT",
-        "LTCUSDT",
-        "AVAXUSDT",
-        "TRXUSDT",
-        "DOTUSDT",
-        "BCHUSDT",
-        "SUIUSDT",
-        "PEPEUSDT",
-        "XLMUSDT",
-        "LINKUSDT",
-        "VIRTUALUSDT"
+        "DOGEUSDT"
       ],
       "streamTypes": [
         "Trade"
@@ -32,20 +20,7 @@
         "BNBUSDT",
         "SOLUSDT",
         "XRPUSDT",
-        "DOGEUSDT",
-        "ADAUSDT",
-        "LTCUSDT",
-        "AVAXUSDT",
-        "TRXUSDT",
-        "DOTUSDT",
-        "BCHUSDT",
-        "SUIUSDT",
-        "1000PEPEUSDT",
-        "XLMUSDT",
-        "LINKUSDT",
-        "HYPEUSDT",
-        "1000SHIBUSDT",
-        "VIRTUALUSDT"
+        "DOGEUSDT"
       ],
       "streamTypes": [
         "Depth",
@@ -55,8 +30,8 @@
   },
   "time": {
     "fileDurationSeconds": 60,
-    "snapshotIntervalSeconds": 180,
-    "wsLifetimeSeconds": 1800
+    "snapshotIntervalSeconds": 300,
+    "wsLifetimeSeconds": 36000
   },
   "saveTarget": "backblaze",
   "sCfg": {
