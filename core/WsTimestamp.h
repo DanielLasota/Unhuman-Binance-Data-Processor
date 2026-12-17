@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <linux/time_types.h>
 #include <string.h>
+#include <time.h>
 #else
 #include <curl/curl.h>
 #endif
@@ -17,6 +18,8 @@
 
 struct WsTimestamp {
         uint64_t ns;
+        uint64_t returnedNs;
+        int recording;
         int setupError;
         int missing;
 };
@@ -56,6 +59,11 @@ static ssize_t receiveTimestamped(int socket, void *buffer, size_t size, struct 
     count = recvmsg(socket, &message, 0);
     if (count <= 0)
         return count;
+    if (timestamp->recording) {
+        struct timespec now;
+        timestamp->returnedNs =
+            clock_gettime(CLOCK_REALTIME, &now) == 0 ? (uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec : 0;
+    }
     header = CMSG_FIRSTHDR(&message);
     if (!(message.msg_flags & MSG_CTRUNC) && header && header->cmsg_level == SOL_SOCKET &&
         header->cmsg_type == SO_TIMESTAMPNS_NEW && header->cmsg_len == CMSG_LEN(sizeof(struct __kernel_timespec))) {

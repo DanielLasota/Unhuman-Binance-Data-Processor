@@ -78,6 +78,14 @@ class SRB {
 
         bool getNowait(std::string &msg, std::uint64_t &ts);
 
+        std::size_t publishedPosition() const noexcept {
+            return write.load(std::memory_order_relaxed);
+        }
+
+        std::size_t consumedPosition() const noexcept {
+            return read.load(std::memory_order_relaxed);
+        }
+
         bool peekTimestamp(std::uint64_t &ts) const noexcept;
 
         bool empty() const noexcept {

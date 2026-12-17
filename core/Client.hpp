@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/LatencyWindow.hpp"
 #include "core/SRB.hpp"
 #include "core/Ws.hpp"
 #include "enums/AssetParams.hpp"
@@ -46,6 +47,9 @@ class Client {
         bool poll();
         void reportFailure(const char *reason) const noexcept;
 
+        void flushLatency() noexcept;
+        FlightRecorder::LatencyWindow latency;
+        const std::size_t lane;
         SRB &srb;
         sCfg sCfg;
         std::unique_ptr<Ws> ws;

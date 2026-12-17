@@ -171,6 +171,7 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         );
     }
 #elif defined(__linux__)
+    receiveTimestamp.recording = FlightRecorder::active();
     setup = curl_easy_setopt(handle, CURLOPT_SSL_CTX_DATA, &tlsEvents);
     if (setup == CURLE_OK)
         setup = curl_easy_setopt(
@@ -444,6 +445,8 @@ bool Ws::poll(const MessageHandler &handler) {
         if (count == 0)
             throw std::runtime_error("operation=curl_easy_recv curlCode=0 EOF");
 #ifdef __linux__
+        if (receiveTimestamp.recording)
+            plaintextNs = epochNs();
         const auto ts = receiveTimestamp.ns;
         if (!ts)
             throw WsTimestampError("No kernel timestamp for WebSocket data");

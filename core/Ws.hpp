@@ -33,6 +33,16 @@ class Ws {
         bool isClosed() const noexcept {
             return state == State::Closed;
         }
+        std::uint64_t recvReturnNs() const noexcept {
+#ifdef __linux__
+            return receiveTimestamp.returnedNs;
+#else
+            return 0;
+#endif
+        }
+        std::uint64_t plaintextReadyNs() const noexcept {
+            return plaintextNs;
+        }
         static void validateUpgrade(std::string_view response, std::string_view expectedAccept);
 
     private:
@@ -64,6 +74,7 @@ class Ws {
         void checkTimestamp() const;
 #endif
         std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+        std::uint64_t plaintextNs = 0;
         std::uint64_t lastPlaintextNs = 0;
         std::uint64_t lastMessageNs = 0;
         std::uint64_t lastPingNs = 0;

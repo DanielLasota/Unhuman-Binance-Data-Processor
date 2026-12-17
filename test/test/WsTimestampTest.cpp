@@ -1,3 +1,4 @@
+#include "core/LatencyWindow.hpp"
 #include "core/Ws.hpp"
 #ifdef __linux__
 #include "core/LinuxRecorder.hpp"
@@ -18,6 +19,27 @@ void require(bool condition, const char *message) {
         std::cout << message << std::endl;
         std::abort();
     }
+}
+
+void checkLatency() {
+    FlightRecorder::LatencyWindow window;
+    constexpr auto kernelNs = 1797482515444000000ULL;
+    constexpr std::string_view trade = R"({"data":{"e":"trade","E":1797482515376,"T":1797482515375}})";
+    require(window.observe(trade, false, kernelNs, 12, 14), "Missing latency trigger");
+    require(!window.observe(trade, false, kernelNs, 16, 18), "Repeated latency trigger");
+    require(window.elevated == 2, "Missing elevated observations");
+    require(window.maxLagNs == 68000000 && window.maxExchangeNs == 1000000, "Invalid futures lag");
+    require(window.peakReturnedNs == 12 && window.peakPlaintextNs == 14, "Inconsistent peak");
+    require(!window.observe("{}", false, kernelNs, 0, 0), "Missing event triggered");
+    require(!window.observe(trade, true, kernelNs, 0, 0), "Wrong timestamp unit accepted");
+    require(window.messages == 4 && window.events == 2 && window.transactions == 2, "Invalid sample counts");
+    require(window.bytes == 3 * trade.size() + 2, "Invalid sample bytes");
+    window = {};
+    window.observe(R"({"E":1797482515444001})", true, kernelNs + 5, 0, 0);
+    require(window.minLagNs == -995 && window.maxLagNs == -995 && !window.transactions, "Signed Spot lag");
+    window.observe(R"({"E":9999999999999999})", true, kernelNs, 0, 0);
+    require(window.events == 1, "Oversized event accepted");
+    require(window.packet(2, false)[12] == static_cast<std::uint64_t>(-995), "Signed lag encoding");
 }
 
 void writeTls(SSL *server, std::string_view bytes) {
@@ -133,6 +155,22 @@ class WsTimestampTest {
             require(details.contains("remoteIp=127.0.0.1 "), "Missing peer");
         }
 
+        static void checkStages(const Ws &client, std::uint64_t kernelNs, std::uint64_t beforePoll) {
+            require(client.receiveTimestamp.ns == kernelNs, "Mismatched receive timestamp");
+            require(client.receiveTimestamp.returnedNs >= beforePoll, "Missing recvmsg return timestamp");
+            require(client.plaintextNs >= client.receiveTimestamp.returnedNs, "Missing plaintext timestamp");
+            FlightRecorder::LatencyWindow window;
+            window.kernelNs = kernelNs;
+            window.returnedNs = client.receiveTimestamp.returnedNs;
+            window.plaintextNs = client.plaintextNs;
+            window.frameNs = epochNs();
+            window.position = 400;
+            const auto payload = std::format(R"({{"E":{}}})", kernelNs / 1000000 - 68);
+            window.observe(payload, false, kernelNs, window.returnedNs, window.plaintextNs);
+            FlightRecorder::sendSample(window.packet(2, false));
+            FlightRecorder::sendSample(std::array<std::uint64_t, 6>{'F', 2, kernelNs, 400, epochNs(), 0});
+        }
+
         static void checkMissingTimestamp(Ws &client, SSL *server) {
             curl_socket_t socket = CURL_SOCKET_BAD;
             require(
@@ -171,6 +209,7 @@ int main() {
         recorder = std::make_unique<LinuxRecorder>();
 #endif
     initializeNetwork();
+    checkLatency();
     WsTimestampTest::checkDiagnostics();
     std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
     require(
@@ -246,6 +285,8 @@ int main() {
             require(timestamp >= sent[count] && timestamp <= epochNs(), "Stale timestamp in backlog");
 #ifdef __linux__
             require(timestamp < beforePoll, "Missing kernel timestamp in backlog");
+            if (recorder && !count)
+                WsTimestampTest::checkStages(client, timestamp, beforePoll);
 #else
             require(timestamp >= beforePoll, "Missing application timestamp in backlog");
 #endif

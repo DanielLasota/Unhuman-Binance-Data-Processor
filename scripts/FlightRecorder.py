@@ -17,7 +17,11 @@ import time
 second = 1_000_000_000
 before = 300 * second
 after = 60 * second
-historyBudget = 48 * 1024 * 1024
+historyBudget = 36 * 1024 * 1024
+recentBudget = 12 * 1024 * 1024
+windowNs = 10_000_000
+windowPacket = struct.Struct("<11Q3q5Q")
+feederPacket = struct.Struct("<6Q")
 maxReportBytes = 64 * 1024 * 1024
 
 
@@ -77,7 +81,8 @@ def classify(detail, evidence):
 
 
 class History:
-    def __init__(self, budget=historyBudget):
+    def __init__(self, budget=historyBudget, duration=before):
+        self.duration = duration
         self.rows = collections.deque()
         self.used = 0
         self.evicted = 0
@@ -86,17 +91,56 @@ class History:
     def add(self, now, line):
         self.rows.append((now, line))
         self.used += len(line) + 160
-        while self.rows and (self.rows[0][0] < now - before or self.used > self.budget):
+        while self.rows and (self.rows[0][0] < now - self.duration or self.used > self.budget):
             at, old = self.rows.popleft()
-            if at >= now - before:
+            if at >= now - self.duration:
                 self.evicted += 1
             self.used -= len(old) + 160
+
+
+class LatencyAlarm:
+    def __init__(self):
+        self.baseline = 0
+        self.count = 0
+        self.previousHigh = None
+        self.recovery = 0
+        self.armed = True
+        self.nextReport = 0
+
+    def observe(self, bucket, lag, peak):
+        relative = self.count >= 100 and lag >= max(25_000_000, self.baseline * 4)
+        sustained = relative and self.previousHigh is not None and 0 < bucket - self.previousHigh <= 100_000_000
+        if not peak:
+            self.previousHigh = bucket if relative else None
+            if lag < 25_000_000:
+                self.count += 1
+                self.baseline += (max(0, lag) - self.baseline) / min(100, self.count)
+            self.recovery = self.recovery + 1 if lag < 25_000_000 else 0
+            if self.recovery >= 10:
+                self.armed = True
+        if lag >= 50_000_000 or sustained:
+            now = time.monotonic_ns()
+            if self.armed and now >= self.nextReport:
+                self.armed = False
+                self.recovery = 0
+                self.nextReport = now + after
+                return "critical" if lag >= 100_000_000 else "high" if lag >= 50_000_000 else "relative"
+        return None
 
 
 class Recorder:
     def __init__(self, directory):
         self.directory = directory
         self.history = History()
+        self.recent = History(recentBudget, 10 * second)
+        self.fastUntil = 0
+        self.lanes = {}
+        self.pending = collections.OrderedDict()
+        self.alarms = {}
+        self.localAlarms = {}
+        self.buckets = collections.OrderedDict()
+        self.comparisons = []
+        self.flows = {}
         self.sources = {"tcpdump": "disabled", "bpftrace": "disabled", "netlink": "unavailable"}
         self.streams = {}
         self.tids = {}
@@ -115,6 +159,7 @@ class Recorder:
     def quality(self):
         return dict(sources=self.sources.copy(), applicationDrops=self.lost, traceLossMessages=self.traceLost,
                     packetDrops="unknown", historyBudgetEvictions=self.history.evicted,
+                    recentEvictions=self.recent.evicted, pendingStages=len(self.pending),
                     reportSkipped=self.skipped, sampleFailures=dict(self.sampleFailures))
 
     def writeFailure(self, error):
@@ -127,8 +172,9 @@ class Recorder:
             except OSError:
                 pass
 
-    def append(self, line):
-        if self.report.tell() + len(line) > maxReportBytes - 65536:
+    def append(self, line, detailed=False):
+        reserved = 1024 * 1024 if detailed else 65536
+        if self.report.tell() + len(line) > maxReportBytes - reserved:
             self.skipped += 1
         else:
             self.report.write(line)
@@ -136,12 +182,117 @@ class Recorder:
     def event(self, kind, **data):
         now = time.monotonic_ns()
         line = encode(dict(kind=kind, utc=utc(), receivedNs=now, **data))
-        self.history.add(now, line)
+        self.record(self.history, now, line)
+
+    def detail(self, kind, **data):
+        now = time.monotonic_ns()
+        line = encode(dict(kind=kind, receivedNs=now, **data))
+        self.record(self.recent, now, line)
+
+    def record(self, history, now, line):
+        history.add(now, line)
         if self.report:
             try:
-                self.append(line)
+                self.append(line, history is self.recent)
             except OSError as error:
                 self.writeFailure(error)
+
+    def trigger(self):
+        if not self.report:
+            try:
+                self.start(time.monotonic_ns())
+            except OSError as error:
+                self.writeFailure(error)
+        return bool(self.report)
+
+    def bucketValues(self, bucket):
+        if bucket not in self.buckets:
+            if len(self.buckets) >= 1000:
+                self.buckets.popitem(last=False)
+            self.buckets[bucket] = {}
+        return self.buckets[bucket]
+
+    def compare(self, stream, bucket, metric):
+        if self.trigger() and len(self.comparisons) < 64:
+            self.comparisons.append((stream, bucket, metric, list(self.streams), self.bucketValues(bucket)))
+
+    def sample(self, packet):
+        if packet.startswith(b"F"):
+            if len(packet) != feederPacket.size:
+                raise ValueError("Invalid feeder packet")
+            _, lane, kernel, position, feeder, drops = feederPacket.unpack(packet)
+            self.lost = max(self.lost, drops)
+            key = lane, kernel, position
+            self.detail("feeder", lane=lane, kernelNs=kernel, position=position, feederReadNs=feeder,
+                        kernelToFeederNs=feeder - kernel)
+            self.match(key, feeder, None)
+            local = feeder - kernel
+            if local >= 25_000_000:
+                self.fastUntil = time.monotonic_ns() + 5 * second
+            alarm = self.localAlarms.setdefault(lane, LatencyAlarm())
+            bucket = kernel // windowNs * windowNs
+            stream = self.lanes.get(lane, f"lane={lane}")
+            self.bucketValues(bucket).setdefault("kernelToFeederNs", {})[stream] = local
+            reason = alarm.observe(bucket, local, False)
+            if reason:
+                self.event("localLatencyTrigger", stream=stream, lane=lane, position=position,
+                           bucketNs=bucket, kernelNs=kernel, kernelToFeederNs=local, reason=reason)
+                self.compare(stream, bucket, "kernelToFeederNs")
+            return
+        if len(packet) != windowPacket.size:
+            raise ValueError("Invalid latency packet")
+        (tag, lane, kernel, returned, plaintext, frame, position, messages, size, events, transactions,
+         minimum, maximum, exchange, peakKernel, peakReturned, peakPlaintext, elevated, drops) = windowPacket.unpack(packet)
+        self.lost = max(self.lost, drops)
+        stream = self.lanes.get(lane, f"lane={lane}")
+        cookie = self.streams.get(stream, {}).get("socketCookie")
+        bucket = kernel // windowNs * windowNs
+        peak = tag == ord("P")
+        if not peak:
+            self.detail("latency", stream=stream, cookie=cookie, lane=lane, bucketNs=bucket, messages=messages,
+                        bytes=size, atLeast10Ms=elevated, missingE=messages - events, missingT=events - transactions,
+                        minLagNs=minimum if events else None, maxLagNs=maximum if events else None,
+                        maxExchangeNs=exchange if transactions else None, position=position,
+                        kernelNs=kernel, recvReturnNs=returned or None, plaintextReadyNs=plaintext, frameReadyNs=frame,
+                        kernelToRecvNs=returned - kernel if returned else None,
+                        recvToPlaintextNs=plaintext - returned if returned else None, plaintextToFrameNs=frame - plaintext,
+                        peakKernelNs=peakKernel or None, peakRecvReturnNs=peakReturned or None,
+                        peakPlaintextReadyNs=peakPlaintext or None)
+            self.match((lane, kernel, position), None, (stream, cookie, frame))
+        if not events:
+            return
+        if maximum >= 25_000_000:
+            self.fastUntil = time.monotonic_ns() + 5 * second
+        values = self.bucketValues(bucket).setdefault("maxLagNs", {})
+        values[stream] = max(values.get(stream, maximum), maximum)
+        alarm = self.alarms.setdefault(stream, LatencyAlarm())
+        reason = alarm.observe(bucket, maximum, peak)
+        if reason:
+            self.event("latencyTrigger", stream=stream, cookie=cookie, bucketNs=bucket, reason=reason,
+                       lagNs=maximum, baselineNs=round(alarm.baseline), kernelNs=peakKernel,
+                       recvReturnNs=peakReturned or None, plaintextReadyNs=peakPlaintext)
+            self.compare(stream, bucket, "maxLagNs")
+        elif peak:
+            self.detail("latencyPeak", stream=stream, cookie=cookie, bucketNs=bucket, lagNs=maximum,
+                        kernelNs=peakKernel, recvReturnNs=peakReturned or None, plaintextReadyNs=peakPlaintext)
+
+    def match(self, key, feeder, frame):
+        previous = self.pending.pop(key, None)
+        if previous is None:
+            if len(self.pending) >= 4096:
+                self.pending.popitem(last=False)
+                self.sampleFailures["unmatchedStage"] += 1
+            self.pending[key] = (feeder, frame)
+            return
+        feeder = feeder or previous[0]
+        frame = frame or previous[1]
+        if feeder is None or frame is None:
+            self.sampleFailures["duplicateStage"] += 1
+            return
+        stream, cookie, ready = frame
+        lane, kernel, position = key
+        self.detail("stages", stream=stream, cookie=cookie, lane=lane, position=position,
+                    kernelNs=kernel, frameToFeederNs=feeder - ready, kernelToFeederNs=feeder - kernel)
 
     def start(self, now):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -150,19 +301,35 @@ class Recorder:
         self.skipped = 0
         self.deadline = now + after
         self.incidents.clear()
+        self.comparisons.clear()
         first = self.history.rows[0][0] if self.history.rows else now
-        self.append(encode(dict(kind="header", utc=utc(), schema=1, historySeconds=(now - first) / second,
+        self.append(encode(dict(kind="header", utc=utc(), schema=2, historySeconds=(now - first) / second,
                                 quality=self.quality())))
         for _, line in self.history.rows:
             self.append(line)
+        for at, line in self.recent.rows:
+            if at >= now - self.recent.duration:
+                self.append(line, True)
         self.report.flush()
         notice(f"incident={self.report.name}")
 
     def finish(self, reason):
         if not self.report:
             return
+        for flow in self.flows.values():
+            flow.flush(self)
+        if not self.report:
+            return
         report, self.report = self.report, None
         with report:
+            for stream, bucket, metric, active, values in self.comparisons:
+                line = encode(dict(kind="latencySummary", stream=stream, bucketNs=bucket, metric=metric,
+                                   noSample=[s for s in active if s not in values.get(metric, {})],
+                                   rootCause="Unknown", **values))
+                if report.tell() + len(line) <= maxReportBytes - 65536:
+                    report.write(line)
+                else:
+                    self.skipped += 1
             for incident in self.incidents:
                 analysis = classify(incident["detail"], incident["evidence"])
                 report.write(encode(dict(kind="summary", stream=incident["stream"], failureNs=incident["at"],
@@ -170,12 +337,22 @@ class Recorder:
                 notice(f"stream={incident['stream']} inferred={analysis['inferred']} report={report.name}")
             report.write(encode(dict(kind="end", utc=utc(), reason=reason, quality=self.quality())))
         self.incidents.clear()
+        self.comparisons.clear()
 
     def application(self, packet):
+        if packet[:1] in (b"L", b"P", b"F"):
+            self.sample(packet)
+            return
         stamp, lost, tid, event, stream, detail = packet.decode(errors="replace").split("\t", 5)
         at = int(stamp)
         self.lost = max(self.lost, int(lost))
+        if event in ("starting", "reconnecting", "stopRequested", "failure") and stream in self.flows:
+            self.flows[stream].flush(self)
         if event == "starting" or event == "reconnecting":
+            lane = fields(detail).get("lane")
+            if lane is not None:
+                self.lanes[int(lane)] = stream
+            self.flows.pop(stream, None)
             self.tids[stream] = int(tid)
             self.streams.pop(stream, None)
         if event in ("transport", "connected"):
@@ -192,12 +369,8 @@ class Recorder:
             detail += f" peakSampledBytes={peak} unchangedReadMs={(at - lastChange) // 1000000}"
         self.event(event, atNs=at, stream=stream, tid=int(tid), detail=detail, lost=self.lost)
         if event == "failure":
-            if not self.report:
-                try:
-                    self.start(time.monotonic_ns())
-                except OSError as error:
-                    self.writeFailure(error)
-                    return
+            if not self.trigger():
+                return
             if len(self.incidents) < 64:
                 cookie = fields(detail).get("socketCookie")
                 entry = dict(stream=stream, at=at, cookie=cookie, detail=detail, evidence=set(), recovery={})
@@ -220,6 +393,8 @@ class Recorder:
                     break
         if event == "stopRequested":
             self.tids.pop(stream, None)
+            self.streams.pop(stream, None)
+            self.flows.pop(stream, None)
 
     @staticmethod
     def correlate(incident, event):
@@ -376,6 +551,92 @@ END { clear(@port); clear(@owner); clear(@out); clear(@thread); }
 """.replace("TARGET", str(pid))
 
 
+class PacketFlow:
+    def __init__(self, stream, cookie):
+        self.stream = stream
+        self.cookie = cookie
+        self.end = None
+        self.holes = []
+        self.lastRx = None
+        self.lastAck = None
+        self.bucket = None
+        self.stats = collections.Counter()
+
+    def flush(self, recorder):
+        if self.stats:
+            recorder.detail("tcpWindow", stream=self.stream, cookie=self.cookie, bucketNs=self.bucket,
+                            openGaps=len(self.holes), **self.stats)
+            self.stats.clear()
+
+    def sequence(self, seq, length, wall):
+        if self.end is None:
+            self.end = seq
+        start = self.end + ((seq - self.end + (1 << 31)) % (1 << 32)) - (1 << 31)
+        end = start + length
+        if start > self.end:
+            self.stats["gaps"] += 1
+            self.stats["gapBytes"] += start - self.end
+            self.holes.append((self.end, start, wall))
+        elif start < self.end:
+            overlap = min(end, self.end) - start
+            remaining = []
+            for left, right, opened in self.holes:
+                if right <= start or left >= end:
+                    remaining.append((left, right, opened))
+                    continue
+                filled = min(end, right) - max(start, left)
+                overlap -= filled
+                self.stats["lateBytes"] += filled
+                self.stats["maxGapFillNs"] = max(self.stats["maxGapFillNs"], wall - opened)
+                if left < start:
+                    remaining.append((left, start, opened))
+                if end < right:
+                    remaining.append((end, right, opened))
+            self.holes = remaining
+            if overlap:
+                self.stats["overlapBytes"] += overlap
+        self.end = max(self.end, end)
+        if len(self.holes) > 64:
+            self.stats["trackingResets"] += 1
+            self.holes.clear()
+            self.end = None
+
+    def observe(self, recorder, direction, flags, wall, text):
+        bucket = wall // windowNs * windowNs
+        if self.bucket != bucket:
+            self.flush(recorder)
+            self.bucket = bucket
+        size = re.search(r"\blength (\d+)", text)
+        if not size:
+            self.stats["undecoded"] += 1
+            return
+        length = int(size[1])
+        if direction == "Rx" and length:
+            self.stats["rxSegments"] += 1
+            self.stats["rxBytes"] += length
+            if self.lastRx is not None:
+                self.stats["maxRxSilenceNs"] = max(self.stats["maxRxSilenceNs"], wall - self.lastRx)
+            self.lastRx = wall
+            seq = re.search(r"\bseq (\d+)", text)
+            if seq:
+                self.sequence(int(seq[1]), length, wall)
+            else:
+                self.stats["undecoded"] += 1
+        if direction == "Tx":
+            ack = re.search(r"\back (\d+), win (\d+)", text)
+            if ack:
+                value = int(ack[1]), int(ack[2])
+                window = value[1]
+                self.stats["minRawWindow"] = min(self.stats.get("minRawWindow", window), window)
+                if window == 0:
+                    self.stats["zeroWindows"] += 1
+                if "sack " in text:
+                    self.stats["sackAcks"] += 1
+                if not length and flags == "." and self.lastAck == value and window:
+                    self.stats["duplicateAckCandidates"] += 1
+                self.lastAck = value
+
+
 def traceLine(recorder, source, line):
     if "lost " in line.lower() or "dropped by kernel" in line:
         recorder.traceLost += 1
@@ -398,8 +659,18 @@ def traceLine(recorder, source, line):
             direction = "Rx" if (src, sport) == remote and (dst, dport) == local else "Tx"
             if direction == "Tx" and ((src, sport) != local or (dst, dport) != remote):
                 continue
-            action = "Fin" if "F" in flags else "Reset" if "R" in flags else "Syn"
-            recorder.kernel(name, "Packet" + action + direction, at, packetUtcNs=wallNs, flags=flags)
+            if any(flag in flags for flag in "FRS"):
+                action = "Fin" if "F" in flags else "Reset" if "R" in flags else "Syn"
+                recorder.kernel(name, "Packet" + action + direction, at, packetUtcNs=wallNs, flags=flags)
+            if "S" not in flags and "R" not in flags:
+                cookie = stream.get("socketCookie")
+                flow = recorder.flows.get(name)
+                if flow is None or flow.cookie != cookie:
+                    if flow:
+                        flow.flush(recorder)
+                    flow = recorder.flows[name] = PacketFlow(name, cookie)
+                flow.observe(recorder, direction, flags, wallNs, line[match.end():])
+            break
         return
     parts = line.split()
     if len(parts) == 4 and parts[0] in ("offCpu", "wake", "connect"):
@@ -428,8 +699,7 @@ def traceLine(recorder, source, line):
 def startTraces(selector, recorder, children):
     device = next((s.split()[0] for s in read("/proc/net/route")[1:] if s.split()[1] == "00000000"), "any")
     for source, options in [
-        ("tcpdump", ["-i", device, "-p", "-tt", "-l", "-nn", "-s", "96",
-                     "tcp port 443 and (tcp[tcpflags] & (tcp-syn|tcp-fin|tcp-rst) != 0)"]),
+        ("tcpdump", ["-i", device, "-p", "-tt", "-l", "-nn", "-S", "-s", "128", "tcp port 443 and ip"]),
         ("bpftrace", ["-q", "-B", "line", "-e", traceProgram(recorder.pid)])
     ]:
         binary = shutil.which(source)
@@ -465,6 +735,7 @@ def routeEvents(recorder, netlink):
 
 
 def monitor(recorder, selector, kernel, children):
+    os.set_blocking(0, False)
     selector.register(0, selectors.EVENT_READ, "application")
     try:
         routes = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
@@ -479,7 +750,7 @@ def monitor(recorder, selector, kernel, children):
         except OSError as error:
             recorder.failed("trace", error)
     notice(f"pid={os.getpid()} sinkPid={os.getppid()} directory={recorder.directory} sources={recorder.sources}")
-    nextHost = nextEna = 0
+    nextHost = nextEna = nextTcp = 0
     buffers = collections.defaultdict(bytes)
     while True:
         now = time.monotonic_ns()
@@ -495,20 +766,31 @@ def monitor(recorder, selector, kernel, children):
             except OSError as error:
                 recorder.writeFailure(error)
         if now >= nextHost:
+            for flow in recorder.flows.values():
+                if flow.bucket is not None and flow.bucket + windowNs <= time.time_ns():
+                    flow.flush(recorder)
             recorder.runSample("host", recorder.host)
-            recorder.runSample("tcp", lambda: tcpSamples(recorder.streams))
             nextHost = now + second
+        if now >= nextTcp:
+            recorder.runSample("tcp", lambda: tcpSamples(recorder.streams))
+            nextTcp = now + (second // 4 if now < recorder.fastUntil else second)
         if now >= nextEna:
             recorder.runSample("ena", recorder.ena)
             nextEna = now + 5 * second
-        for key, _ in selector.select(max(0, (nextHost - time.monotonic_ns()) / second)):
+        if now < recorder.fastUntil:
+            nextTcp = min(nextTcp, now + second // 4)
+        for key, _ in selector.select(max(0, (min(nextTcp, nextHost) - time.monotonic_ns()) / second)):
             source = key.data
             try:
                 if source == "application":
-                    packet = os.read(0, 8192)
-                    if not packet:
-                        return
-                    recorder.application(packet)
+                    for _ in range(128):
+                        try:
+                            packet = os.read(0, 8192)
+                        except BlockingIOError:
+                            break
+                        if not packet:
+                            return
+                        recorder.application(packet)
                 elif source == "netlink":
                     routeEvents(recorder, key.fileobj)
                 else:

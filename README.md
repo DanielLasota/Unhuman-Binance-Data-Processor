@@ -35,7 +35,11 @@ UBDP_KERNEL_TRACE=1 ../build/linux-Release/UnhumanBinanceDataProcessor LinuxCfg.
 
 Omit `UBDP_KERNEL_TRACE=1` for standard unprivileged recording. The sink runs as the current user. The optional flag enables attempts to run installed `tcpdump` and `bpftrace` through `sudo -n`. Check the startup messages for each active source. Missing tools or privileges leave the remaining sources available. Use Python 3.9+ at `/usr/bin/python3`, `ss` and `ethtool` for the standard Linux recorder. Keep the configured build directory in place.
 
-On a WebSocket client failure, look in `logs/incidents/` at the project root when running from `bin/`. For other working directories the location is `./logs/incidents/`. The child writes a private JSONL report with up to five minutes of recent history and one minute after the first failure. Inspect the final `summary` and `end` lines for evidence, recovery times and unavailable sources. An interrupted report may lack these lines. Retain or remove reports according to available disk space. See [MAP.md](MAP.md) for diagnostic boundaries.
+A WebSocket failure or latency alarm creates a report in `logs/incidents/` at the project root when running from `bin/`. For other working directories the location is `./logs/incidents/`. The private JSONL report includes up to five minutes of system history, ten seconds of detailed 10 ms windows and one minute after the first trigger. Size limits may shorten coverage.
+
+A 50 ms spike can trigger a report even if the socket stays open. Sustained deviations from the stream baseline can trigger earlier. These alarms leave the connection running. Look for `latencyTrigger` (exchange event to kernel), `localLatencyTrigger` (kernel to QFeeder) and `latencySummary` (other streams in the same UTC window). The optional kernel mode also processes IPv4 port 443 packet headers on the default interface. It can add significant CPU load at high packet rates. Only matching WebSocket flows contribute to `tcpWindow` records.
+
+Inspect the final `summary` and `end` lines for evidence, recovery times and unavailable sources. An interrupted report may lack these lines. Retain or remove reports according to available disk space. See [MAP.md](MAP.md) for diagnostic boundaries.
 
 ### Build
 
