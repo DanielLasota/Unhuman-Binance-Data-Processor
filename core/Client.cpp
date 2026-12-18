@@ -3,6 +3,7 @@
 #include "utils/TimeUtils.hpp"
 #include <simdjson.h>
 #include <chrono>
+#include <format>
 #include <iostream>
 
 
@@ -28,6 +29,17 @@ void Client::run() {
             << " Starting\n";
 
             ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS);
+            ws->onClose = [this](int code, std::string_view reason) {
+                std::cout << std::format(
+                    "{} {} {} cid={} Closed code={} reason={}\n",
+                    getUtcIsoTs(),
+                    toString(ap.market),
+                    toString(ap.streamType),
+                    static_cast<int>(cid),
+                    code ? std::to_string(code) : "none",
+                    jsonQuote(reason)
+                );
+            };
             while (!stop.stop_requested()) {
                 poll();
                 open.store(ws->isOpen(), std::memory_order_release);
@@ -55,7 +67,7 @@ void Client::close() {
     thread.request_stop();
     if (thread.joinable())
         thread.join();
-    if (ws) {
+    if (ws && !ws->isClosed()) {
         std::cout
         << getUtcIsoTs()
         << ' ' << toString(ap.market)

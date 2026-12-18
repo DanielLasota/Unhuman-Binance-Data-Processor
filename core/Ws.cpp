@@ -299,6 +299,23 @@ void Ws::close() {
     flushOutput();
 }
 
+void Ws::handleClose(std::string_view payload) {
+    if (payload.size() == 1)
+        throw std::runtime_error("Invalid WebSocket close payload");
+    int code = 0;
+    if (!payload.empty()) {
+        code = static_cast<unsigned char>(payload[0]) * 256 + static_cast<unsigned char>(payload[1]);
+        if (code < 1000 || code >= 5000 || code == 1004 || code == 1005 || code == 1006 || code == 1015 ||
+            (code >= 1016 && code < 3000))
+            throw std::runtime_error("Invalid WebSocket close code/reason");
+    }
+    if (onClose)
+        onClose(code, payload.empty() ? payload : payload.substr(2));
+    sendFrame(8, payload);
+    state = State::Closing;
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+}
+
 void Ws::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
     std::size_t offset = 0;
     while (input.size() - offset >= 2) {
@@ -330,17 +347,7 @@ void Ws::parseFrames(const MessageHandler &handler, std::uint64_t ts) {
             sendFrame(10, payload);
         else if (opcode == 10) {
         } else if (opcode == 8) {
-            if (length == 1)
-                throw std::runtime_error("Invalid WebSocket close payload");
-            if (length >= 2) {
-                auto code = static_cast<unsigned char>(payload[0]) * 256 + static_cast<unsigned char>(payload[1]);
-                if (code < 1000 || code >= 5000 || code == 1004 || code == 1005 || code == 1006 || code == 1015 ||
-                    (code >= 1016 && code < 3000))
-                    throw std::runtime_error("Invalid WebSocket close code/reason");
-            }
-            sendFrame(8, payload);
-            state = State::Closing;
-            deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            handleClose(payload);
             break;
         } else if (opcode == 0 || opcode == 1 || opcode == 2) {
             if ((opcode == 0 && fragmentedOpcode == 0) || (opcode != 0 && fragmentedOpcode != 0))
