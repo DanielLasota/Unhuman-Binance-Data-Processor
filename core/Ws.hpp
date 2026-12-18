@@ -45,6 +45,7 @@ class Ws {
             Closed
         };
         void sendFrame(std::uint8_t opcode, std::string_view payload);
+        [[gnu::noinline]] void handleClose(std::string_view payload);
         bool flushOutput();
         void parseFrames(const MessageHandler &handler, std::uint64_t ts);
         CURL *handle = nullptr;
@@ -62,4 +63,7 @@ class Ws {
         std::string request;
         std::string expectedAccept;
         std::chrono::steady_clock::time_point deadline;
+
+    public:
+        std::function<void(int, std::string_view)> onClose;
 };
