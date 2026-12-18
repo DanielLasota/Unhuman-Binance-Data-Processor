@@ -31,13 +31,13 @@
   "time": {
     "fileDurationSeconds": 60,
     "snapshotIntervalSeconds": 300,
-    "wsLifetimeSeconds": 36000
+    "wsLifetimeSeconds": 1200
   },
   "saveTarget": "backblaze",
   "sCfg": {
     "savePath": "../dump/",
     "showLogo": true,
-    "snapshots": true,
+    "snapshots": false,
     "srbCapacityBytes": 16777216,
     "connTimeOutS": 15,
     "uploadRetryIntervalS": 5,
