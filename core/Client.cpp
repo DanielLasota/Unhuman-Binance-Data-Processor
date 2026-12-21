@@ -23,7 +23,7 @@ void Client::run() {
             ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS);
             ws->onOpen = [this](std::string_view ip) {
                 std::cout << std::format(
-                    "Starting {} {} {} | cid={} | ip={}\n",
+                    "{} Starting | {:<15} {:<23} | cid={} | ip={}\n",
                     getUtcIsoTs(),
                     toString(ap.market),
                     toString(ap.streamType),
@@ -31,9 +31,9 @@ void Client::run() {
                     ip
                 );
             };
-            ws->onClose = [this](int code, std::string_view reason) {
+            ws->onClose = [this](const int code, const std::string_view reason) {
                 std::cout << std::format(
-                    "{} {} {} cid={} Closed code={} reason={}\n",
+                    "{} Closed   | {:<15} {:<23} | cid={} | code={} | reason={}\n",
                     getUtcIsoTs(),
                     toString(ap.market),
                     toString(ap.streamType),
@@ -55,7 +55,7 @@ void Client::run() {
 
 bool Client::poll() {
     const bool progress = ws->poll([&](const std::string_view msg, const std::uint64_t ns) {
-        if (!putNowait(msg, ns))
+        if (!putNowait(msg, ns)) //make non throwable
             throw BufferOverrun("Ingress byte ring exhausted; stream stopped with explicit gap");
     });
 
@@ -69,15 +69,17 @@ void Client::close() {
     thread.request_stop();
     if (thread.joinable())
         thread.join();
-    if (ws && !ws->isClosed()) {
-        std::cout
-        << getUtcIsoTs()
-        << ' ' << toString(ap.market)
-        << ' ' << toString(ap.streamType)
-        << " cid=" << cid
-        << " Closing\n";
+    const bool localClose = ws && ws->isOpen();
+    if (ws && !ws->isClosed())
         ws->close();
-    }
     ws.reset();
+    if (localClose)
+        std::cout << std::format(
+            "{} Closed   | {:<15} {:<23} | cid={:d} | local\n",
+            getUtcIsoTs(),
+            toString(ap.market),
+            toString(ap.streamType),
+            cid
+        );
     failure.rethrow();
 }
