@@ -1,6 +1,7 @@
 #include "core/StreamSrv.hpp"
 #include "utils/Runtime.hpp"
 #include "utils/TimeUtils.hpp"
+#include <format>
 #include <iostream>
 #include <thread>
 #include <utility>
@@ -66,7 +67,7 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
         }
     };
 
-    const auto apStr = std::string(toString(ap.market)) + " " + std::string(toString(ap.streamType));
+    const auto apStr = std::format("{:<15} {:<23}", toString(ap.market), toString(ap.streamType));
 
     try {
         bool cid = false;
@@ -92,11 +93,11 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
                     cid = oldC->cid;
                     overlap.unlock();
                     deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-                    std::cout << getUtcIsoTs() << ' ' << apStr << " websockets switched successfully\n";
+                    std::cout << std::format("{} Switched | {} | cid={:d}\n", getUtcIsoTs(), apStr, cid);
                 }
 
                 if (!newC && oldC->isOpen() && std::chrono::steady_clock::now() >= deadline && overlap.try_lock()) {
-                    std::cout << getUtcIsoTs() << ' ' << apStr << " started changing ws\n";
+                    std::cout << std::format("{} Changing | {} | cid={:d}\n", getUtcIsoTs(), apStr, !oldC->cid);
                     newC = std::make_unique<Client>(
                         ap,
                         !oldC->cid,
