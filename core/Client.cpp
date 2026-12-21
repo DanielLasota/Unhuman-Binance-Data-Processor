@@ -20,15 +20,17 @@ void Client::run() {
         try {
             pinThread(sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]);
 
-            std::cout
-            << getUtcIsoTs()
-            << ' ' << toString(ap.market)
-            << ' ' << toString(ap.streamType)
-            << " cid=" << cid
-            << " Core=" << sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]
-            << " Starting\n";
-
             ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS);
+            ws->onOpen = [this](std::string_view ip) {
+                std::cout << std::format(
+                    "Starting {} {} {} | cid={} | ip={}\n",
+                    getUtcIsoTs(),
+                    toString(ap.market),
+                    toString(ap.streamType),
+                    static_cast<int>(cid),
+                    ip
+                );
+            };
             ws->onClose = [this](int code, std::string_view reason) {
                 std::cout << std::format(
                     "{} {} {} cid={} Closed code={} reason={}\n",

@@ -65,5 +65,6 @@ class Ws {
         std::chrono::steady_clock::time_point deadline;
 
     public:
+        std::function<void(std::string_view)> onOpen;
         std::function<void(int, std::string_view)> onClose;
 };
