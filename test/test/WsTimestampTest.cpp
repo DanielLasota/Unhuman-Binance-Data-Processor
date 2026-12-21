@@ -124,12 +124,15 @@ int main() {
         "Cannot listen on loopback"
     );
     Ws client(std::string("wss://127.0.0.1:") + BIO_get_accept_port(listener.get()), wsCert, 10);
+    std::string peerIp;
+    client.onOpen = [&](std::string_view ip) { peerIp = ip; };
     std::jthread handshake(upgrade, server.get(), listener.get());
     while (!client.isOpen())
         client.poll([](std::string_view, std::uint64_t) {
             require(false, "Unexpected message during upgrade");
         });
     handshake.join();
+    require(peerIp == "127.0.0.1", "Incorrect WebSocket peer IP");
 
 #ifdef __linux__
     WsTimestampTest::checkTls(client);

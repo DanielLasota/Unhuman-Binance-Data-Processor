@@ -259,6 +259,10 @@ bool Ws::poll(const MessageHandler &handler) {
             validateUpgrade(std::string_view(input).substr(0, end + 4), expectedAccept);
             input.erase(0, end + 4);
             state = State::Open;
+            if (onOpen) {
+                char *ip = nullptr;
+                onOpen(curl_easy_getinfo(handle, CURLINFO_PRIMARY_IP, &ip) == CURLE_OK && ip && *ip ? ip : "unknown");
+            }
         }
         parseFrames(handler, ts);
         if (state == State::Closing)
