@@ -72,7 +72,8 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         return text;
     };
     auto host = part(CURLUPART_HOST);
-    if (url.starts_with("ws://") && host != "127.0.0.1" && host != "localhost" && host != "[::1]")
+    const bool loopback = host == "127.0.0.1" || host == "localhost" || host == "[::1]";
+    if (url.starts_with("ws://") && !loopback)
         throw std::invalid_argument("Plaintext WebSocket is limited to loopback fixtures");
     auto port = part(CURLUPART_PORT);
     auto path = part(CURLUPART_PATH);
@@ -122,12 +123,13 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         throw std::runtime_error("Cannot configure WebSocket receive buffer");
     }
 #elif defined(__linux__)
+    receiveTimestamp.loopback = loopback;
     if (curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, configureWsTls) != CURLE_OK ||
         curl_easy_setopt(handle, CURLOPT_SOCKOPTDATA, &receiveTimestamp) != CURLE_OK ||
         curl_easy_setopt(handle, CURLOPT_SOCKOPTFUNCTION, enableWsTimestamp) != CURLE_OK) {
         curl_multi_cleanup(multi);
         curl_easy_cleanup(handle);
-        throw WsTimestampError("Cannot configure WebSocket SO_TIMESTAMPNS_NEW or TLS read-ahead");
+        throw WsTimestampError("Cannot configure WebSocket SO_TIMESTAMPING_NEW or TLS read-ahead");
     }
 #endif
     if (curl_multi_add_handle(multi, handle) != CURLM_OK) {
@@ -174,11 +176,14 @@ void Ws::validateUpgrade(std::string_view response, std::string_view expectedAcc
 void Ws::checkTimestamp() const {
     if (receiveTimestamp.setupError)
         throw WsTimestampError(
-            "Cannot enable WebSocket SO_TIMESTAMPNS_NEW: " +
+            "Cannot enable WebSocket SO_TIMESTAMPING_NEW: " +
             std::generic_category().message(receiveTimestamp.setupError)
         );
     if (receiveTimestamp.missing)
-        throw WsTimestampError("Missing or invalid WebSocket SO_TIMESTAMPNS_NEW timestamp");
+        throw WsTimestampError(
+            receiveTimestamp.loopback ? "Missing or invalid loopback RX timestamp"
+                                      : "Missing or invalid NIC RX timestamp. Check hardware RX timestamping on ENA"
+        );
 }
 #endif
 
@@ -243,7 +248,7 @@ bool Ws::poll(const MessageHandler &handler) {
 #ifdef __linux__
         const auto ts = receiveTimestamp.ns;
         if (!ts)
-            throw WsTimestampError("No kernel timestamp for WebSocket data");
+            throw WsTimestampError("No RX timestamp for WebSocket data");
 #else
         const auto ts = epochNs();
 #endif
