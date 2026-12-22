@@ -202,7 +202,35 @@ put time. A rejected put fails the run, so every valid run has zero failed attem
 
 ## Configuration
 
-WebSocket receive timestamps (`_E`) need no configuration. Linux requires kernel support for `SO_TIMESTAMPNS_NEW` and uses the kernel's nanosecond timestamp from the last TCP read beneath TLS. The sink stops with an error if it cannot enable timestamping or a nonempty read lacks a valid timestamp. Windows keeps the application timestamp taken immediately after the read. Linux disables TLS read-ahead, but TCP coalescing and messages completed together can still result in shared timestamps. QFeeder rounds to microseconds for Spot and milliseconds for Futures. Exchange timestamps (`E`) and REST snapshot timing are unchanged.
+Linux WebSockets use the hardware RX timestamp from the last nonempty TCP read beneath TLS for `_E`.
+The target is [AWS ENA with Amazon Time Sync](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/set-time.html).
+The sink treats [`SO_TIMESTAMPING_NEW` slot 2](https://docs.kernel.org/networking/timestamping.html) as Unix time in
+nanoseconds. Other NICs may use a different clock. Missing or invalid hardware timestamps stop the sink before publication.
+Only loopback fixtures use software RX timestamps. Windows keeps its application timestamp immediately after the read.
+
+Before starting on EC2, check [ENA timestamping](https://github.com/amzn/amzn-drivers/blob/master/kernel/linux/ena/README.rst#hardware-packet-timestamping)
+on the receiving interface. Substitute the actual interface name. Look for `hardware-receive` in the capabilities
+and `RX configuration: 1` in the active state.
+
+```bash
+nic=enp39s0
+ethtool -T "$nic"
+cat "/sys/class/net/$nic/device/hw_packet_timestamping_state"
+```
+
+If RX is disabled, enable the all-packets filter with [hwstamp_ctl](https://www.linuxptp.org/documentation/hwstamp_ctl/)
+from linuxptp. This can briefly interrupt networking, including SSH.
+
+```bash
+sudo hwstamp_ctl -i "$nic" -r 1
+cat "/sys/class/net/$nic/device/hw_packet_timestamping_state"
+```
+
+Verify the clock and received timestamps on the target before collecting data.
+The application does not reconfigure the interface or adjust the NIC clock.
+Linux disables TLS read-ahead. TCP coalescing and messages completed together can still result in shared timestamps.
+QFeeder rounds to microseconds for Spot and milliseconds for Futures. Exchange timestamps (`E`) and REST snapshot timing
+are unchanged.
 
 Pass the JSON configuration path as the single required argument on Windows and Linux. Relative paths resolve against the working directory; quote paths containing spaces. Missing or extra arguments print usage and return exit code 1. The shared CLion Release configuration runs from `bin/` with `winCfg.json` as its program argument. Edit [bin/winCfg.json](bin/winCfg.json) to change settings without rebuilding. The output path also resolves against the working directory.
 
