@@ -68,6 +68,16 @@ void checkRead(Ws &client, std::string_view expected, std::uint64_t beforeSend, 
 #ifdef __linux__
 class WsTimestampTest {
     public:
+        static void checkNicTimestamp() {
+            scm_timestamping64 timestamps{};
+            timestamps.ts[0] = {1800000001, 123};
+            require(!wsTimestampNs(&timestamps, false), "Accepted software time without NIC time");
+            timestamps.ts[2] = {1800000000, 999999999};
+            require(wsTimestampNs(&timestamps, false) == 1800000000999999999ULL, "Wrong NIC time");
+            timestamps.ts[2].tv_nsec = 1000000000;
+            require(!wsTimestampNs(&timestamps, false), "Accepted invalid NIC time");
+        }
+
         static void checkTls(Ws &client) {
             curl_tlssessioninfo *session = nullptr;
             require(
@@ -85,22 +95,25 @@ class WsTimestampTest {
                     socket != CURL_SOCKET_BAD,
                 "Missing client socket"
             );
-            int enabled = 0;
-            socklen_t length = sizeof(enabled);
+            int flags = 0;
+            socklen_t length = sizeof(flags);
             require(
-                getsockopt(socket, SOL_SOCKET, SO_TIMESTAMPNS_NEW, &enabled, &length) == 0 && enabled,
-                "SO_TIMESTAMPNS_NEW is disabled"
+                getsockopt(socket, SOL_SOCKET, SO_TIMESTAMPING_NEW, &flags, &length) == 0 &&
+                    flags == (SOF_TIMESTAMPING_RX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE),
+                "Wrong loopback timestamp flags"
             );
-            enabled = 0;
+            client.receiveTimestamp.loopback = false;
             require(
-                setsockopt(socket, SOL_SOCKET, SO_TIMESTAMPNS_NEW, &enabled, sizeof(enabled)) == 0,
-                "Cannot disable timestamping"
+                enableWsTimestamp(&client.receiveTimestamp, socket, CURLSOCKTYPE_IPCXN) == CURL_SOCKOPT_OK &&
+                    getsockopt(socket, SOL_SOCKET, SO_TIMESTAMPING_NEW, &flags, &length) == 0 &&
+                    flags == (SOF_TIMESTAMPING_RX_HARDWARE | SOF_TIMESTAMPING_RAW_HARDWARE),
+                "Wrong NIC timestamp flags"
             );
             writeTls(server, "\x81\x03xyz");
             try {
                 for (;;) {
                     client.poll([](std::string_view, std::uint64_t) {
-                        require(false, "Published a message without a kernel timestamp");
+                        require(false, "Published a message without a NIC timestamp");
                     });
                 }
             } catch (const WsTimestampError &) {
@@ -135,6 +148,7 @@ int main() {
     require(peerIp == "127.0.0.1", "Incorrect WebSocket peer IP");
 
 #ifdef __linux__
+    WsTimestampTest::checkNicTimestamp();
     WsTimestampTest::checkTls(client);
 #endif
     auto delayedRead = [&](std::string_view frames, std::string_view expected) {
