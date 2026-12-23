@@ -246,6 +246,20 @@ Configuration keeps the Python field names, converted to camelCase:
 
 The JSON settings section is named `sCfg` (case-sensitive); its C++ counterpart is `cfg.sCfg`. The former JSON key `runtime` is no longer read. Memory capacity, timeouts and CPU assignments are required; other omitted settings retain their defaults.
 
+Each WebSocket stream has an optional IP in `sCfg`.
+
+| Market | Trade | Depth |
+| --- | --- | --- |
+| Spot | `spotTradeIp` | `spotDepthIp` |
+| USD-M | `usdMFuturesTradeIp` | `usdMFuturesDepthIp` |
+| COIN-M | `coinMFuturesTradeIp` | `coinMFuturesDepthIp` |
+
+Leave a field empty or omit it for normal DNS and proxy settings. Enter a single IPv4 or IPv6 address without
+brackets or a port for a direct connection that bypasses environment proxies. Restart the sink after editing.
+Each stream keeps its selected IP across reconnects and rotations, with no DNS fallback. The Binance
+hostname remains in TLS and the HTTP Host header. Check `ip=` in the startup log for the connected peer.
+REST snapshots and storage uploads keep their normal routing.
+
 ```cpp
 #include "enums/DataSinkCfg.hpp"
 
