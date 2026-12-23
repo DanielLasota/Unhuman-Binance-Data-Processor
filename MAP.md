@@ -133,6 +133,12 @@ Priority is investigation value, not measured bottleneck rank.
 
 Config path / `savePath` resolve from cwd; `sourcePath` is absolute display metadata. Relative `blobConnParamsEnv` resolves from JSON directory. BlobConnParams owns credential parsing: explicit JSON endpoint/bucket > file > environment filling absent fields (not present-but-empty values). URLFactory owns raw `@trade` / `@depth@100ms` URLs and uppercases only a local REST pair copy.
 
+The six optional [WebSocket IP fields](README.md#configuration) in `sCfg` accept one IPv4 or IPv6 address per stream.
+Empty or omitted fields preserve normal resolution. [Client.cpp](core/Client.cpp) indexes `cliIps` and `cliCpus`
+with the same `apSrbIdx` for both CIDs. The order is Spot, USD-M and COIN-M trades, then depth in the same market order.
+[Ws.cpp](core/Ws.cpp) owns the `CURLOPT_RESOLVE` list until handle cleanup and bypasses
+environment proxies for pinned connections. TLS and HTTP retain the URL hostname. REST and uploads are unaffected.
+
 [Dependencies.cmake](cmake/Dependencies.cmake) hash-pins curl 8.23.0, zlib 1.3.2, simdjson 5.0.5 (FetchContent/build artifacts). curl WebSockets are disabled; custom framing uses `CONNECT_ONLY` TCP/TLS. TLS: Schannel/Windows, OpenSSL/Linux; crypto: BCrypt/Windows, OpenSSL/Linux. `configureHttp` enables peer/host verification and TCP_NODELAY. `httpRequest` blocks in curl, caps response body at 32 MiB, supports optional stop callback and rejects non-2xx. No application deployment orchestration.
 
 ## Build and verification
