@@ -1,4 +1,6 @@
+#include "core/SRB.hpp"
 #include "core/Ws.hpp"
+#include "enums/sCfg.hpp"
 #include "utils/Runtime.hpp"
 #include <openssl/ssl.h>
 #include <array>
@@ -65,9 +67,33 @@ void checkRead(Ws &client, std::string_view expected, std::uint64_t beforeSend, 
 }
 }
 
-#ifdef __linux__
 class WsTimestampTest {
     public:
+        static void checkResolve() {
+            sCfg cfg;
+            Ws automatic(
+                "wss://stream.binance.com:443/",
+                "",
+                10,
+                cfg.cliIps[apSrbIdx(Market::Spot, StreamType::TradeStream)]
+            );
+            require(!automatic.resolve, "Empty IP should keep normal resolution");
+            cfg.cliIps = {"192.0.2.1", "192.0.2.2", "2001:db8::3", "192.0.2.4", "192.0.2.5", "2001:db8::6"};
+            const auto check = [&](Market market, StreamType stream, std::string host, std::string expectedIp) {
+                const auto authority = market == Market::Spot ? host + ":443" : host;
+                Ws ws("wss://" + authority + "/", "", 10, cfg.cliIps[apSrbIdx(market, stream)]);
+                require(ws.resolve && ws.resolve->data == host + ":443:" + expectedIp, "Wrong stream IP");
+                require(ws.request.contains("\r\nHost: " + authority + "\r\n"), "Wrong WebSocket Host header");
+            };
+            check(Market::Spot, StreamType::TradeStream, "stream.binance.com", "192.0.2.1");
+            check(Market::Spot, StreamType::DifferenceDepthStream, "stream.binance.com", "192.0.2.4");
+            check(Market::UsdMFutures, StreamType::TradeStream, "fstream.binance.com", "192.0.2.2");
+            check(Market::UsdMFutures, StreamType::DifferenceDepthStream, "fstream.binance.com", "192.0.2.5");
+            check(Market::CoinMFutures, StreamType::TradeStream, "dstream.binance.com", "2001:db8::3");
+            check(Market::CoinMFutures, StreamType::DifferenceDepthStream, "dstream.binance.com", "2001:db8::6");
+        }
+
+#ifdef __linux__
         static void checkNicTimestamp() {
             scm_timestamping64 timestamps{};
             timestamps.ts[0] = {1800000001, 123};
@@ -119,11 +145,12 @@ class WsTimestampTest {
             } catch (const WsTimestampError &) {
             }
         }
-};
 #endif
+};
 
 int main() {
     initializeNetwork();
+    WsTimestampTest::checkResolve();
     std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
     require(
         context && SSL_CTX_use_certificate_file(context.get(), wsCert, SSL_FILETYPE_PEM) == 1,

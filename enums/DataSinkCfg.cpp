@@ -9,7 +9,23 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#endif
 
+
+namespace {
+constexpr std::array cliIpKeys{
+    "spotTradeIp",
+    "usdMFuturesTradeIp",
+    "coinMFuturesTradeIp",
+    "spotDepthIp",
+    "usdMFuturesDepthIp",
+    "coinMFuturesDepthIp"
+};
+}
 
 std::string DataSinkCfg::prettyPrint() const {
     std::ostringstream output;
@@ -52,12 +68,22 @@ std::string DataSinkCfg::prettyPrint() const {
            << "        ingressCpus=[";
     for (std::size_t i = 0; i < sCfg.cliCpus.size(); ++i)
         output << (i ? ", " : "") << sCfg.cliCpus[i];
-    output << "],\n"
-           << "        caFile=" << jsonQuote(sCfg.caFile) << "\n    )\n)";
+    output << "],\n";
+    for (std::size_t i = 0; i < cliIpKeys.size(); ++i)
+        output << "        " << cliIpKeys[i] << "=" << jsonQuote(sCfg.cliIps[i]) << ",\n";
+    output << "        caFile=" << jsonQuote(sCfg.caFile) << "\n    )\n)";
     return output.str();
 }
 
 void DataSinkCfg::validate() {
+    for (std::size_t i = 0; i < cliIpKeys.size(); ++i) {
+        const auto &ip = sCfg.cliIps[i];
+        in6_addr address{};
+        if (!ip.empty() &&
+            (ip.contains('\0') ||
+             (inet_pton(AF_INET, ip.c_str(), &address) != 1 && inet_pton(AF_INET6, ip.c_str(), &address) != 1)))
+            throw std::invalid_argument(std::string("Invalid sCfg.") + cliIpKeys[i]);
+    }
     const auto markets = instruments.getMarkets();
     if (markets.empty())
         throw std::invalid_argument("Configure at least one instrument");
@@ -199,6 +225,8 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     readBool(sCfg, "showLogo", r.showLogo);
     readInt(sCfg, "srbCapacityBytes", r.srbCapacityBytes);
     readInt(sCfg, "connTimeOutS", r.connTimeOutS);
+    for (std::size_t i = 0; i < cliIpKeys.size(); ++i)
+        readString(sCfg, cliIpKeys[i], r.cliIps[i]);
     readInt(sCfg, "uploadRetryIntervalS", r.uploadRetryIntervalS);
     readInt(sCfg, "emergencyRetryIntervalS", r.emergencyRetryIntervalS);
     readInt(sCfg, "downstreamCpu", r.downstreamCpu);

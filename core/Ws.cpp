@@ -49,7 +49,7 @@ bool containsToken(std::string_view value, std::string_view expected) {
 }
 }
 
-Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds):
+Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds, const std::string &ip):
     deadline(std::chrono::steady_clock::now() + std::chrono::seconds(connectTimeoutSeconds)) {
     initializeNetwork();
     std::string transportUrl = url;
@@ -73,9 +73,15 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
     };
     auto host = part(CURLUPART_HOST);
     const bool loopback = host == "127.0.0.1" || host == "localhost" || host == "[::1]";
-    if (url.starts_with("ws://") && !loopback)
+    if (url.starts_with("ws://") && (!loopback || !ip.empty()))
         throw std::invalid_argument("Plaintext WebSocket is limited to loopback fixtures");
     auto port = part(CURLUPART_PORT);
+    if (!ip.empty()) {
+        const auto rule = host + ':' + (port.empty() ? "443" : port) + ':' + ip;
+        resolve.reset(curl_slist_append(nullptr, rule.c_str()));
+        if (!resolve)
+            throw std::bad_alloc();
+    }
     auto path = part(CURLUPART_PATH);
     auto query = part(CURLUPART_QUERY);
     if (!query.empty())
@@ -100,6 +106,13 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         throw std::bad_alloc();
     }
     configureHttp(handle, transportUrl, caFile, connectTimeoutSeconds);
+    if (resolve &&
+        (curl_easy_setopt(handle, CURLOPT_RESOLVE, resolve.get()) != CURLE_OK ||
+         curl_easy_setopt(handle, CURLOPT_PROXY, "") != CURLE_OK)) {
+        curl_multi_cleanup(multi);
+        curl_easy_cleanup(handle);
+        throw std::runtime_error("Cannot configure WebSocket IP");
+    }
     curl_easy_setopt(handle, CURLOPT_CONNECT_ONLY, 1L);
 #ifdef _WIN32
     if (curl_easy_setopt(

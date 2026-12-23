@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,7 +21,7 @@ class WsTimestampError : public std::runtime_error {
 class Ws {
     public:
         using MessageHandler = std::function<void(std::string_view, std::uint64_t)>;
-        Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds);
+        Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds, const std::string &ip = {});
         ~Ws();
         Ws(const Ws &) = delete;
         Ws &operator=(const Ws &) = delete;
@@ -50,6 +51,7 @@ class Ws {
         void parseFrames(const MessageHandler &handler, std::uint64_t ts);
         CURL *handle = nullptr;
         CURLM *multi = nullptr;
+        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> resolve{nullptr, curl_slist_free_all};
 #ifdef __linux__
         WsTimestamp receiveTimestamp{};
         void checkTimestamp() const;

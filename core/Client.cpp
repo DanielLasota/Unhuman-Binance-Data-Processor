@@ -18,9 +18,9 @@ Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const ::sCfg &sC
 void Client::run() {
     thread = std::jthread([this](std::stop_token stop) {
         try {
-            pinThread(sCfg.cliCpus[apSrbIdx(ap.market, ap.streamType)]);
-
-            ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS);
+            const auto idx = apSrbIdx(ap.market, ap.streamType);
+            pinThread(sCfg.cliCpus[idx]);
+            ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS, sCfg.cliIps[idx]);
             ws->onOpen = [this](std::string_view ip) {
                 std::cout << std::format(
                     "{} Starting | {:<15} {:<23} | cid={} | ip={}\n",
