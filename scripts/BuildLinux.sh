@@ -1,4 +1,4 @@
-set -euo pipefail
+set -eo pipefail
 
 if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
     printf '%s\n' 'BuildLinux.sh requires Linux x86_64 and the Linux Intel oneAPI compiler.' >&2
@@ -13,6 +13,12 @@ esac
 
 projectDir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 buildDir="$projectDir/build/linux-$profile"
+
+if ! command -v icpx >/dev/null && [[ -f /opt/intel/oneapi/compiler/2025.3/env/vars.sh ]]; then
+    source /opt/intel/oneapi/compiler/2025.3/env/vars.sh
+fi
+set -u
+export PATH="$HOME/.local/share/ubdp-build-tools/bin:$PATH"
 
 for tool in cmake ctest ninja icx icpx; do
     if ! command -v "$tool" >/dev/null; then
