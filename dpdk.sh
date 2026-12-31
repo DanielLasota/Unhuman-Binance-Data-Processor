@@ -1,0 +1,468 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+project=$(cd -- "$(dirname -- "$0")" && pwd)
+state=/run/unhuman-dpdk
+huge=/dev/hugepages/unhuman
+timer=unhuman-dpdk-rollback
+unsafeFile=/sys/module/vfio/parameters/enable_unsafe_noiommu_mode
+lab="$project/build/dpdk"
+cfg=${2:-"${HOME:-/root}/.config/ubdp/LinuxDpdk.json"}
+
+fail() {
+    echo "$*" >&2
+    exit 1
+}
+
+requireRoot() {
+    [[ $EUID == 0 ]] || fail "Run this operation via sudo"
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    umask 077
+    exec 9>/run/unhuman-dpdk.lock
+    flock -w 10 9 || fail "Another operation is in progress"
+}
+
+deviceFor() {
+    local path="/sys/bus/pci/devices/$1/net/*"
+    local -a devices
+    mapfile -t devices < <(compgen -G "$path")
+    [[ ${#devices[@]} == 1 ]] || return 1
+    basename "${devices[0]}"
+}
+
+checkPci() {
+    [[ $1 =~ ^[a-f0-9]{4}:[a-f0-9]{2}:[01][a-f0-9]\.[0-7]$ ]] || fail "Invalid PCI BDF"
+    [[ $(cat "/sys/bus/pci/devices/$1/vendor") == 0x1d0f ]] || fail "Not an AWS device"
+    [[ $(cat "/sys/bus/pci/devices/$1/device") =~ ^0xec2[01]$ ]] || fail "Not ENA"
+}
+
+driverFor() {
+    local driver
+    driver=$(readlink -e "/sys/bus/pci/devices/$1/driver") || return 1
+    basename "$driver"
+}
+
+identity() {
+    local name=$1 bdf mac addr
+    bdf=$(basename "$(readlink -f "/sys/class/net/$name/device")")
+    checkPci "$bdf"
+    [[ $(driverFor "$bdf") == ena ]] || fail "Expected kernel ena for $name"
+    mac=$(cat "/sys/class/net/$name/address")
+    addr=$(ip -j -4 addr show dev "$name" | jq -er '.[0].addr_info | select(length==1) | .[0]')
+    jq -n --arg pci "$bdf" --arg mac "$mac" --argjson addr "$addr" \
+        '{pci:$pci,mac:$mac,address:$addr.local,prefix:$addr.prefixlen}'
+}
+
+discover() {
+    local primary secondary route private public path
+    route=$(ip -j -4 route get 1.1.1.1)
+    primary=$(jq -er '.[0].dev' <<<"$route")
+    local -a names=()
+    for path in /sys/class/net/*; do
+        [[ -e "$path/device/driver" && $(basename "$path") != "$primary" ]] || continue
+        if [[ $(basename "$(readlink "$path/device/driver")") == ena ]]; then
+            names+=("$(basename "$path")")
+        fi
+    done
+    [[ ${#names[@]} == 1 ]] || fail "Require exactly one secondary ENA"
+    secondary=${names[0]}
+    public=$(identity "$primary")
+    private=$(identity "$secondary")
+    local gateway
+    gateway=$(ip -j -4 route show default dev "$secondary" | jq -er 'select(length==1) | .[0].gateway')
+    jq -n --argjson primary "$public" --argjson secondary "$private" --arg gateway "$gateway" \
+        '{dpdk_nic:($secondary + {gateway:$gateway}),non_dpdk_nic:($primary | del(.prefix))}'
+}
+
+cpuMap() {
+    LC_ALL=C lscpu -b -p=CPU,CORE,SOCKET |
+        awk -F, '!/^#/ { if (!seen[$2,$3]++) print $1; else siblings[++n]=$1 }
+            END { for(i=1;i<=n;i++) print siblings[i] }' |
+        jq -es 'if length >= 6 then
+            {downstreamCpu:.[5], dpdkCpu:.[4], ingressCpus:[.[0],.[2],.[0],.[1],.[3],.[0]]}
+        elif length >= 4 then
+            {downstreamCpu:.[0], dpdkCpu:.[1], ingressCpus:[.[2],.[2],.[2],.[3],.[3],.[3]]}
+        else error("At least four online CPUs are required") end'
+}
+
+initConfig() {
+    local source=${1:-"$project/bin/LinuxCfg.json"} actual cpus output
+    umask 077
+    actual=$(discover)
+    if [[ -e $cfg ]]; then
+        jq -e --argjson actual "$actual" '.dpdk_nic==$actual.dpdk_nic and .non_dpdk_nic==$actual.non_dpdk_nic' \
+            "$cfg" >/dev/null || fail "Existing file has different NICs. Choose a new config path"
+        echo "Existing configuration preserved in $cfg"
+        return
+    fi
+    cpus=$(cpuMap)
+    mkdir -p "$(dirname "$cfg")"
+    if [[ -n ${1:-} ]]; then
+        [[ $(realpath "$(dirname "$source")") == "$(realpath "$(dirname "$cfg")")" ]] ||
+            fail "Keep migrated settings next to the original for relative credentials"
+    fi
+    output=$(jq -e --argjson actual "$actual" --argjson cpus "$cpus" '
+        . + $actual | .sCfg += $cpus | .sCfg.immediateAck = (.sCfg.immediateAck // false) |
+        del(.sCfg.srbCapacityBytes)' "$source")
+    (set -o noclobber; printf '%s\n' "$output" > "$cfg")
+    echo "Created $cfg (SRB 1 MiB per CID). Verify placement against lscpu -e"
+    echo "$cpus"
+}
+
+checkSessions() {
+    local sockets sshPeer sshLocal
+    sockets=$(ss -Htn state established)
+    [[ "$sockets" != *"$address:"* && "$sockets" != *"%$data"* ]] || fail "TCP session on secondary ENI"
+    [[ -z $(ip -6 -o addr show dev "$data" scope global) ]] || fail "Unexpected global IPv6 on secondary ENI"
+    if [[ -n ${SSH_CONNECTION:-} ]]; then
+        read -r sshPeer _ sshLocal _ <<<"$SSH_CONNECTION"
+        [[ "$sshLocal" == "$primaryIp" && $(ip -j route get "$sshPeer" | jq -er '.[0].dev') == "$primary" ]] ||
+            fail "SSH is not on the primary"
+    fi
+}
+
+preflight() {
+    local actual token idx key mac
+    actual=$(discover)
+    jq -e --argjson actual "$actual" '.dpdk_nic==$actual.dpdk_nic and .non_dpdk_nic==$actual.non_dpdk_nic' \
+        "$cfg" >/dev/null || fail "JSON differs from the attached ENA pair"
+    bdf=$(jq -er '.dpdk_nic.pci' <<<"$actual")
+    kernelBdf=$(jq -er '.non_dpdk_nic.pci' <<<"$actual")
+    data=$(deviceFor "$bdf")
+    primary=$(deviceFor "$kernelBdf")
+    [[ "$bdf" != "$kernelBdf" && "$primary" != "$data" ]] || fail "Refusing primary ENA"
+    token=$(curl -fsS --noproxy '*' --max-time 3 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 30' \
+        http://169.254.169.254/latest/api/token)
+    for key in non_dpdk_nic dpdk_nic; do
+        mac=$(jq -er ".$key.mac" <<<"$actual")
+        idx=$(curl -fsS --noproxy '*' --max-time 3 -H "X-aws-ec2-metadata-token: $token" \
+            "http://169.254.169.254/latest/meta-data/network/interfaces/macs/$mac/device-number")
+        [[ "$key:$idx" == non_dpdk_nic:0 || "$key:$idx" == dpdk_nic:1 ]] || fail "Unexpected EC2 ENI device number"
+    done
+    address=$(jq -er '.dpdk_nic.address' <<<"$actual")
+    primaryIp=$(jq -er '.non_dpdk_nic.address' <<<"$actual")
+    checkSessions
+    local cpus cpu
+    cpus=$(jq -er '.sCfg | select((.ingressCpus|length)==6 and .dpdkCpu!=.downstreamCpu) |
+        [.dpdkCpu,.downstreamCpu,.ingressCpus[]] | unique[]' "$cfg") || fail "Invalid CPU mapping"
+    while read -r cpu; do
+        [[ "$cpu" =~ ^[0-9]+$ && -d /sys/devices/system/cpu/cpu$cpu &&
+            (! -f /sys/devices/system/cpu/cpu$cpu/online || $(cat "/sys/devices/system/cpu/cpu$cpu/online") == 1) ]] ||
+            fail "Offline CPU $cpu"
+    done <<<"$cpus"
+    restored "$data" "$address" "$primary" || fail "Secondary source route unavailable"
+    [[ $(cat "/sys/bus/pci/devices/$bdf/driver_override") == '(null)' ]] || fail "Existing PCI override"
+    systemctl is-active --quiet systemd-networkd || fail "Rollback requires Amazon Linux systemd-networkd"
+    [[ $(findmnt -n -o FSTYPE /dev/hugepages) == hugetlbfs && ! -e $huge ]] || fail "Check hugetlbfs"
+    [[ $(awk '/Hugepagesize:/{print $2}' /proc/meminfo) == 2048 ]] || fail "Require 2 MiB hugepages"
+    [[ $(ip -j -4 route get 169.254.169.254 | jq -er '.[0].dev') == "$primary" ]] ||
+        fail "IMDS must use the primary ENI"
+    echo "Verified primary $primary $kernelBdf and secondary $data $bdf"
+}
+
+restored() {
+    local name=$1 address=$2 primary=$3
+    ip -j -4 addr show dev "$name" | jq -e --arg ip "$address" 'any(.[0].addr_info[]?; .local==$ip)' >/dev/null &&
+        ip -j -4 route show default dev "$name" | jq -e --arg ip "$address" 'any(.[]; .prefsrc==$ip)' >/dev/null &&
+        [[ $(ip -4 -j route get 1.1.1.1 | jq -er '.[0].dev') == "$primary" ]] &&
+        [[ $(ip -4 -j route get 1.1.1.1 from "$address" | jq -er '.[0].dev') == "$name" ]]
+}
+
+rollback() {
+    if [[ ! -f $state/device ]]; then
+        echo "No active binding"
+        return
+    fi
+    local bdf kernelBdf originalPages mode address driver name module primary
+    read -r bdf kernelBdf originalPages mode address <"$state/device"
+    checkPci "$bdf"
+    checkPci "$kernelBdf"
+    [[ $bdf != "$kernelBdf" && $(driverFor "$kernelBdf") == ena ]] || fail "Unexpected kernel ENA"
+    primary=$(deviceFor "$kernelBdf")
+    if [[ $(systemctl show unhuman-dpdk.service -p LoadState --value) != not-found ]]; then
+        systemctl stop unhuman-dpdk.service
+    fi
+    if [[ "$mode" == temporary && -f "$unsafeFile" ]]; then
+        echo 0 > "$unsafeFile"
+    fi
+    local pci="/sys/bus/pci/devices/$bdf"
+    driver=$(driverFor "$bdf" || true)
+    if [[ $driver == vfio-pci ]]; then
+        echo "$bdf" > "$pci/driver/unbind"
+    fi
+    printf '\n' > "$pci/driver_override"
+    if [[ ! -L "$pci/driver" ]]; then
+        modprobe ena
+        echo "$bdf" > /sys/bus/pci/drivers_probe
+    fi
+    [[ $(driverFor "$bdf") == ena ]] || fail "Cannot restore kernel ENA"
+    udevadm settle --timeout=10
+    name=$(deviceFor "$bdf")
+    if [[ -d "$huge" ]]; then
+        find "$huge" -maxdepth 1 -type f -name 'unhuman*' -delete
+        rmdir "$huge"
+    fi
+    if [[ -f $state/pages && $(cat /proc/sys/vm/nr_hugepages) == "$(cat "$state/pages")" ]]; then
+        echo "$originalPages" > /proc/sys/vm/nr_hugepages
+    fi
+    for module in vfio_pci vfio_pci_core vfio_iommu_type1 vfio irqbypass; do
+        if [[ -e $state/new-$module && -d /sys/module/$module ]]; then
+            rmmod "$module" || echo "Still in use: $module"
+        fi
+    done
+    for _ in {1..30}; do
+        restored "$name" "$address" "$primary" && break
+        sleep 1
+    done
+    if ! restored "$name" "$address" "$primary"; then
+        [[ $(deviceFor "$bdf") == "$name" && $(driverFor "$bdf") == ena && "$name" != "$primary" &&
+            $(ip -4 -j route get 1.1.1.1 | jq -er '.[0].dev') == "$primary" &&
+            -z $(ip route show default dev "$name") && -z $(ip -4 -o addr show dev "$name") ]] ||
+            fail "Inspect the secondary ENA configuration and retry rollback"
+        echo "$bdf" > "$pci/driver/unbind"
+        udevadm settle --timeout=10 || true
+        sleep 2
+        echo "$bdf" > /sys/bus/pci/drivers_probe
+        udevadm settle --timeout=10
+        name=$(deviceFor "$bdf")
+        for _ in {1..30}; do
+            restored "$name" "$address" "$primary" && break
+            sleep 1
+        done
+        restored "$name" "$address" "$primary" || fail "DHCP is pending, inspect networkctl status $name"
+    fi
+    ip route get 1.1.1.1
+    ip -br address show dev "$name"
+    systemctl stop "$timer.timer" 2>/dev/null || true
+    find "$state" -maxdepth 1 -type f -delete
+    rmdir "$state"
+    echo "Rollback complete"
+}
+
+failedBind() {
+    local rc=$?
+    trap - EXIT
+    if ((rc)); then rollback; fi
+    exit "$rc"
+}
+
+bindNic() {
+    local mode=$1 uid=${SUDO_UID:?Use sudo from the application account}
+    [[ "$uid" != 0 ]] || fail "Run from a non-root application account"
+    if [[ -f $state/device ]]; then
+        local saved previous
+        read -r saved _ _ previous _ < "$state/device"
+        [[ "$mode" == safe && "$previous" == safe && "$saved" == "$(jq -er .dpdk_nic.pci "$cfg")" &&
+            $(driverFor "$saved") == vfio-pci && $(stat -c %u "$huge") == "$uid" ]] ||
+            fail "Existing state requires rollback"
+        echo "Already bound. Existing rollback deadline remains unchanged."
+        return
+    fi
+    [[ -n ${2:-} ]] || fail "Supply an explicit configuration path for binding"
+    [[ $(systemctl show unhuman-dpdk.service -p LoadState --value) == not-found ]] ||
+        fail "Existing service requires inspection"
+    preflight
+    local pci="/sys/bus/pci/devices/$bdf" group module originalPages pages
+    if [[ $mode == temporary ]]; then
+        [[ ! -L $pci/iommu_group && ! -d /sys/module/vfio ]] || fail "Trial requires unused VFIO and absent IOMMU"
+        echo "Temporary VFIO no-IOMMU: DMA is unisolated, kernel taint can persist until reboot"
+    else
+        [[ -L $pci/iommu_group ]] || fail "No IOMMU group, safe binding unavailable"
+        [[ $(find -L "$pci/iommu_group/devices" -mindepth 1 -maxdepth 1 | wc -l) == 1 ]] || fail "IOMMU group shared"
+        [[ ! -e $unsafeFile || $(cat "$unsafeFile") == N ]] || fail "Unsafe VFIO was already enabled"
+    fi
+    originalPages=$(cat /proc/sys/vm/nr_hugepages)
+    pages=$((originalPages + 128))
+    [[ $(awk '/MemAvailable:/{print $2}' /proc/meminfo) -gt 1048576 ]] || fail "Insufficient free memory"
+    install -d -m 700 "$state"
+    install -m 700 "$0" "$state/Rollback.sh"
+    echo "$bdf $kernelBdf $originalPages $mode $address" > "$state/device"
+    sha256sum < "$cfg" | cut -d' ' -f1 > "$state/configHash"
+    for module in vfio_pci vfio_pci_core vfio_iommu_type1 vfio irqbypass; do
+        [[ -d /sys/module/$module ]] || touch "$state/new-$module"
+    done
+    ip -j route show table all > "$state/routes"
+    ip -j rule > "$state/rules"
+    trap failedBind EXIT
+    systemd-run --quiet --unit="$timer" --on-active=180s --timer-property=AccuracySec=1s \
+        /bin/bash "$state/Rollback.sh" rollback
+    systemctl is-active --quiet "$timer.timer"
+    echo "$pages" > "$state/pages"
+    echo "$pages" > /proc/sys/vm/nr_hugepages
+    cat /proc/sys/vm/nr_hugepages > "$state/pages"
+    [[ $(cat "$state/pages") == "$pages" ]] || fail "Hugepage reservation incomplete"
+    install -d -m 700 -o "$uid" "$huge"
+    modprobe vfio-pci
+    if [[ $mode == temporary ]]; then
+        echo 1 > "$unsafeFile"
+    fi
+    [[ $(driverFor "$bdf") == ena && $(deviceFor "$kernelBdf") == "$primary" ]] || fail "ENI changed"
+    checkSessions
+    echo vfio-pci > "$pci/driver_override"
+    ip link set dev "$data" down
+    echo "$bdf" > "$pci/driver/unbind"
+    echo "$bdf" > /sys/bus/pci/drivers_probe
+    udevadm settle --timeout=10
+    [[ $(driverFor "$bdf") == vfio-pci ]] || fail "VFIO binding failed"
+    group=$(basename "$(readlink -f "$pci/iommu_group")")
+    [[ "$group" =~ ^[0-9]+$ ]] || fail "Invalid VFIO group"
+    [[ $mode == safe ]] || group="noiommu-$group"
+    [[ -c /dev/vfio/$group && -c /dev/vfio/vfio ]] || fail "VFIO group device missing"
+    setfacl -m "u:$uid:rw" "/dev/vfio/$group"
+    [[ $(ip -j -4 route get 1.1.1.1 | jq -er '.[0].dev') == "$primary" &&
+        ! -d /sys/class/net/$data && $(deviceFor "$kernelBdf") == "$primary" ]] || fail "Primary route changed"
+    ip -br address
+    trap - EXIT
+    echo "Bound $bdf only. Automatic rollback in 180 seconds."
+}
+
+requireBound() {
+    local expected=$1 bdf kernelBdf mode
+    [[ -f $state/device ]] || fail "Use bind first"
+    read -r bdf kernelBdf _ mode _ < "$state/device"
+    [[ $expected == "$mode" && "$bdf" != "$kernelBdf" && $(driverFor "$bdf") == vfio-pci &&
+        $(driverFor "$kernelBdf") == ena && $(stat -c %u "$huge") == "${SUDO_UID:-0}" &&
+        $(ip -j -4 route get 1.1.1.1 | jq -er '.[0].dev') == "$(deviceFor "$kernelBdf")" &&
+        $(sha256sum < "$cfg" | cut -d' ' -f1) == "$(cat "$state/configHash")" ]] ||
+        fail "Unexpected binding, account, configuration or primary route"
+    if [[ $expected == safe ]]; then
+        [[ -L /sys/bus/pci/devices/$bdf/iommu_group && (! -e $unsafeFile || $(cat "$unsafeFile") == N) ]] ||
+            fail "Unsafe VFIO state"
+    else
+        systemctl is-active --quiet "$timer.timer" || fail "No active rollback timer"
+    fi
+}
+
+buildDpdk() {
+    local path="$lab/downloads/dpdk-26.11" archive="$lab/downloads/dpdk.tar.xz"
+    mkdir -p "$lab/downloads"
+    if [[ ! -f "$archive" ]]; then
+        curl --retry 3 -fsSL https://fast.dpdk.org/rel/dpdk-26.11.tar.xz -o "$archive.part"
+        mv "$archive.part" "$archive"
+    fi
+    echo "392b7be5d830ecd6842ce12f5dbd530f8211c20efebc65e7992dfe15ee32ed33  $archive" | sha256sum -c -
+    if [[ ! -d "$path" ]]; then
+        tar -xf "$archive" -C "$lab/downloads"
+    fi
+    if [[ ! -x $lab/venv/bin/meson ]]; then
+        python3 -m venv "$lab/venv"
+        "$lab/venv/bin/pip" install meson==1.9.1 pyelftools==0.32
+    fi
+    export PATH="$lab/venv/bin:$PATH"
+    local -a args=()
+    if [[ -f $lab/dpdk-build/build.ninja ]]; then args+=(--reconfigure); fi
+    CC=gcc14-gcc meson setup "${args[@]}" "$lab/dpdk-build" "$path" --prefix="$lab/install" --libdir=lib \
+        -Dbuildtype=release -Dmax_numa_nodes=1 -Denable_libs=timer \
+        -Denable_drivers=bus/pci,bus/vdev,mempool/ring,net/ena,net/ring -Ddisable_apps='*'
+    ninja -C "$lab/dpdk-build" -j 3 install
+}
+
+audit() {
+    uname -a
+    cat /sys/devices/virtual/dmi/id/product_name /etc/os-release
+    lscpu -e
+    cat /sys/devices/system/clocksource/clocksource0/current_clocksource
+    printf 'Kernel taint = %s\n' "$(cat /proc/sys/kernel/tainted)"
+    if [[ -f $unsafeFile ]]; then printf 'VFIO no-IOMMU = %s\n' "$(cat "$unsafeFile")"; fi
+    if [[ -x "$lab/venv/bin/meson" ]]; then
+        PKG_CONFIG_PATH="$lab/install/lib/pkgconfig" pkg-config --modversion libdpdk || true
+    fi
+    grep -E 'HugePages|Hugepagesize|MemAvailable' /proc/meminfo
+    ip -br address
+    ip route show table all
+    ip rule
+    ss -Htn state established | awk '{print $3}' | sort | uniq -c
+    chronyc tracking || true
+    for path in /sys/bus/pci/devices/*; do
+        [[ $(cat "$path/vendor") == 0x1d0f && $(cat "$path/device") =~ ^0xec2[01]$ ]] || continue
+        local pci name option
+        pci=$(basename "$path")
+        echo "$pci driver=$(driverFor "$pci") group=$(readlink "$path/iommu_group" || echo none)"
+        name=$(deviceFor "$pci") || continue
+        cat "/sys/class/net/$name/address"
+        for option in -i -g -l -T -k -x -S; do
+            ethtool "$option" "$name" | sed '/RSS hash key:/{N;d;}' || true
+        done
+    done
+    systemctl status "$timer.timer" unhuman-dpdk.service --no-pager || true
+    ps -C UnhumanClient -o comm,pid,ppid,psr,pcpu,rss,etime || true
+}
+
+case ${1:-status} in
+    status|audit) audit ;;
+    init) initConfig "${3:-}" ;;
+    install)
+        sudo dnf install -y jq ethtool pciutils iproute acl kmod util-linux gcc14 gcc14-c++ \
+            ninja-build python3-pip pkgconf-pkg-config
+        bash "$project/install.sh"
+        buildDpdk
+        ;;
+    build)
+        buildDpdk
+        bash "$project/scripts/BuildLinux.sh" "${2:-Release}"
+        ;;
+    check) preflight ;;
+    bind) requireRoot; bindNic safe "${2:-}" ;;
+    bind-trial)
+        [[ ${3:-} == --temporary-unsafe-noiommu ]] || fail "Explicit temporary no-IOMMU authorization required"
+        requireRoot
+        bindNic temporary "${2:-}"
+        ;;
+    rollback) requireRoot; rollback ;;
+    verify-bound)
+        requireRoot
+        requireBound "${3:-safe}"
+        ;;
+    confirm)
+        requireRoot
+        requireBound safe
+        systemctl is-active --quiet unhuman-dpdk.service
+        invocation=$(systemctl show unhuman-dpdk.service -p InvocationID --value)
+        [[ $invocation =~ ^[a-f0-9]{32}$ ]] || fail "Missing service invocation"
+        ready=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat |
+            awk '/Starting [|] Client / {active[$5,$6]=1}
+                 /Closed [|] Client / {delete active[$5,$6]}
+                 END {for(pair in active) {split(pair, fields, SUBSEP); lanes[fields[1]]=1}; print length(lanes)}')
+        [[ "$ready" == 4 ]] || fail "Require four active WSS lanes before disarming rollback"
+        systemctl stop "$timer.timer"
+        ;;
+    run|trial)
+        [[ $EUID != 0 ]] || fail "Use the unprivileged application account"
+        cfg=$(realpath -e "$cfg")
+        binary="$lab/release/UnhumanBinanceDataProcessor"
+        [[ -x "$binary" ]] || fail "Build Release first"
+        options=(--property=Type=exec --property=Restart=on-failure --property=RestartSec=3s
+            --property=StartLimitIntervalSec=120s --property=StartLimitBurst=4 --property=TimeoutStopSec=150s)
+        program=("$binary" "$cfg")
+        if [[ $1 == trial ]]; then
+            [[ ${3:-} == --temporary-unsafe-noiommu ]] || fail "Temporary no-IOMMU requires explicit authorization"
+            jq -e '.saveTarget=="json" and .sCfg.snapshots==false and .blobConnParamsEnv==null' "$cfg" >/dev/null ||
+                fail "Trial requires isolated local JSON output"
+            sudo bash "$project/dpdk.sh" bind-trial "$cfg" "$3"
+            trap 'sudo bash "$project/dpdk.sh" rollback' EXIT
+            sudo bash "$project/dpdk.sh" verify-bound "$cfg" temporary
+            options=(--pipe --wait --property='AmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN'
+                --property='CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN'
+                --property=RuntimeMaxSec=50s --property=TimeoutStopSec=10s)
+            program=(/usr/bin/timeout --foreground --preserve-status --kill-after=8s 35s "$binary" "$cfg")
+        else
+            sudo bash "$project/dpdk.sh" verify-bound "$cfg" safe
+        fi
+        launch=(sudo systemd-run --uid="$(id -u)" --gid="$(id -g)" --unit=unhuman-dpdk --collect \
+            --working-directory="$project/bin" --property=LimitMEMLOCK=infinity --property=KillMode=mixed \
+            --property=NoNewPrivileges=yes --property=LimitCORE=0 \
+            --setenv="LD_LIBRARY_PATH=$lab/install/lib:/opt/intel/oneapi/compiler/2025.3/lib" \
+            "${options[@]}" "${program[@]}")
+        if [[ $1 == trial ]]; then
+            umask 077
+            report=$(mktemp "$lab/trial.XXXXXXXX")
+            echo "Trial report $report"
+            "${launch[@]}" 2>&1 | tee "$report"
+            awk '/Closed [|] Client / && /messages=[1-9]/ {lanes[$5]=1} END {exit length(lanes)!=4}' "$report" ||
+                fail "Trial incomplete. Require four WSS lanes with market data"
+        else
+            "${launch[@]}"
+        fi
+        ;;
+    *) fail "Usage: dpdk.sh install|build|init|audit|check|bind|run|confirm|rollback|trial [config]" ;;
+esac

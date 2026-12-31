@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 set -eo pipefail
 
 if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
@@ -12,13 +13,16 @@ case "$profile" in
 esac
 
 projectDir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-buildDir="$projectDir/build/linux-$profile"
+buildDir="$projectDir/build/dpdk/${profile,,}"
 
 if ! command -v icpx >/dev/null && [[ -f /opt/intel/oneapi/compiler/2025.3/env/vars.sh ]]; then
     source /opt/intel/oneapi/compiler/2025.3/env/vars.sh
 fi
 set -u
 export PATH="$HOME/.local/share/ubdp-build-tools/bin:$PATH"
+
+export PKG_CONFIG_PATH="$projectDir/build/dpdk/install/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+export LD_LIBRARY_PATH="$projectDir/build/dpdk/install/lib:${LD_LIBRARY_PATH:-}"
 
 for tool in cmake ctest ninja icx icpx; do
     if ! command -v "$tool" >/dev/null; then
@@ -42,7 +46,7 @@ cmake -S "$projectDir" -B "$buildDir" -G Ninja \
     "${compilerOptions[@]}"
 cmake --build "$buildDir" --parallel 1
 ctest --test-dir "$buildDir" --output-on-failure --no-tests=error \
-    -E 'ClientBenchmark|srb(Concurrent|Simple)Benchmark|pointerVectorBenchmark|endToEndBenchmark|wsParserBenchmark'
+    -E 'Benchmark$'
 dependencies=$(ldd "$buildDir/UnhumanBinanceDataProcessor")
 printf '%s\n' "$dependencies"
 if [[ "$dependencies" == *"not found"* ]]; then
