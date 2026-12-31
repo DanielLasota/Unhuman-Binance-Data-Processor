@@ -46,6 +46,7 @@ class WsTimestampTest : public IngressFixture {
             }
             enqueue(reply);
             check(device.poll() && link->error == ClientStatus::PacketFull, "RX overflow went undetected");
+            check(device.minMbufs == 8190, "mbuf sampling");
             for (unsigned i = 0; i < 2048; ++i) {
                 check(link->rx.front() && link->rx.front()->ns == i + 1, "RX overwrite");
                 link->rx.pop();

@@ -149,7 +149,11 @@ bool Dpdk::start(const sCfg &cfg) {
     const bool mapped = queues > 1 && readRss(info.reta_size, info.hash_key_size);
     maintenanceTicks = std::max<std::uint64_t>(1, rte_get_timer_hz() / 1000);
     std::cout << "ENA running queues=" << queues << " RX/TX=" << rx << '/' << tx << " RSS readback=" << mapped
-              << " HW timestamp offset=" << timestampOffset << " flag=" << timestampFlag << std::endl;
+              << " HW timestamp offset=" << timestampOffset << " flag=" << timestampFlag
+              << " RX count=" << rte_eth_rx_queue_count(port, 0)
+              << " RX descriptor=" << rte_eth_rx_descriptor_status(port, 0, 0)
+              << " TX descriptor=" << rte_eth_tx_descriptor_status(port, 0, 0) << " timerHz=" << rte_get_timer_hz()
+              << std::endl;
     return true;
 }
 
@@ -238,6 +242,9 @@ void Dpdk::receive(rte_mbuf *packet, unsigned queue) {
         auto *link = links[destination & 7];
         if (link && link->port == destination && readIp(data + 26) == link->peer) {
             ++tcpRx;
+            ipVerified += (packet->ol_flags & RTE_MBUF_F_RX_IP_CKSUM_MASK) == RTE_MBUF_F_RX_IP_CKSUM_GOOD;
+            tcpVerified += (packet->ol_flags & RTE_MBUF_F_RX_L4_CKSUM_MASK) == RTE_MBUF_F_RX_L4_CKSUM_GOOD;
+            rssPackets += (packet->ol_flags & RTE_MBUF_F_RX_RSS_HASH) != 0;
             deliver(*link, data, size, ns, queue);
             return;
         }
@@ -297,13 +304,24 @@ bool Dpdk::transmit(PacketLink &link, unsigned queue) {
 bool Dpdk::poll() {
     const auto now = rte_get_timer_cycles();
     if (now >= nextMaintenance) {
+        if (nextMaintenance)
+            maxGapTicks = std::max(maxGapTicks, now - nextMaintenance + maintenanceTicks);
         clockNs = epochNs();
         nextMaintenance = now + maintenanceTicks;
         rte_timer_manage();
-        for (unsigned q = 0; q < queues; ++q)
-            rte_eth_tx_done_cleanup(port, q, 0);
         if (reset.load(std::memory_order_acquire))
             return false;
+        for (unsigned q = 0; q < queues; ++q) {
+            const auto count = rte_eth_tx_done_cleanup(port, q, 0);
+            if (count >= 0)
+                cleaned += count;
+            else if (count != -ENOTSUP)
+                return false;
+        }
+        if (now >= nextPoolCheck) {
+            minMbufs = std::min(minMbufs, rte_mempool_avail_count(pool));
+            nextPoolCheck = now + rte_get_timer_hz();
+        }
     }
     sync();
     for (unsigned q = 0; q < queues; ++q) {
@@ -334,6 +352,10 @@ void Dpdk::report() {
                   << " errors=" << stats.ierrors << '/' << stats.oerrors << " noMbuf=" << stats.rx_nombuf
                   << " filtered=" << filtered << " firstRxNs=" << firstStamp << " invalidRxNs=" << badStamp
                   << " reset=" << reset.load() << " mbufAvailable=" << rte_mempool_avail_count(pool) << std::endl;
+    std::cout << "ENA TCP IPgood=" << ipVerified << " TCPgood=" << tcpVerified << " withRSS=" << rssPackets
+              << " txCleanup=" << cleaned << " minMbufsSampled=" << (nextPoolCheck ? minMbufs : 0)
+              << " maxMaintenanceGapNs=" << static_cast<std::uint64_t>(maxGapTicks * 1e9 / rte_get_timer_hz())
+              << std::endl;
     const int count = rte_eth_xstats_get_names(port, nullptr, 0);
     if (count <= 0)
         return;
@@ -363,6 +385,8 @@ Dpdk::~Dpdk() {
     if (initialized) {
         if (rte_eth_dev_is_valid_port(port))
             rte_eth_dev_close(port);
+        if (pool)
+            rte_mempool_free(pool);
         rte_eal_cleanup();
     }
 }
