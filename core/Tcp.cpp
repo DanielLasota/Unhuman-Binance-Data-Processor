@@ -257,7 +257,7 @@ bool Tcp::poll() {
     bool progress = false;
     for (int i = 0; i < 16 && result == ClientStatus::Ok; ++i) {
         auto *packet = link.rx.front();
-        if (!packet)
+        if (!packet || (i == 0 && !link.tx.reserve<64>()))
             break;
         incoming = packet->ns;
         if (!incoming || packet->size < 14 || packet->size > packet->bytes.size()) {

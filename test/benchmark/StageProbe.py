@@ -41,14 +41,14 @@ def instrument(destination):
             "StageProbe::tcpNs = StageProbe::arrivals[tcp.head % PBUF_POOL_SIZE]; StageProbe::lastStamp = ns;", False))
     change("core/Ws.cpp",
            ("const auto ts = tcp->timestamp();", "StageProbe::tlsNs = epochNs();", True),
-           ("if (opcode == 9) {", "StageProbe::ping = ts;", False),
+           ("if (!sendFrame(10, payload))", "StageProbe::ping = ts;", True),
            ("if (!handler(payload, ts))", "StageProbe::payloadNs = epochNs();", True))
     change("core/SRB.hpp",
            ("storage.get().write.store(pos + total", "StageProbe::beforePublish = epochNs();", True))
     change("core/Client.cpp",
            ("Tcp tcp(link);", "StageProbe::begin(link.port & 7);", True),
            ("if (!link.messages++)", "StageProbe::published(ns, payload.size());", True))
-    change("core/PacketLink.hpp", ("Packet *reserve() noexcept {",
+    change("core/PacketLink.hpp", ("template <std::size_t required = 1> Packet *reserve() noexcept {",
            "std::uint32_t occupancy() const {return write.load() - read.load();}", True))
     change("core/Dpdk.cpp",
            ("bool Dpdk::start(const sCfg &cfg) {", setup, False),

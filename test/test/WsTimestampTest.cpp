@@ -106,6 +106,54 @@ class WsTimestampTest : public IngressFixture {
             disconnect(ClientStatus::Device);
         }
 
+        void txPressure() {
+            start(Market::Spot, StreamType::TradeStream, false);
+            until([&] {
+                return local->tx.empty();
+            });
+            const auto message = frame("before");
+            std::size_t sent{};
+            check(
+                SSL_write_ex(tls.get(), message.data(), message.size(), &sent) && sent == message.size(),
+                "test segment"
+            );
+            check(local->tx.front() && local->tx.front()->size > 54, "no segment to duplicate");
+            const auto segment = *local->tx.front();
+            pump();
+            expect("before", lastStamp);
+            until([&] {
+                return channel().tx.empty() && !server->pcb->unacked;
+            });
+            for (unsigned i = 0; i < rte_ring_get_capacity(tx[0]); ++i)
+                check(!rte_ring_enqueue(tx[0], this), "TX fill");
+            for (unsigned i = 0; i < 768; ++i) {
+                auto *packet = rte_pktmbuf_alloc(device.pool);
+                check(packet, "duplicate mbuf");
+                auto *data = rte_pktmbuf_append(packet, segment.size);
+                check(data, "duplicate size");
+                std::memcpy(data, segment.bytes.data(), segment.size);
+                enqueue(packet);
+            }
+            while (rte_ring_count(rx[3]))
+                check(device.poll(), "PMD stopped during partial TX stall");
+            std::this_thread::sleep_for(20ms);
+            check(device.poll() && channel().txBusy, "TX did not stall");
+            void *token{};
+            while (!rte_ring_dequeue(tx[0], &token))
+                check(token == this, "TX queue overwrite");
+            check(client->status() == ClientStatus::Ok, "client exited during transient TX stall");
+            send(frame("after") + "\x89\x01X");
+            const auto stamp = lastStamp;
+            std::string pong;
+            until([&] {
+                pong += readTls();
+                return pong.size() == 7;
+            });
+            expect("after", stamp);
+            check(channel().acks >= 768 && ring.empty(), "lost ACK or duplicate message");
+            disconnect();
+        }
+
         void peerReset() {
             start(Market::Spot, StreamType::TradeStream, false);
             int status{};
@@ -566,6 +614,8 @@ int main(int argc, char **argv) {
         test.reset();
     else if (mode == "rst")
         test.peerReset();
+    else if (mode == "tx")
+        test.txPressure();
     else if (mode == "control")
         test.controlBurst();
     else if (mode == "untrusted" || mode == "hostname")

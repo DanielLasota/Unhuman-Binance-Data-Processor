@@ -33,11 +33,12 @@ template <std::size_t count> class PacketRing {
         static_assert((count & (count - 1)) == 0);
         static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
-        Packet *reserve() noexcept {
+        template <std::size_t required = 1> Packet *reserve() noexcept {
+            static_assert(required > 0 && required <= count);
             const auto pos = write.load(std::memory_order_relaxed);
-            if (pos - cachedRead == count) {
+            if (pos - cachedRead > count - required) {
                 cachedRead = read.load(std::memory_order_acquire);
-                if (pos - cachedRead == count)
+                if (pos - cachedRead > count - required)
                     return nullptr;
             }
             return &packets[pos & (count - 1)];
