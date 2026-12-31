@@ -71,12 +71,15 @@ class PersistenceTest : public IngressFixture {
             assert(!client.uploadPayload(bytes, "etag.zip"));
             assert(!client.uploadPayload(bytes, "commit.zip"));
             assert(!client.uploadExistingFile(spool / "not-found.zip"));
-            QPool queues(config);
+            auto single = config;
+            single.instruments.usdMFutures.pairs.clear();
+            single.instruments.spot.streamTypes = {StreamType::TradeStream};
+            QPool queues(single);
             auto *trade = queues.getQueue(Market::Spot, StreamType::TradeStream);
             assert(trade);
             std::get<TradeQueue>(*trade).put(R"({"stream":"btcusdt@trade","data":{"s":"BTCUSDT","t":123}})", 42, false);
             std::atomic<bool> finalDrain{true};
-            DataCollector collector(config, queues, finalDrain);
+            DataCollector collector(single, queues, finalDrain);
             assert(collector.run());
             assert(std::get<TradeQueue>(*trade).empty());
             finished.fetch_add(1, std::memory_order_release);
@@ -86,6 +89,7 @@ class PersistenceTest : public IngressFixture {
             assert(pinThread(3));
             auto local = config;
             local.saveTarget = SaveTargetEnum::Json;
+            local.instruments.spot.pairs = {"ethusdt", "btcusdt"};
             QPool queues(local);
             SnapshotSrv service(local, stop, queues);
             auto &spot = queues.continuity.at(Market::Spot).at("btcusdt");
@@ -96,6 +100,19 @@ class PersistenceTest : public IngressFixture {
             assert(spot.depth(Market::Spot, 8, 122, 0, true) == Continuous);
             assert(spot.depth(Market::Spot, 123, 124, 0, true) == Recovered);
             assert(!spot.beginSnapshot());
+            SnapshotSrv throttled(local, stop, queues);
+            auto &pending = queues.continuity.at(Market::Spot).at("ethusdt");
+            assert(pending.depth(Market::Spot, 1, 4, 0, true) == Continuous);
+            assert(pending.depth(Market::Spot, 6, 8, 0, true) == Gap);
+            assert(throttled.fetchAndSaveSnapshots(true));
+            assert(throttled.retryAfter > Clock::now() + 80s);
+            assert(throttled.fetchAndSaveSnapshots(false));
+            assert(throttled.fetchAndSaveSnapshots(true));
+            assert(pending.beginSnapshot());
+            std::uint64_t id{};
+            assert(
+                !service.requestSnapshotWithTimestamps({Market::Spot, StreamType::DepthSnapshot, {"solusdt"}, {}}, id)
+            );
             local.instruments.spot.pairs.clear();
             SnapshotSrv periodic(local, stop, queues);
             assert(periodic.fetchAndSaveSnapshots(true));

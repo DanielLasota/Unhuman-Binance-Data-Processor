@@ -39,17 +39,32 @@ WorkerResult SnapshotSrv::run() {
 }
 
 std::expected<std::string, std::string>
-SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap, std::uint64_t &id) const {
+SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap, std::uint64_t &id) {
     auto url = URLFactory::getDifferenceDepthSnapshotUrl(ap);
+    int wait{};
     auto requestTs = roundEpochNsToMs(epochNs());
-    auto resp = httpRequest(cfg.sCfg.nonDpdkNic.address, url, "GET", {}, {}, cfg.sCfg.caFile, 10, {}, {}, &stopFlag);
+    auto resp =
+        httpRequest(cfg.sCfg.nonDpdkNic.address, url, "GET", {}, {}, cfg.sCfg.caFile, 10, {}, {}, &stopFlag, &wait);
     auto recvTs = roundEpochNsToMs(epochNs());
+    if (wait)
+        retryAfter = std::chrono::steady_clock::now() + std::chrono::seconds(wait);
     if (!resp)
         return std::unexpected(resp.error());
     simdjson::dom::parser parser;
     auto document = parser.parse(resp->body);
     if (document["lastUpdateId"].get_uint64().get(id))
         return std::unexpected("Snapshot has no valid lastUpdateId");
+    for (const auto *side : {"bids", "asks"}) {
+        simdjson::dom::array levels;
+        if (document[side].get_array().get(levels))
+            return std::unexpected("Snapshot missing price levels");
+        for (const auto level : levels) {
+            simdjson::dom::array entry;
+            if (level.get_array().get(entry) || entry.size() != 2 || !entry.at(0).is_string() ||
+                !entry.at(1).is_string())
+                return std::unexpected("Invalid snapshot price level");
+        }
+    }
     auto end = resp->body.find_last_not_of(" \t\r\n");
     if (end == std::string::npos || resp->body[end] != '}')
         return std::unexpected("Snapshot is not an object");
@@ -66,7 +81,7 @@ WorkerResult SnapshotSrv::fetchAndSaveSnapshots(bool scheduled) {
         if (!std::ranges::contains(cfg.instruments.getStreamTypes(market), StreamType::DifferenceDepthStream))
             continue;
         for (const auto &pair : cfg.instruments.getPairs(market)) {
-            if (stopFlag.load(std::memory_order_acquire))
+            if (stopFlag.load(std::memory_order_acquire) || std::chrono::steady_clock::now() < retryAfter)
                 return {};
             auto &sequence = qPool.continuity.at(market).at(pair);
             const bool repair = sequence.beginSnapshot();

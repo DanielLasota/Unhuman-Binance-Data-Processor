@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <limits>
 #include <memory>
 #include <openssl/evp.h>
 
@@ -62,8 +63,11 @@ std::expected<HttpResponse, std::string> httpRequest(
     long timeoutSeconds,
     const std::string &credentials,
     const std::string &signature,
-    const std::atomic<bool> *stopFlag
+    const std::atomic<bool> *stopFlag,
+    int *retryAfterSeconds
 ) {
+    if (retryAfterSeconds)
+        *retryAfterSeconds = 0;
     if (!initializeNetwork() || source.empty())
         return std::unexpected("HTTPS requires a configured kernel interface");
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
@@ -141,8 +145,15 @@ std::expected<HttpResponse, std::string> httpRequest(
     char *ip{};
     if (curl_easy_getinfo(handle.get(), CURLINFO_LOCAL_IP, &ip) != CURLE_OK || !ip || source != ip)
         return std::unexpected("Unexpected kernel source address");
-    if (curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &response.status) != CURLE_OK ||
-        response.status < 200 || response.status >= 300)
+    if (curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &response.status) != CURLE_OK)
+        return std::unexpected("Missing HTTP status");
+    if (retryAfterSeconds && (response.status == 429 || response.status == 418)) {
+        curl_off_t wait{};
+        if (curl_easy_getinfo(handle.get(), CURLINFO_RETRY_AFTER, &wait) != CURLE_OK || wait <= 0)
+            wait = response.status == 429 ? 60 : 259200;
+        *retryAfterSeconds = static_cast<int>(std::min<curl_off_t>(wait, std::numeric_limits<int>::max()));
+    }
+    if (response.status < 200 || response.status >= 300)
         return std::unexpected("HTTP status " + std::to_string(response.status));
     curl_header *header{};
     if (curl_easy_header(handle.get(), "ETag", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)

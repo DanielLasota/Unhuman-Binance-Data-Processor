@@ -51,6 +51,16 @@ class Server(BaseHTTPRequestHandler):
         host = self.headers["Host"]
         assert host == self.connection.serverName
         if self.command == "GET":
+            if host == "api.binance.com" and self.path == "/api/v3/depth?symbol=ETHUSDT&limit=5000":
+                requests["limited"] += 1
+                self.send_response(429)
+                self.send_header("Retry-After", "90")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if host == "api.binance.com" and self.path == "/api/v3/depth?symbol=SOLUSDT&limit=5000":
+                requests["malformed"] += 1
+                return self.respond(200, b'{"lastUpdateId":124,"bids":[["10"]],"asks":[]}')
             assert (host, self.path) in {
                 ("api.binance.com", "/api/v3/depth?symbol=BTCUSDT&limit=5000"),
                 ("fapi.binance.com", "/fapi/v1/depth?symbol=BTCUSDT&limit=1000"),
@@ -126,6 +136,7 @@ with Loopback(("127.0.0.1", 0), Server) as server, tempfile.TemporaryDirectory()
     assert uploads[archive] == [{"stream": "btcusdt@trade", "data": {"s": "BTCUSDT", "t": 123}, "_E": 42}]
     assert cancelled == {"etag", "commit"} and completed == {"multi"}
     assert len(snapshots) == 2
+    assert requests["limited"] == requests["malformed"] == 1
     files = list(directory.glob("binance_depth_snapshot*.json"))
     assert len(files) == 2
     for path in files:

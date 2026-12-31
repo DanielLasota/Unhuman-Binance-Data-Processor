@@ -30,5 +30,6 @@ std::expected<HttpResponse, std::string> httpRequest(
     long timeoutSeconds = 120,
     const std::string &credentials = {},
     const std::string &signature = {},
-    const std::atomic<bool> *stopFlag = nullptr
+    const std::atomic<bool> *stopFlag = nullptr,
+    int *retryAfterSeconds = nullptr
 );
