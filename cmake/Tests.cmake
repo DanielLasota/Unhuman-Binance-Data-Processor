@@ -121,6 +121,7 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
     add_test(NAME TlsUntrustedTest COMMAND WsTimestampTest untrusted)
     add_test(NAME TlsHostnameTest COMMAND WsTimestampTest hostname)
     add_test(NAME CloseTimeoutTest COMMAND WsTimestampTest silent)
+    add_test(NAME SocketIsolationTest COMMAND WsTimestampTest isolation)
     add_test(NAME TlsTruncationTest COMMAND WsTimestampTest truncate)
     add_test(NAME TlsCloseNotifyTest COMMAND WsTimestampTest missing-notify)
     add_test(NAME Tls12Test COMMAND WsTimestampTest tls12)
@@ -128,7 +129,7 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
     add_test(NAME BurstControlTest COMMAND WsTimestampTest control)
     add_test(NAME PacketExhaustionTest COMMAND WsTimestampTest packets)
     set_tests_properties(TlsUntrustedTest TlsHostnameTest CloseTimeoutTest TlsTruncationTest TlsCloseNotifyTest
-        Tls12Test PingPressureTest BurstControlTest PacketExhaustionTest
+        SocketIsolationTest Tls12Test PingPressureTest BurstControlTest PacketExhaustionTest
         PROPERTIES TIMEOUT 15 RUN_SERIAL TRUE)
     add_test(NAME WindowLargeMessageTest COMMAND WsTimestampTest large)
     add_test(NAME WindowRecoveryTest COMMAND WsTimestampTest recover)

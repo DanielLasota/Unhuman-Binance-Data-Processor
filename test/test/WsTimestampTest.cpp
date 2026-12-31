@@ -1,4 +1,6 @@
 #include "test/test/IngressFixture.hpp"
+#include <sys/socket.h>
+#include <filesystem>
 #include <vector>
 
 
@@ -317,6 +319,30 @@ class WsTimestampTest : public IngressFixture {
             check(ring.empty(), "extra buffered record");
         }
 
+        void isolation() {
+            int sockets[2];
+            const int output = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 5);
+            check(output >= 0 && socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0, "journal socket");
+            check(dup2(sockets[0], STDOUT_FILENO) == STDOUT_FILENO, "set journal output");
+            start(Market::Spot, StreamType::TradeStream, false);
+            check(dup2(output, STDOUT_FILENO) == STDOUT_FILENO, "restore test output");
+            close(output);
+            close(sockets[0]);
+            close(sockets[1]);
+            const auto path = std::filesystem::path("/proc") / std::to_string(clientPid()) / "fd";
+            std::error_code error;
+            unsigned descriptors{};
+            for (const auto &entry : std::filesystem::directory_iterator(path, error)) {
+                const auto target = std::filesystem::read_symlink(entry.path(), error);
+                check(!error && !target.native().starts_with("socket:"), "worker inherited a socket");
+                ++descriptors;
+            }
+            check(!error && descriptors >= 2, "missing worker descriptors");
+            send(frame("isolated"));
+            expect("isolated", lastStamp);
+            disconnect();
+        }
+
         void truncate(bool closing) {
             start(Market::Spot, StreamType::TradeStream, false);
             if (closing) {
@@ -441,6 +467,8 @@ int main(int argc, char **argv) {
         test.largeMessage();
     else if (mode == "silent")
         test.silentPeer();
+    else if (mode == "isolation")
+        test.isolation();
     else if (mode == "truncate" || mode == "missing-notify")
         test.truncate(mode == "missing-notify");
     else if (mode == "tls12")

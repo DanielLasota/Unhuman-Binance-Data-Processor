@@ -7,6 +7,7 @@
 #include <netdb.h>
 #include <spawn.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <linux/capability.h>
 #include <sys/wait.h>
@@ -108,6 +109,14 @@ void Client::spawn() {
     posix_spawn_file_actions_t actions;
     if (posix_spawn_file_actions_init(&actions))
         return;
+    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd) {
+        struct stat info{};
+        if ((fstat(fd, &info) || S_ISSOCK(info.st_mode)) &&
+            posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_RDWR, 0)) {
+            posix_spawn_file_actions_destroy(&actions);
+            return;
+        }
+    }
     const int ring = fcntl(srb.descriptor(), F_DUPFD_CLOEXEC, 5);
     const int packets = fcntl(channel.descriptor(), F_DUPFD_CLOEXEC, 5);
     pid_t child{};
