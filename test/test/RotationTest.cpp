@@ -155,13 +155,14 @@ class RotationTest : public IngressFixture {
         }
 
         void drain(QPool &queues) {
+            std::size_t charge{};
             for (auto &[key, queue] : queues.qLookup) {
                 const unsigned lane =
                     (key.first == Market::UsdMFutures ? 2 : 0) + (key.second == StreamType::DifferenceDepthStream);
                 std::visit(
                     [&](auto &q) {
                         while (!q.empty()) {
-                            const auto record = q.getNowait();
+                            const auto record = q.getNowait(&charge);
                             auto expected = event(lane, ++received[lane]);
                             expected.pop_back();
                             check(
@@ -173,10 +174,33 @@ class RotationTest : public IngressFixture {
                     queue
                 );
             }
+            queues.released.fetch_add(charge, std::memory_order_release);
+        }
+
+        bool burst() {
+            constexpr unsigned batch = 64;
+            constexpr unsigned count = batch * 768;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                const auto &peer = peers[2 * lane];
+                if (!peer || !peer->open || peer->closing)
+                    return false;
+            }
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                auto &peer = *peers[2 * lane];
+                if (sent[lane] == count || sent[lane] - received[lane] >= 2048 || tcp_sndbuf(peer.tcp.pcb) < 16384)
+                    continue;
+                std::string frames;
+                for (unsigned i = 0; i < batch; ++i)
+                    frames += frame(event(lane, ++sent[lane]));
+                frames += "\x89\x01X";
+                write(peer, frames);
+                ++pings;
+            }
+            return pings == 4 * count / batch && pongs == pings && received == sent;
         }
 
     public:
-        void run(int lifetime) {
+        void run(int lifetime, bool pressure) {
             char certificate[] = "rotation-cert-XXXXXX";
             const int file = mkstemp(certificate);
             check(file >= 0, "test trust file");
@@ -205,7 +229,7 @@ class RotationTest : public IngressFixture {
             config.sCfg = cfg;
             config.sCfg.cliCpus = {1, 3, 1, 3, 1, 3};
             config.sCfg.downstreamCpu = 2;
-            config.time.wsLifetimeSeconds = lifetime;
+            config.time.wsLifetimeSeconds = pressure ? 82800 : lifetime;
             QPool queues(config);
             SrbPool rings(config);
             std::atomic<bool> stop{};
@@ -238,6 +262,15 @@ class RotationTest : public IngressFixture {
             unsigned done{};
             while (active.load(std::memory_order_acquire)) {
                 step();
+                if (pressure) {
+                    if ((++iterations & 15) == 0) {
+                        check(Clock::now() < begin + 40s, "concurrent burst timeout");
+                        drain(queues);
+                        if (!stop.load() && burst())
+                            stop.store(true, std::memory_order_release);
+                    }
+                    continue;
+                }
                 if ((++iterations & 255) != 0)
                     continue;
                 const auto now = Clock::now();
@@ -296,6 +329,16 @@ class RotationTest : public IngressFixture {
             consumer.join();
             check(unlink(certificate) == 0, "release test certificate");
             drain(queues);
+            if (pressure) {
+                check(!failure.failed() && maxConcurrent == 4 && sent == received, "burst delivery failed");
+                check(closes == 4 && pongs == 3072 && pongs == pings && ackPackets > pongs, "control starvation");
+                for (unsigned i = 0; i < 8; ++i)
+                    check(accepted[i] == 1 - i % 2, "unexpected reconnect");
+                std::cout << "Four concurrent WSS, sent=received [" << sent[0] << ',' << sent[1] << ',' << sent[2]
+                          << ',' << sent[3] << "] pongs=" << pongs << " RX=" << rxPackets << " ACK=" << ackPackets
+                          << std::endl;
+                return;
+            }
             check(!failure.failed() && maxConcurrent == 5 && done == 3 && sent == received, "rotation failed");
             for (auto &[key, queue] : queues.qLookup)
                 std::visit(
@@ -319,12 +362,13 @@ int main(int argc, char **argv) {
     if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
         return Client::worker(argv);
     int lifetime = 4;
-    if (argc == 2) {
+    const bool pressure = argc == 2 && std::string_view(argv[1]) == "burst";
+    if (argc == 2 && !pressure) {
         const auto end = argv[1] + std::strlen(argv[1]);
         auto [ptr, error] = std::from_chars(argv[1], end, lifetime);
         check(error == std::errc{} && ptr == end && lifetime >= 4 && lifetime <= 82800, "lifetime");
     }
     assert(pinThread(0));
     RotationTest test;
-    test.run(lifetime);
+    test.run(lifetime, pressure);
 }
