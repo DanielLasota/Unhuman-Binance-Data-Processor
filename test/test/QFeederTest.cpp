@@ -266,6 +266,15 @@ class QFeederTest {
                     assert(std::chrono::steady_clock::now() < until);
                     std::this_thread::sleep_for(2ms);
                 }
+                auto &input = rings.getSrb(Market::Spot, StreamType::TradeStream, false);
+                assert(input.putNowait(tradeMessage(4), 4000));
+                assert(input.putNowait(tradeMessage(5), 5000));
+                while (queue.qsize() < 4) {
+                    assert(std::chrono::steady_clock::now() < until);
+                    std::this_thread::yield();
+                }
+                std::this_thread::sleep_for(20ms);
+                assert(queue.qsize() == 4 && !input.empty());
             }
             for (auto &[key, ring] : rings.srbPool)
                 ring.close();
@@ -274,9 +283,10 @@ class QFeederTest {
             if (!status)
                 assert(status.error().starts_with("Collector backlog exhausted"));
             assert(stop.load() != release);
-            for (int i = release ? 3 : 1; i <= 3; ++i)
+            const int expected = release ? 3 : 5;
+            for (int i = release ? 3 : 1; i <= expected; ++i)
                 assert(queue.getNowait(&consumed) == withReceiveTimestamp(tradeMessage(i), i));
-            assert(queue.empty() && consumed == 3 * bytes);
+            assert(queue.empty() && consumed == expected * bytes);
             for (auto &[key, ring] : rings.srbPool)
                 assert(ring.empty());
         }

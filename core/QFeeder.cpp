@@ -54,6 +54,11 @@ bool QFeeder::waitForSpace(std::size_t admitted, std::size_t &limit) {
         std::this_thread::sleep_for(1ms);
     }
     const bool exhausted = !stopFlag.exchange(true, std::memory_order_acq_rel);
+    if (!draining) {
+        draining = true;
+        limit = admitted + std::min(budget, 4 * SRB::capacity * srbPool.srbPool.size());
+        return !exhausted;
+    }
     for (auto &[key, srb] : srbPool.srbPool)
         while (!srb.producerDone.load(std::memory_order_acquire))
             std::this_thread::sleep_for(1ms);

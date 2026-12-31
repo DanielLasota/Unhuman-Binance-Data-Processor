@@ -257,8 +257,29 @@ class RotationTest : public IngressFixture {
             );
         }
 
+        void shutdownBurst(QPool &queues) {
+            const auto until = Clock::now() + 15s;
+            auto &peer = peers[0];
+            while (!pongs) {
+                step();
+                check(Clock::now() < until, "pressure Pong timeout");
+                if (!peer || !peer->open || pings || tcp_sndbuf(peer->tcp.pcb) < 16384)
+                    continue;
+                std::string frames;
+                for (unsigned i = 0; i < 64; ++i)
+                    frames += frame(event(0, ++sent[0]));
+                if (sent[0] == 35840) {
+                    frames += "\x89\x01X";
+                    ++pings;
+                }
+                write(*peer, frames);
+            }
+            const auto &queue = std::get<TradeQueue>(*queues.getQueue(Market::Spot, StreamType::TradeStream));
+            check(queue.qsize() < sent[0] - 12000 && queue.qsize() > 20000, "missing collector backpressure");
+        }
+
     public:
-        void run(int lifetime, bool pressure, unsigned switches) {
+        void run(int lifetime, bool pressure, unsigned switches, bool shutdown) {
             rotations = switches;
             char certificate[] = "rotation-cert-XXXXXX";
             const int file = mkstemp(certificate);
@@ -285,19 +306,21 @@ class RotationTest : public IngressFixture {
 
             DataSinkCfg config;
             config.instruments.spot.pairs = config.instruments.usdMFutures.pairs = {"btcusdt"};
-            if (rotations) {
+            if (rotations || shutdown) {
                 config.instruments.usdMFutures.pairs.clear();
                 config.instruments.spot.streamTypes = {StreamType::TradeStream};
             }
             config.sCfg = cfg;
             config.sCfg.cliCpus = {1, 3, 1, 3, 1, 3};
             config.sCfg.downstreamCpu = 2;
-            config.time.wsLifetimeSeconds = pressure ? 82800 : lifetime;
+            config.time.wsLifetimeSeconds = pressure || shutdown ? 82800 : lifetime;
             QPool queues(config);
             SrbPool rings(config);
             std::atomic<bool> stop{};
             FailureState failure;
             QFeeder feeder(queues, rings, 2, stop);
+            if (shutdown)
+                feeder.budget = 4 * SRB::capacity;
             StreamSrv service(config, queues, stop, rings, failure);
             std::jthread consumer([&] {
                 check(feeder.run().has_value(), "queue admission");
@@ -323,13 +346,16 @@ class RotationTest : public IngressFixture {
             bool reconnect{};
             bool notice{}, early{};
             unsigned done{};
-            if (rotations) {
-                reuse(queues);
+            if (rotations || shutdown) {
+                if (rotations)
+                    reuse(queues);
+                else
+                    shutdownBurst(queues);
                 stop.store(true, std::memory_order_release);
             }
             while (active.load(std::memory_order_acquire)) {
                 step();
-                if (rotations)
+                if (rotations || shutdown)
                     continue;
                 if (pressure) {
                     if ((++iterations & 15) == 0) {
@@ -398,6 +424,12 @@ class RotationTest : public IngressFixture {
             consumer.join();
             check(unlink(certificate) == 0, "release test certificate");
             drain(queues);
+            if (shutdown) {
+                std::cout << "Shutdown under pressure sent=" << sent[0] << " received=" << received[0]
+                          << " status=" << failure.message() << std::endl;
+                check(!failure.failed() && sent == received && closes == 1, "incomplete final drain");
+                return;
+            }
             if (rotations) {
                 check(!failure.failed() && maxConcurrent == 2 && sent == received, "CID handoff failed");
                 check(closes == rotations + 1 && pongs == 2 * rotations, "unexpected reconnect or missing control");
@@ -439,18 +471,19 @@ int main(int argc, char **argv) {
         return Client::worker(argv);
     int lifetime = 4;
     const bool pressure = argc == 2 && std::string_view(argv[1]) == "burst";
+    const bool shutdown = argc == 2 && std::string_view(argv[1]) == "shutdown";
     unsigned rotations{};
     if (argc == 3 && std::string_view(argv[1]) == "reuse") {
         const auto end = argv[2] + std::strlen(argv[2]);
         auto [ptr, error] = std::from_chars(argv[2], end, rotations);
         check(error == std::errc{} && ptr == end && rotations >= 2 && rotations <= 5000, "switch count");
         lifetime = 3;
-    } else if (argc == 2 && !pressure) {
+    } else if (argc == 2 && !pressure && !shutdown) {
         const auto end = argv[1] + std::strlen(argv[1]);
         auto [ptr, error] = std::from_chars(argv[1], end, lifetime);
         check(error == std::errc{} && ptr == end && lifetime >= 4 && lifetime <= 82800, "lifetime");
     }
     assert(pinThread(0));
     RotationTest test;
-    test.run(lifetime, pressure, rotations);
+    test.run(lifetime, pressure, rotations, shutdown);
 }
