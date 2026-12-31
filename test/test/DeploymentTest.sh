@@ -21,6 +21,16 @@ topology 2 4 2 | awk -F, '{print $0 "," $3}' | mapCpus 1 |
     jq -e '.dpdkCpu==12 and .downstreamCpu==13 and .ingressCpus==[4,6,4,5,7,4]'
 if topology 1 1 2 | mapCpus 2>/dev/null; then exit 1; fi
 
+memoryType() {
+    barMemoryType 0x00000002a3000000 0x00000002a30fffff
+}
+
+pat='PAT: [mem 0x00000002a3000000-0x00000002a3100000]'
+[[ $(memoryType <<<"$pat write-combining") == write-combining ]]
+[[ $(memoryType <<<"$pat uncached-minus") == uncached-minus ]]
+[[ $(printf '%s\n' "$pat uncached" "$pat write-combining" | memoryType) == unknown ]]
+[[ $(memoryType <<<"PAT: [mem 0x00000002a3000000-0x00000002a3010000] write-combining") == unknown ]]
+
 routes='[{"dev":"eth1","dst":"default","prefsrc":"10.1.0.2","metric":513,"expires":100},
     {"dev":"eth1","table":"local","dst":"fe80::1"},{"dev":"eth0","dst":"default"}]'
 rules='[{"src":"10.1.0.2","table":"10001"}]'

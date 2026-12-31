@@ -88,6 +88,22 @@ pageCounter() {
     echo "/sys/devices/system/node/node$node/hugepages/hugepages-2048kB/nr_hugepages"
 }
 
+barMemoryType() {
+    local end
+    printf -v end '0x%016x' "$(($2 + 1))"
+    awk -v range="$1-$end]" '$1=="PAT:" && $2=="[mem" && $3==range {seen[$4]=1}
+        END {if (length(seen)==1) {for (type in seen) print type} else print "unknown"}'
+}
+
+inspectBar() {
+    local pci=$1 first last type=unknown list=/sys/kernel/debug/x86/pat_memtype_list
+    if [[ -r $list ]] && read -r first last _ < <(sed -n '3p' "/sys/bus/pci/devices/$pci/resource") &&
+        [[ $first =~ ^0x[[:xdigit:]]{16}$ && $last =~ ^0x[[:xdigit:]]{16}$ ]] && ((first)); then
+        type=$(barMemoryType "$first" "$last" < "$list") || type=unknown
+    fi
+    echo "ENA $pci driver=$(driverFor "$pci") BAR2 PAT=$type"
+}
+
 mapCpus() {
     awk -F, -v node="${1:-0}" '!/^#/ && $4+0==node { if (!seen[$2,$3]++) print $1; else siblings[++n]=$1 }
             END { for(i=1;i<=n;i++) print siblings[i] }' |
@@ -455,6 +471,7 @@ audit() {
         local pci name option
         pci=$(basename "$path")
         echo "$pci driver=$(driverFor "$pci") group=$(readlink "$path/iommu_group" || echo none)"
+        inspectBar "$pci"
         name=$(deviceFor "$pci") || continue
         cat "/sys/class/net/$name/address"
         for option in -i -g -l -T -k -x -S; do
@@ -491,11 +508,13 @@ case ${1:-status} in
     verify-bound)
         requireRoot
         requireBound "${3:-safe}"
+        if systemctl is-active --quiet unhuman-dpdk.service; then inspectBar "$(jq -er .dpdk_nic.pci "$cfg")"; fi
         ;;
     confirm)
         requireRoot
         requireBound safe
         verifyReceivers
+        inspectBar "$(jq -er .dpdk_nic.pci "$cfg")"
         systemctl stop "$timer.timer"
         ;;
     run|trial)
