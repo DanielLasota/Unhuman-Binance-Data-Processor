@@ -21,6 +21,18 @@ topology 2 4 2 | awk -F, '{print $0 "," $3}' | mapCpus 1 |
     jq -e '.dpdkCpu==12 and .downstreamCpu==13 and .ingressCpus==[4,6,4,5,7,4]'
 if topology 1 1 2 | mapCpus 2>/dev/null; then exit 1; fi
 
+routes='[{"dev":"eth1","dst":"default","prefsrc":"10.1.0.2","metric":513,"expires":100},
+    {"dev":"eth1","table":"local","dst":"fe80::1"},{"dev":"eth0","dst":"default"}]'
+rules='[{"src":"10.1.0.2","table":"10001"}]'
+renamed=$(jq -c 'reverse | map(select(.dev=="eth1") | .dev="ens8" | del(.expires))' <<<"$routes")
+printf '%s\n' "$routes" "$rules" "$renamed" "$rules" | sameNetwork ens8 10.1.0.2
+if printf '%s\n' "$routes" "$rules" "$renamed" '[]' | sameNetwork ens8 10.1.0.2; then exit 1; fi
+for change in 'del(.[0])' '.[1].metric=700' '.[1].dev="eth0"'; do
+    if printf '%s\n' "$routes" "$rules" "$(jq "$change" <<<"$renamed")" "$rules" | sameNetwork ens8 10.1.0.2; then
+        exit 1
+    fi
+done
+
 log='t Starting | Client 1 cid=true pid=26
 t Receiving | Client 0 cid=false pid=25
 t Receiving | Client 0 cid=true pid=27

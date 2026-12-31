@@ -177,12 +177,26 @@ preflight() {
     echo "Verified primary $primary $kernelBdf and secondary $data $bdf on node $node"
 }
 
+sameNetwork() {
+    jq -es --arg dev "$1" --arg ip "$2" '
+        def routes($nic): map(select(.dev==$nic) | del(.dev,.expires,.age)) | sort;
+        def rules: map(select(.src==$ip or .src==($ip+"/32"))) | sort;
+        (.[0] | map(select(.prefsrc==$ip) | .dev) | unique) as $before |
+        length==4 and ($before|length)==1 and
+        (.[0] | routes($before[0])) == (.[2] | routes($dev)) and
+        (.[1] | rules) == (.[3] | rules)' >/dev/null
+}
+
 restored() {
     local name=$1 address=$2 primary=$3
     ip -j -4 addr show dev "$name" | jq -e --arg ip "$address" 'any(.[0].addr_info[]?; .local==$ip)' >/dev/null &&
         ip -j -4 route show default dev "$name" | jq -e --arg ip "$address" 'any(.[]; .prefsrc==$ip)' >/dev/null &&
         [[ $(ip -4 -j route get 1.1.1.1 | jq -er '.[0].dev') == "$primary" ]] &&
-        [[ $(ip -4 -j route get 1.1.1.1 from "$address" | jq -er '.[0].dev') == "$name" ]]
+        [[ $(ip -4 -j route get 1.1.1.1 from "$address" | jq -er '.[0].dev') == "$name" ]] || return 1
+    if [[ -f $state/routes ]]; then
+        { cat "$state/routes" "$state/rules"; ip -j route show table all; ip -j rule; } |
+            sameNetwork "$name" "$address"
+    fi
 }
 
 rollback() {
