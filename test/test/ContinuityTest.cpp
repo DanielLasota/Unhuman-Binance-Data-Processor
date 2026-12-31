@@ -6,6 +6,21 @@
 int main() {
     using enum Continuity::Result;
     using enum Market;
+    Continuity restarted;
+    assert(!restarted.beginSnapshot());
+    restarted.requestSnapshot();
+    assert(restarted.beginSnapshot());
+    restarted.requestSnapshot();
+    restarted.finishSnapshot(100);
+    restarted.requestSnapshot();
+    assert(!restarted.beginSnapshot());
+    assert(restarted.depth(Spot, 95, 98, 0, true) == Continuous);
+    assert(restarted.depth(Spot, 99, 105, 0, true) == Recovered);
+    restarted.requestSnapshot();
+    assert(restarted.beginSnapshot());
+    restarted.finishSnapshot(104);
+    assert(restarted.depth(Spot, 106, 109, 0, true) == Stale);
+    assert(restarted.beginSnapshot());
     Continuity spot;
     assert(spot.trade(0) && spot.trade(1));
     assert(!spot.trade(1) && !spot.trade(3) && spot.trade(4));

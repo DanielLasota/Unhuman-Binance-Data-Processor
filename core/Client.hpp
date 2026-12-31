@@ -22,6 +22,10 @@ class Client {
             return channel.descriptor() >= 0 && channel.get().open.load(std::memory_order_acquire);
         }
 
+        bool isReceiving() const {
+            return receiving;
+        }
+
         bool rotationRequested() const {
             return channel.descriptor() >= 0 && channel.get().shutdownNotice.load(std::memory_order_acquire);
         }

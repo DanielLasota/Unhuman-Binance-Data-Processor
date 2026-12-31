@@ -311,6 +311,7 @@ class RotationTest : public IngressFixture {
                 config.instruments.spot.streamTypes = {StreamType::TradeStream};
             }
             config.sCfg = cfg;
+            config.sCfg.snapshots = !pressure && !rotations && !shutdown;
             config.sCfg.cliCpus = {1, 3, 1, 3, 1, 3};
             config.sCfg.downstreamCpu = 2;
             config.time.wsLifetimeSeconds = pressure || shutdown ? 82800 : lifetime;
@@ -448,6 +449,8 @@ class RotationTest : public IngressFixture {
                 return;
             }
             check(!failure.failed() && maxConcurrent == 5 && done == 3 && sent == received, "rotation failed");
+            for (auto market : {Market::Spot, Market::UsdMFutures})
+                check(queues.continuity.at(market).at("btcusdt").beginSnapshot(), "missing initial snapshot request");
             for (auto &[key, queue] : queues.qLookup)
                 std::visit(
                     [](auto &q) {

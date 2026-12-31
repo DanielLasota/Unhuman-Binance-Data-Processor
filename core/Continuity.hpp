@@ -45,6 +45,11 @@ class Continuity {
             return phase.compare_exchange_strong(expected, Phase::Fetching, std::memory_order_acq_rel);
         }
 
+        void requestSnapshot() {
+            auto expected = Phase::Idle;
+            phase.compare_exchange_strong(expected, Phase::Requested, std::memory_order_acq_rel);
+        }
+
         void finishSnapshot(std::optional<std::uint64_t> id) {
             auto expected = Phase::Fetching;
             if (id)

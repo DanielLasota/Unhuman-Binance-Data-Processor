@@ -116,10 +116,13 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
         stopFlag.store(true, std::memory_order_release);
     };
     bool cid = false;
+    bool requestSnapshots{};
     Clock::time_point deadline{}, nextDeadline{};
     while (!stopFlag.load(std::memory_order_acquire)) {
-        if (!oldC)
+        if (!oldC) {
             oldC = create(cid, deadline);
+            requestSnapshots = cfg.sCfg.snapshots && ap.streamType == StreamType::DifferenceDepthStream;
+        }
         const auto oldStatus = oldC->status();
         const auto newStatus = newC ? newC->status() : ClientStatus::Ok;
         if (fatal(oldStatus) || fatal(newStatus)) {
@@ -161,6 +164,11 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
             if (overlap.owns_lock() && !newC)
                 newC = create(!cid, nextDeadline);
             continue;
+        }
+        if (requestSnapshots && oldC->isReceiving()) {
+            requestSnapshots = false;
+            for (auto &[pair, sequence] : qPool.continuity.at(ap.market))
+                sequence.requestSnapshot();
         }
         if (!newC && oldC->isOpen() && (Clock::now() >= deadline || oldC->rotationRequested()) && overlap.try_lock()) {
             if (oldC->rotationRequested())

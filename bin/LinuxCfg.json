@@ -75,7 +75,7 @@
   "sCfg": {
     "savePath": "../dump/",
     "showLogo": true,
-    "snapshots": false,
+    "snapshots": true,
     "connTimeOutS": 15,
     "spotTradeIp": "",
     "spotDepthIp": "",
