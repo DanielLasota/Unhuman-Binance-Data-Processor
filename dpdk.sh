@@ -215,6 +215,20 @@ restored() {
     fi
 }
 
+waitForNetwork() {
+    local consecutive=0
+    for _ in {1..30}; do
+        if restored "$@"; then
+            consecutive=$((consecutive + 1))
+            if ((consecutive == 4)); then return 0; fi
+        else
+            consecutive=0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
 rollback() {
     if [[ ! -f $state/device ]]; then
         echo "No active binding"
@@ -259,11 +273,7 @@ rollback() {
             rmmod "$module" || echo "Still in use: $module"
         fi
     done
-    for _ in {1..30}; do
-        restored "$name" "$address" "$primary" && break
-        sleep 1
-    done
-    if ! restored "$name" "$address" "$primary"; then
+    if ! waitForNetwork "$name" "$address" "$primary"; then
         [[ $(deviceFor "$bdf") == "$name" && $(driverFor "$bdf") == ena && "$name" != "$primary" &&
             $(ip -4 -j route get 1.1.1.1 | jq -er '.[0].dev') == "$primary" &&
             -z $(ip route show default dev "$name") && -z $(ip -4 -o addr show dev "$name") ]] ||
@@ -274,11 +284,7 @@ rollback() {
         echo "$bdf" > /sys/bus/pci/drivers_probe
         udevadm settle --timeout=10
         name=$(deviceFor "$bdf")
-        for _ in {1..30}; do
-            restored "$name" "$address" "$primary" && break
-            sleep 1
-        done
-        restored "$name" "$address" "$primary" || fail "DHCP is pending, inspect networkctl status $name"
+        waitForNetwork "$name" "$address" "$primary" || fail "DHCP is pending, inspect networkctl status $name"
     fi
     ip route get 1.1.1.1
     ip -br address show dev "$name"

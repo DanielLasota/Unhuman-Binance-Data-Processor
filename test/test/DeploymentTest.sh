@@ -43,6 +43,20 @@ for change in 'del(.[0])' '.[1].metric=700' '.[1].dev="eth0"'; do
     fi
 done
 
+(
+    sleep() { [[ $1 == 1 ]]; }
+    restored() {
+        [[ $* == 'ens8 10.1.0.2 eth0' ]] || exit 1
+        calls=$((calls + 1))
+        ((calls != 3 && calls != 5))
+    }
+    calls=0
+    waitForNetwork ens8 10.1.0.2 eth0
+    [[ $calls == 9 ]]
+    restored() { return 1; }
+    if waitForNetwork ens8 10.1.0.2 eth0; then exit 1; fi
+)
+
 log='t Starting | Client 1 cid=true pid=26
 t Receiving | Client 0 cid=false pid=25
 t Receiving | Client 0 cid=true pid=27
