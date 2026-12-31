@@ -94,9 +94,10 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
     std::unique_ptr<Client> oldC;
     std::unique_ptr<Client> newC;
     std::unique_lock overlap(overlapLock, std::defer_lock);
-    auto create = [&](bool cid) {
+    auto create = [&](bool cid, Clock::time_point &deadline) {
         auto client = std::make_unique<Client>(ap, cid, srbPool.getSrb(ap.market, ap.streamType, cid), cfg.sCfg);
         client->run(network);
+        deadline = Clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
         return client;
     };
     auto fatal = [&](ClientStatus status) {
@@ -115,12 +116,10 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
         stopFlag.store(true, std::memory_order_release);
     };
     bool cid = false;
-    Clock::time_point deadline{};
+    Clock::time_point deadline{}, nextDeadline{};
     while (!stopFlag.load(std::memory_order_acquire)) {
-        if (!oldC) {
-            oldC = create(cid);
-            deadline = Clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-        }
+        if (!oldC)
+            oldC = create(cid, deadline);
         const auto oldStatus = oldC->status();
         const auto newStatus = newC ? newC->status() : ClientStatus::Ok;
         if (fatal(oldStatus) || fatal(newStatus)) {
@@ -135,7 +134,7 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
             oldC = std::move(newC);
             cid = oldC->cid;
             overlap.unlock();
-            deadline = Clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
+            deadline = nextDeadline;
             std::cout << std::format(
                 "{} Switched | {} {} cid={}\n",
                 getUtcIsoTs(),
@@ -160,7 +159,7 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
             if (!sleepWithFlagCheck(stopFlag, 1s))
                 break;
             if (overlap.owns_lock() && !newC)
-                newC = create(!cid);
+                newC = create(!cid, nextDeadline);
             continue;
         }
         if (!newC && oldC->isOpen() && (Clock::now() >= deadline || oldC->rotationRequested()) && overlap.try_lock()) {
@@ -174,7 +173,7 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
                              )
                           << std::flush;
             q.setSwitchingWsMode();
-            newC = create(!cid);
+            newC = create(!cid, nextDeadline);
         }
         std::this_thread::sleep_for(10ms);
     }

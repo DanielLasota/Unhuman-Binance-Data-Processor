@@ -37,6 +37,7 @@ class RotationTest : public IngressFixture {
         unsigned pings{};
         unsigned pongs{};
         unsigned closes{};
+        unsigned rotations{};
 
         static std::string event(unsigned lane, unsigned id) {
             const auto key = lane % 2 ? "depth@100ms" : "trade";
@@ -105,7 +106,7 @@ class RotationTest : public IngressFixture {
                 peer.open = true;
                 request.clear();
                 ++accepted[slot];
-                if (slot == 1 && accepted[slot] == 1) {
+                if (!rotations && slot == 1 && accepted[slot] == 1) {
                     write(peer, std::string_view("\x88\x02\x03\xe8", 4));
                     peer.closing = true;
                 }
@@ -199,8 +200,66 @@ class RotationTest : public IngressFixture {
             return pings == 4 * count / batch && pongs == pings && received == sent;
         }
 
+        void reuse(QPool &queues) {
+            auto await = [&](auto ready, auto deadline) {
+                while (!ready()) {
+                    step();
+                    if ((++iterations & 63) == 0) {
+                        drain(queues);
+                        check(Clock::now() < deadline, "CID reuse or session age timeout");
+                    }
+                }
+            };
+            auto &first = peers[0];
+            await(
+                [&] {
+                    return first && first->open;
+                },
+                Clock::now() + 8s
+            );
+            for (unsigned turn = 0; turn < rotations; ++turn) {
+                auto &current = peers[turn & 1];
+                auto &next = peers[1 - (turn & 1)];
+                if (turn != 1)
+                    write(*current, frame(R"({"stream":"!serverShutdown","data":{"e":"serverShutdown","T":1}})"));
+                await(
+                    [&] {
+                        return next && next->open;
+                    },
+                    Clock::now() + (turn == 1 ? 2s : 8s)
+                );
+                if (!turn) {
+                    const auto time = Clock::now() + 3300ms;
+                    await(
+                        [&] {
+                            return Clock::now() >= time;
+                        },
+                        time + 2s
+                    );
+                }
+                const auto bytes = frame(event(0, ++sent[0])) + "\x89\x01X";
+                write(*current, bytes);
+                write(*next, bytes);
+                pings += 2;
+                await(
+                    [&] {
+                        return !current && sent == received && pings == pongs;
+                    },
+                    Clock::now() + 8s
+                );
+            }
+            write(*peers[rotations & 1], frame(event(0, ++sent[0])));
+            await(
+                [&] {
+                    return sent == received;
+                },
+                Clock::now() + 8s
+            );
+        }
+
     public:
-        void run(int lifetime, bool pressure) {
+        void run(int lifetime, bool pressure, unsigned switches) {
+            rotations = switches;
             char certificate[] = "rotation-cert-XXXXXX";
             const int file = mkstemp(certificate);
             check(file >= 0, "test trust file");
@@ -226,6 +285,10 @@ class RotationTest : public IngressFixture {
 
             DataSinkCfg config;
             config.instruments.spot.pairs = config.instruments.usdMFutures.pairs = {"btcusdt"};
+            if (rotations) {
+                config.instruments.usdMFutures.pairs.clear();
+                config.instruments.spot.streamTypes = {StreamType::TradeStream};
+            }
             config.sCfg = cfg;
             config.sCfg.cliCpus = {1, 3, 1, 3, 1, 3};
             config.sCfg.downstreamCpu = 2;
@@ -260,8 +323,14 @@ class RotationTest : public IngressFixture {
             bool reconnect{};
             bool notice{}, early{};
             unsigned done{};
+            if (rotations) {
+                reuse(queues);
+                stop.store(true, std::memory_order_release);
+            }
             while (active.load(std::memory_order_acquire)) {
                 step();
+                if (rotations)
+                    continue;
                 if (pressure) {
                     if ((++iterations & 15) == 0) {
                         check(Clock::now() < begin + 40s, "concurrent burst timeout");
@@ -329,6 +398,13 @@ class RotationTest : public IngressFixture {
             consumer.join();
             check(unlink(certificate) == 0, "release test certificate");
             drain(queues);
+            if (rotations) {
+                check(!failure.failed() && maxConcurrent == 2 && sent == received, "CID handoff failed");
+                check(closes == rotations + 1 && pongs == 2 * rotations, "unexpected reconnect or missing control");
+                check(accepted[0] == rotations / 2 + 1 && accepted[1] == (rotations + 1) / 2, "CID counts");
+                std::cout << rotations << " rotations with CID reuse, " << pongs << " Pongs, no gaps\n";
+                return;
+            }
             if (pressure) {
                 check(!failure.failed() && maxConcurrent == 4 && sent == received, "burst delivery failed");
                 check(closes == 4 && pongs == 3072 && pongs == pings && ackPackets > pongs, "control starvation");
@@ -363,12 +439,18 @@ int main(int argc, char **argv) {
         return Client::worker(argv);
     int lifetime = 4;
     const bool pressure = argc == 2 && std::string_view(argv[1]) == "burst";
-    if (argc == 2 && !pressure) {
+    unsigned rotations{};
+    if (argc == 3 && std::string_view(argv[1]) == "reuse") {
+        const auto end = argv[2] + std::strlen(argv[2]);
+        auto [ptr, error] = std::from_chars(argv[2], end, rotations);
+        check(error == std::errc{} && ptr == end && rotations >= 2 && rotations <= 5000, "switch count");
+        lifetime = 3;
+    } else if (argc == 2 && !pressure) {
         const auto end = argv[1] + std::strlen(argv[1]);
         auto [ptr, error] = std::from_chars(argv[1], end, lifetime);
         check(error == std::errc{} && ptr == end && lifetime >= 4 && lifetime <= 82800, "lifetime");
     }
     assert(pinThread(0));
     RotationTest test;
-    test.run(lifetime, pressure);
+    test.run(lifetime, pressure, rotations);
 }
