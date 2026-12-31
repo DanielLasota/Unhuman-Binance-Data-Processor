@@ -8,7 +8,6 @@ struct sCfg {
         std::string savePath = "../dump/";
         bool showLogo = true;
         bool snapshots = true;
-        std::size_t srbCapacityBytes{};
         int connTimeOutS{};
         int uploadRetryIntervalS{};
         int emergencyRetryIntervalS{};

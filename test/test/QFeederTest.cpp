@@ -16,7 +16,6 @@
 DataSinkCfg makeCfg() {
     DataSinkCfg cfg;
     cfg.instruments.spot.pairs = {"btcusdt", "ethusdt"};
-    cfg.sCfg.srbCapacityBytes = 65536;
     cfg.sCfg.connTimeOutS = 15;
     cfg.sCfg.uploadRetryIntervalS = 5;
     cfg.sCfg.emergencyRetryIntervalS = 3600;
@@ -183,7 +182,6 @@ void checkBacklogWithoutAlignment(bool oldCid) {
 void checkConcurrentDrain(bool acceptedCid) {
     auto cfg = makeCfg();
     cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
-    cfg.sCfg.srbCapacityBytes = 1024;
     QPool qPool(cfg);
     SrbPool srbPool(cfg);
     auto &q = std::get<TradeQueue>(*qPool.getQueue(Market::Spot, StreamType::TradeStream));

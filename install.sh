@@ -3,6 +3,7 @@ set -euo pipefail
 
 sudo dnf install -y git gcc gcc-c++ gcc14 gcc14-c++ binutils make ninja-build \
     openssl openssl-devel ca-certificates python3 python3-pip tar gzip unzip nano
+sudo yum install -y tmux
 sudo update-ca-trust
 
 sudo tee /etc/yum.repos.d/oneAPI.repo >/dev/null <<'EOF'

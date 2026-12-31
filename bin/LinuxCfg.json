@@ -63,7 +63,6 @@
     "savePath": "../dump/",
     "showLogo": true,
     "snapshots": false,
-    "srbCapacityBytes": 16777216,
     "connTimeOutS": 15,
     "spotTradeIp": "13.193.230.210",
     "spotDepthIp": "",

@@ -1,19 +1,7 @@
 #include "core/SRB.hpp"
 #include <algorithm>
-#include <bit>
 #include <cstring>
-#include <limits>
-#include <stdexcept>
 
-
-SRB::SRB(const std::size_t capacity):
-    capacity(capacity),
-    mask(capacity - 1) {
-    if (!std::has_single_bit(capacity) || capacity <= metaSize ||
-        capacity - metaSize > std::numeric_limits<std::uint32_t>::max())
-        throw std::invalid_argument("SRB capacity must be a power of two between 16 bytes and 4 GiB");
-    data = std::make_unique<char[]>(capacity);
-}
 
 void SRB::copyIn(const std::size_t pos, const char *src, const std::size_t ln) const noexcept {
     if (!ln)

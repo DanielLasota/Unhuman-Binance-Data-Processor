@@ -20,7 +20,6 @@ class ClientBenchmark {
 };
 
 namespace {
-constexpr std::size_t ringBytes = 64 * 1024 * 1024;
 constexpr auto unavailable = std::numeric_limits<double>::quiet_NaN();
 constexpr std::array threadNames{"Sender", "Client", "Consumer"};
 constexpr std::array counterNames{"cycles/msg", "instructions/msg", "cache misses/msg", "branch misses/msg", "IPC"};
@@ -284,7 +283,7 @@ Delivery measureCapacity(
     const std::vector<int> &cpus,
     const Fixture &fixture
 ) {
-    SRB ring(ringBytes);
+    SRB ring;
     Replay replay(fixture);
     auto sender = replay.launch(context, listener, cpus[0], fixture, Receiver::Tcp);
     std::latch warmed(1);
@@ -344,9 +343,8 @@ auto runTrial(
     config.connTimeOutS = 15;
     config.uploadRetryIntervalS = 1;
     config.emergencyRetryIntervalS = 1;
-    config.srbCapacityBytes = ringBytes;
     config.downstreamCpu = cpus[2];
-    SRB ring(config.srbCapacityBytes);
+    SRB ring;
     Client client({Market::UsdMFutures, streamType, {"ethusdt"}, {}}, false, ring, config);
     std::ostringstream lifecycleMessages;
     struct RestoreOutput {
@@ -472,7 +470,7 @@ void benchmark(
     const Fixture fixture(file);
     const auto type =
         std::string_view(file) == "UsdMFuturesTrade.tsv" ? StreamType::TradeStream : StreamType::DifferenceDepthStream;
-    std::cout << "\n=== " << file << " ===\nSRB " << ringBytes / 1048576 << " MiB, starting full validation\n";
+    std::cout << "\n=== " << file << " ===\nSRB " << SRB::capacity / 1048576 << " MiB, starting full validation\n";
     const auto validated = runTrial<RunMode::Validate>(context, listener, address, cpus, type, fixture);
     std::cout << "Validated " << batchMessages + messages << " ordered payloads byte for byte, " << validated.protocol
               << ", measured ciphertext " << validated.ciphertextBytes << " bytes\n"

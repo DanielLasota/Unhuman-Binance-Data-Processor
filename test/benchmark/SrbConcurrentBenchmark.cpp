@@ -33,7 +33,6 @@ constexpr std::size_t messagesPerRun = 1'000'000;
 constexpr int warmups = 3;
 constexpr int measuredRuns = 15;
 constexpr int sampleStride = 7;
-constexpr std::array ringSizesKiB{64, 256, 1024, 4096, 16384, 65536};
 static_assert(messagesPerRun % uniqueMessages == 0);
 
 Records loadRecords(const char *file) {
@@ -185,12 +184,12 @@ void printSummaryMetrics(const Run &median) {
     row("Failed put attempts", 100.0 * median.failed / (messagesPerRun + median.failed), "%");
 }
 
-Run benchmark(const char *stream, const Records &records, std::size_t ringBytes, double nsPerTick) {
-    SRB ring(ringBytes);
+void benchmark(const char *stream, const Records &records, double nsPerTick) {
+    SRB ring;
     std::string msg;
     std::size_t payloadBytes = 0;
     for (const auto &[rxTs, payload] : records) {
-        if (payload.size() > ringBytes - SRB::metaSize)
+        if (payload.size() > SRB::capacity - SRB::metaSize)
             throw std::runtime_error("Benchmark record exceeds ring capacity");
         payloadBytes += payload.size();
         if (payload.size() > msg.capacity())
@@ -244,10 +243,7 @@ Run benchmark(const char *stream, const Records &records, std::size_t ringBytes,
     row("Parameter", "Value");
     row("Producer CPU", benchmarkCpu("client_cpu"));
     row("Consumer CPU", benchmarkCpu("receiver_cpu"));
-    if (ringBytes < 1024 * 1024)
-        row("Ring capacity", ringBytes / 1024, " KiB");
-    else
-        row("Ring capacity", ringBytes / (1024 * 1024), " MiB");
+    row("Ring capacity", SRB::capacity / 1048576, " MiB");
     row("Unique messages", records.size());
     row("Messages per run", messagesPerRun);
     row("Warmup runs", warmups);
@@ -257,7 +253,6 @@ Run benchmark(const char *stream, const Records &records, std::size_t ringBytes,
     row("T1 last put - T0", median.producerSeconds * 1000, " ms");
     row("T2 last get - T0", median.consumerSeconds * 1000, " ms");
     row("=====================================================================", "", "");
-    return median;
 }
 }
 
@@ -267,23 +262,8 @@ int main() try {
     const auto nsPerTick = nanosecondsPerTick();
     const auto trade = loadRecords("UsdMFuturesTrade.tsv");
     const auto depth = loadRecords("UsdMFuturesDepth.tsv");
-    struct Result {
-            const char *stream;
-            int ringKiB;
-            Run median;
-    };
-    std::vector<Result> results;
-    for (const auto &[stream, records] : {std::pair{"Trade", &trade}, std::pair{"Depth", &depth}}) {
-        for (const auto kib : ringSizesKiB)
-            results.push_back({stream, kib, benchmark(stream, *records, kib * 1024, nsPerTick)});
-    }
-
-    std::cout << "\nSRB Concurrent - Summary\n";
-    for (const auto &[stream, kib, median] : results) {
-        std::cout << '\n' << stream << " - SRB " << (kib < 1024 ? kib : kib / 1024) << (kib < 1024 ? " KiB" : " MiB")
-                  << '\n';
-        printSummaryMetrics(median);
-    }
+    benchmark("Trade", trade, nsPerTick);
+    benchmark("Depth", depth, nsPerTick);
 } catch (const std::exception &error) {
     std::cerr << "SrbConcurrentBenchmark failed: " << error.what() << '\n';
     return 1;
@@ -309,7 +289,7 @@ int main() try {
         Pole	Znaczenie
         Producer CPU	Identyfikator logicznego CPU producenta.
         Consumer CPU	Identyfikator logicznego CPU konsumenta.
-        Ring capacity	Pojemność SRB w bajtach, wyrażona w KiB lub MiB.
+        Ring capacity	Pojemność SRB w bajtach, wyrażona w MiB.
         Unique messages	Liczba różnych rekordów źródłowych – 10 000.
         Messages per run	Liczba wiadomości przetwarzanych w jednym przebiegu – 1 mln.
         Warmup runs	Liczba przebiegów rozgrzewających – 3.

@@ -20,9 +20,8 @@ inline std::size_t apSrbIdx(Market m, const StreamType st) {
 
 class SRB {
     public:
+        static constexpr std::size_t capacity = 1 << 20;
         static constexpr std::size_t metaSize = sizeof(std::uint64_t) + sizeof(std::uint32_t);
-
-        explicit SRB(std::size_t capacity); //todo: add const std::size_t maxMsgBytes
 
         [[gnu::always_inline]] bool putNowait(const std::string_view msg, const std::uint64_t ts) noexcept {
             const auto pos = write.load(std::memory_order_relaxed);
@@ -113,9 +112,8 @@ class SRB {
 
         void copyOut(std::size_t pos, char *destination, std::size_t ln) const noexcept;
 
-        const std::size_t capacity;
-        const std::size_t mask;
-        std::unique_ptr<char[]> data;
+        static constexpr std::size_t mask = capacity - 1;
+        std::unique_ptr<char[]> data = std::make_unique<char[]>(capacity);
 
         alignas(64) std::atomic<std::size_t> write{0};
         std::size_t cachedRead = 0;
