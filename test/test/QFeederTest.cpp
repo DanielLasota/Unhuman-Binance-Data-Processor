@@ -339,12 +339,47 @@ void checkSignatures() {
     assert(DepthQueue::SwitchingWsStrategy::delEventTs(R"("E":)" + digits + ",tail") == "tail");
 }
 
+void checkDepthWindows() {
+    using Window = std::deque<std::string>;
+    std::mt19937 random(55);
+    for (int width : {0, 1, 2, 18, 19, 64}) {
+        for (int i = 0; i < 256; ++i) {
+            std::map<bool, Window> windows;
+            auto &a = windows[false];
+            auto &b = windows[true];
+            for (int j = 0; j < width; ++j)
+                a.push_back(R"({"stream":"asset)" + std::to_string(j) + R"(@depth@100ms","data":{}})");
+            if (width > 1 && i % 4 == 1)
+                a.back() = a.front();
+            b = a;
+            if (width && i % 4 == 2)
+                b[random() % width].push_back(' ');
+            if (width && i % 4 == 3)
+                std::swap(b.front(), b.back());
+            if (width && i % 7 == 1)
+                a.pop_front();
+            if (i % 11 == 2)
+                b.push_back("{}");
+            const auto unique = [&](const Window &entries) {
+                std::set<std::string> names;
+                for (const auto &entry : entries)
+                    names.insert(streamName(entry));
+                return names.size() == static_cast<unsigned>(width);
+            };
+            const bool expected =
+                a.size() == static_cast<unsigned>(width) && b.size() == a.size() && unique(a) && unique(b) && a == b;
+            assert(DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(width, windows) == expected);
+        }
+    }
+}
+
 int main() {
     QFeederTest::pressure(true);
     QFeederTest::pressure(false);
     QFeederTest::pressure(false, true);
     QFeederTest::invalidDuringSwitch();
     checkSignatures();
+    checkDepthWindows();
     for (int order = 0; order < 3; ++order)
         checkAlternating(order);
     checkSingleRing(false);

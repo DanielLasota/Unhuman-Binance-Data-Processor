@@ -67,21 +67,13 @@ bool DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
         secondLastThrow.size() != static_cast<std::size_t>(pairsAmount))
         return false;
 
-    std::set<std::string> lastThrowStreamsSet;
-    std::set<std::string> secondLastThrowStreamsSet;
-
-    for (const auto &entry : lastThrow)
-        lastThrowStreamsSet.insert(streamName(entry));
-
-    for (const auto &entry : secondLastThrow)
-        secondLastThrowStreamsSet.insert(streamName(entry));
-
-    if (lastThrowStreamsSet.size() != static_cast<std::size_t>(pairsAmount) ||
-        secondLastThrowStreamsSet.size() != static_cast<std::size_t>(pairsAmount))
+    if (lastThrow != secondLastThrow)
         return false;
-
-
-    return lastThrow == secondLastThrow;
+    std::set<std::string> streams;
+    for (const auto &entry : lastThrow)
+        if (!streams.insert(streamName(entry)).second)
+            return false;
+    return true;
 }
 
 void DepthQueue::SwitchingWsStrategy::setNewClientIdAsAccepted() {
