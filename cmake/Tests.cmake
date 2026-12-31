@@ -1,11 +1,10 @@
 add_library(ubdp_test_options INTERFACE)
 target_link_libraries(ubdp_test_options INTERFACE ubdp_options)
 
-if(WIN32)
-    target_compile_options(ubdp_test_options INTERFACE /WX /UNDEBUG)
-else()
-    target_compile_options(ubdp_test_options INTERFACE -Werror -UNDEBUG)
-endif()
+target_compile_options(ubdp_test_options INTERFACE -Werror -UNDEBUG)
+
+add_test(NAME DeploymentTest COMMAND bash test/test/DeploymentTest.sh)
+set_tests_properties(DeploymentTest PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
 add_executable(URLFactoryTest test/test/URLFactoryTest.cpp core/URLFactory.cpp)
 target_link_libraries(URLFactoryTest PRIVATE ubdp_test_options)
@@ -77,7 +76,7 @@ foreach(queueType IN ITEMS TradeQueue DepthQueue)
     set_tests_properties(${testTarget} PROPERTIES LABELS "${queueType}" TIMEOUT 60)
 endforeach()
 
-find_package(OpenSSL 1.1.1 QUIET COMPONENTS SSL)
+find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL)
 find_program(wsOpenSslCli openssl)
 if(TARGET OpenSSL::SSL AND wsOpenSslCli)
     set(wsCert "${CMAKE_CURRENT_BINARY_DIR}/wsFixtureCert.pem")

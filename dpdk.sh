@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-project=$(cd -- "$(dirname -- "$0")" && pwd)
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 state=/run/unhuman-dpdk
 huge=/dev/hugepages/unhuman
 timer=unhuman-dpdk-rollback
@@ -74,9 +74,22 @@ discover() {
         '{dpdk_nic:($secondary + {gateway:$gateway}),non_dpdk_nic:($primary | del(.prefix))}'
 }
 
-cpuMap() {
-    LC_ALL=C lscpu -b -p=CPU,CORE,SOCKET |
-        awk -F, '!/^#/ { if (!seen[$2,$3]++) print $1; else siblings[++n]=$1 }
+nicNode() {
+    local node
+    node=$(cat "/sys/bus/pci/devices/$1/numa_node")
+    if [[ $node == -1 && ! -d /sys/devices/system/node/node1 ]]; then node=0; fi
+    [[ $node =~ ^[0-9]+$ && -d /sys/devices/system/node/node$node ]] || fail "Unknown ENA NUMA node"
+    echo "$node"
+}
+
+pageCounter() {
+    local node
+    node=$(nicNode "$1")
+    echo "/sys/devices/system/node/node$node/hugepages/hugepages-2048kB/nr_hugepages"
+}
+
+mapCpus() {
+    awk -F, -v node="${1:-0}" '!/^#/ && $4+0==node { if (!seen[$2,$3]++) print $1; else siblings[++n]=$1 }
             END { for(i=1;i<=n;i++) print siblings[i] }' |
         jq -es 'if length >= 6 then
             {downstreamCpu:.[5], dpdkCpu:.[4], ingressCpus:[.[0],.[2],.[0],.[1],.[3],.[0]]}
@@ -86,7 +99,7 @@ cpuMap() {
 }
 
 initConfig() {
-    local source=${1:-"$project/bin/LinuxCfg.json"} actual cpus output
+    local source=${1:-"$project/bin/LinuxCfg.json"} actual cpus output node
     umask 077
     actual=$(discover)
     if [[ -e $cfg ]]; then
@@ -95,7 +108,8 @@ initConfig() {
         echo "Existing configuration preserved in $cfg"
         return
     fi
-    cpus=$(cpuMap)
+    node=$(nicNode "$(jq -er .dpdk_nic.pci <<<"$actual")")
+    cpus=$(LC_ALL=C lscpu -b -p=CPU,CORE,SOCKET,NODE | mapCpus "$node")
     mkdir -p "$(dirname "$cfg")"
     if [[ -n ${1:-} ]]; then
         [[ $(realpath "$(dirname "$source")") == "$(realpath "$(dirname "$cfg")")" ]] ||
@@ -142,7 +156,8 @@ preflight() {
     address=$(jq -er '.dpdk_nic.address' <<<"$actual")
     primaryIp=$(jq -er '.non_dpdk_nic.address' <<<"$actual")
     checkSessions
-    local cpus cpu
+    local cpus cpu node
+    node=$(nicNode "$bdf")
     cpus=$(jq -er '.sCfg | select((.ingressCpus|length)==6 and .dpdkCpu!=.downstreamCpu) |
         [.dpdkCpu,.downstreamCpu,.ingressCpus[]] | unique[]' "$cfg") || fail "Invalid CPU mapping"
     while read -r cpu; do
@@ -150,6 +165,8 @@ preflight() {
             (! -f /sys/devices/system/cpu/cpu$cpu/online || $(cat "/sys/devices/system/cpu/cpu$cpu/online") == 1) ]] ||
             fail "Offline CPU $cpu"
     done <<<"$cpus"
+    cpu=$(jq -er .sCfg.dpdkCpu "$cfg")
+    [[ -d /sys/devices/system/cpu/cpu$cpu/node$node ]] || fail "PMD CPU must be on ENA node $node"
     restored "$data" "$address" "$primary" || fail "Secondary source route unavailable"
     [[ $(cat "/sys/bus/pci/devices/$bdf/driver_override") == '(null)' ]] || fail "Existing PCI override"
     systemctl is-active --quiet systemd-networkd || fail "Rollback requires Amazon Linux systemd-networkd"
@@ -157,7 +174,7 @@ preflight() {
     [[ $(awk '/Hugepagesize:/{print $2}' /proc/meminfo) == 2048 ]] || fail "Require 2 MiB hugepages"
     [[ $(ip -j -4 route get 169.254.169.254 | jq -er '.[0].dev') == "$primary" ]] ||
         fail "IMDS must use the primary ENI"
-    echo "Verified primary $primary $kernelBdf and secondary $data $bdf"
+    echo "Verified primary $primary $kernelBdf and secondary $data $bdf on node $node"
 }
 
 restored() {
@@ -173,7 +190,7 @@ rollback() {
         echo "No active binding"
         return
     fi
-    local bdf kernelBdf originalPages mode address driver name module primary
+    local bdf kernelBdf originalPages mode address driver name module primary counter
     read -r bdf kernelBdf originalPages mode address <"$state/device"
     checkPci "$bdf"
     checkPci "$kernelBdf"
@@ -202,8 +219,10 @@ rollback() {
         find "$huge" -maxdepth 1 -type f -name 'unhuman*' -delete
         rmdir "$huge"
     fi
-    if [[ -f $state/pages && $(cat /proc/sys/vm/nr_hugepages) == "$(cat "$state/pages")" ]]; then
-        echo "$originalPages" > /proc/sys/vm/nr_hugepages
+    counter=$(pageCounter "$bdf")
+    if [[ -f $state/pages && $(cat "$counter") == "$(cat "$state/pages")" ]]; then
+        echo "$originalPages" > "$counter"
+        [[ $(cat "$counter") == "$originalPages" ]] || fail "Hugepage release incomplete"
     fi
     for module in vfio_pci vfio_pci_core vfio_iommu_type1 vfio irqbypass; do
         if [[ -e $state/new-$module && -d /sys/module/$module ]]; then
@@ -262,7 +281,7 @@ bindNic() {
     [[ $(systemctl show unhuman-dpdk.service -p LoadState --value) == not-found ]] ||
         fail "Existing service requires inspection"
     preflight
-    local pci="/sys/bus/pci/devices/$bdf" group module originalPages pages
+    local pci="/sys/bus/pci/devices/$bdf" group module originalPages pages counter
     if [[ $mode == temporary ]]; then
         [[ ! -L $pci/iommu_group && ! -d /sys/module/vfio ]] || fail "Trial requires unused VFIO and absent IOMMU"
         echo "Temporary VFIO no-IOMMU: DMA is unisolated, kernel taint can persist until reboot"
@@ -271,7 +290,8 @@ bindNic() {
         [[ $(find -L "$pci/iommu_group/devices" -mindepth 1 -maxdepth 1 | wc -l) == 1 ]] || fail "IOMMU group shared"
         [[ ! -e $unsafeFile || $(cat "$unsafeFile") == N ]] || fail "Unsafe VFIO was already enabled"
     fi
-    originalPages=$(cat /proc/sys/vm/nr_hugepages)
+    counter=$(pageCounter "$bdf")
+    originalPages=$(cat "$counter")
     pages=$((originalPages + 128))
     [[ $(awk '/MemAvailable:/{print $2}' /proc/meminfo) -gt 1048576 ]] || fail "Insufficient free memory"
     install -d -m 700 "$state"
@@ -288,8 +308,8 @@ bindNic() {
         /bin/bash "$state/Rollback.sh" rollback
     systemctl is-active --quiet "$timer.timer"
     echo "$pages" > "$state/pages"
-    echo "$pages" > /proc/sys/vm/nr_hugepages
-    cat /proc/sys/vm/nr_hugepages > "$state/pages"
+    echo "$pages" > "$counter"
+    cat "$counter" > "$state/pages"
     [[ $(cat "$state/pages") == "$pages" ]] || fail "Hugepage reservation incomplete"
     install -d -m 700 -o "$uid" "$huge"
     modprobe vfio-pci
@@ -333,6 +353,49 @@ requireBound() {
     fi
 }
 
+receivingClients() {
+    awk '$2=="Receiving" && $3=="|" && $4=="Client" && $5 ~ /^[0-3]$/ && $6 ~ /^cid=(true|false)$/ &&
+             $7 ~ /^pid=[1-9][0-9]*$/ {active[$5,$6]=substr($7,5)}
+         $2=="Closed" && $3=="|" && $4=="Client" {delete active[$5,$6]}
+         END {for(pair in active) {split(pair, fields, SUBSEP); print fields[1],active[pair]}}'
+}
+
+trialConfig() {
+    jq -e '.saveTarget=="json" and .blobConnParamsEnv==null and .blobConnParams==null and
+        (.sCfg.snapshots==false or (.sCfg.snapshots==true and (.time.snapshotIntervalSeconds|type)=="number"
+        and .time.snapshotIntervalSeconds>=20 and
+        ([.instruments[] | if type=="array" then . else .pairs end | length] | add)<=2))' >/dev/null
+}
+
+verifyReceivers() {
+    local invocation group parent pid lane clients status descriptor target
+    systemctl is-active --quiet unhuman-dpdk.service
+    invocation=$(systemctl show unhuman-dpdk.service -p InvocationID --value)
+    group=$(systemctl show unhuman-dpdk.service -p ControlGroup --value)
+    parent=$(systemctl show unhuman-dpdk.service -p MainPID --value)
+    [[ $invocation =~ ^[a-f0-9]{32}$ && $group == /* && $parent =~ ^[1-9][0-9]*$ ]] ||
+        fail "Missing service invocation"
+    clients=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat | receivingClients)
+    [[ $(awk '{print $1}' <<<"$clients" | sort -u | paste -sd, -) == 0,1,2,3 ]] ||
+        fail "Four active lanes must have published data before disarming rollback"
+    while read -r lane pid; do
+        status=/proc/$pid/status
+        grep -qx "$pid" "/sys/fs/cgroup$group/cgroup.procs" &&
+            grep -Eq "^PPid:[[:space:]]+$parent$" "$status" &&
+            grep -Eq '^Name:[[:space:]]+UnhumanClient$' "$status" &&
+            grep -Eq '^CapEff:[[:space:]]+0+$' "$status" &&
+            grep -Eq '^NoNewPrivs:[[:space:]]+1$' "$status" ||
+            fail "Check process identity and privileges for Client $lane"
+        for descriptor in /proc/"$pid"/fd/*; do
+            target=$(readlink "$descriptor") || fail "Cannot inspect Client $lane"
+            [[ $target != socket:* ]] || fail "Unexpected socket in Client $lane"
+        done
+        echo "Verified market data Client $lane PID $pid"
+    done <<<"$clients"
+    [[ $(systemctl show unhuman-dpdk.service -p InvocationID --value) == "$invocation" ]] ||
+        fail "Service restarted during verification"
+}
+
 buildDpdk() {
     local path="$lab/downloads/dpdk-26.11" archive="$lab/downloads/dpdk.tar.xz"
     mkdir -p "$lab/downloads"
@@ -352,7 +415,7 @@ buildDpdk() {
     local -a args=()
     if [[ -f $lab/dpdk-build/build.ninja ]]; then args+=(--reconfigure); fi
     CC=gcc14-gcc meson setup "${args[@]}" "$lab/dpdk-build" "$path" --prefix="$lab/install" --libdir=lib \
-        -Dbuildtype=release -Dmax_numa_nodes=1 -Denable_libs=timer \
+        -Dbuildtype=release -Dmax_numa_nodes=detect -Denable_libs=timer \
         -Denable_drivers=bus/pci,bus/vdev,mempool/ring,net/ena,net/ring -Ddisable_apps='*'
     ninja -C "$lab/dpdk-build" -j 3 install
 }
@@ -388,12 +451,14 @@ audit() {
     ps -C UnhumanClient -o comm,pid,ppid,psr,pcpu,rss,etime || true
 }
 
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 case ${1:-status} in
     status|audit) audit ;;
     init) initConfig "${3:-}" ;;
     install)
         sudo dnf install -y jq ethtool pciutils iproute acl kmod util-linux gcc14 gcc14-c++ \
             ninja-build python3-pip pkgconf-pkg-config
+        if [[ -d /sys/devices/system/node/node1 ]]; then sudo dnf install -y numactl-devel; fi
         bash "$project/install.sh"
         buildDpdk
         ;;
@@ -416,14 +481,7 @@ case ${1:-status} in
     confirm)
         requireRoot
         requireBound safe
-        systemctl is-active --quiet unhuman-dpdk.service
-        invocation=$(systemctl show unhuman-dpdk.service -p InvocationID --value)
-        [[ $invocation =~ ^[a-f0-9]{32}$ ]] || fail "Missing service invocation"
-        ready=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat |
-            awk '/Starting [|] Client / {active[$5,$6]=1}
-                 /Closed [|] Client / {delete active[$5,$6]}
-                 END {for(pair in active) {split(pair, fields, SUBSEP); lanes[fields[1]]=1}; print length(lanes)}')
-        [[ "$ready" == 4 ]] || fail "Require four active WSS lanes before disarming rollback"
+        verifyReceivers
         systemctl stop "$timer.timer"
         ;;
     run|trial)
@@ -431,13 +489,15 @@ case ${1:-status} in
         cfg=$(realpath -e "$cfg")
         binary="$lab/release/UnhumanBinanceDataProcessor"
         [[ -x "$binary" ]] || fail "Build Release first"
+        cpu=$(jq -er '.sCfg.downstreamCpu' "$cfg")
+        [[ $cpu =~ ^[0-9]+$ ]] || fail "Invalid CPU"
         options=(--property=Type=exec --property=Restart=on-failure --property=RestartSec=3s
             --property=StartLimitIntervalSec=120s --property=StartLimitBurst=4 --property=TimeoutStopSec=150s)
         program=("$binary" "$cfg")
         if [[ $1 == trial ]]; then
             [[ ${3:-} == --temporary-unsafe-noiommu ]] || fail "Temporary no-IOMMU requires explicit authorization"
-            jq -e '.saveTarget=="json" and .sCfg.snapshots==false and .blobConnParamsEnv==null' "$cfg" >/dev/null ||
-                fail "Trial requires isolated local JSON output"
+            trialConfig < "$cfg" ||
+                fail "Trial requires local JSON and at most two symbols for a snapshot test"
             sudo bash "$project/dpdk.sh" bind-trial "$cfg" "$3"
             trap 'sudo bash "$project/dpdk.sh" rollback' EXIT
             sudo bash "$project/dpdk.sh" verify-bound "$cfg" temporary
@@ -449,7 +509,8 @@ case ${1:-status} in
             sudo bash "$project/dpdk.sh" verify-bound "$cfg" safe
         fi
         launch=(sudo systemd-run --uid="$(id -u)" --gid="$(id -g)" --unit=unhuman-dpdk --collect \
-            --working-directory="$project/bin" --property=LimitMEMLOCK=infinity --property=KillMode=mixed \
+            --working-directory="$project/bin" --property=CPUAffinity="$cpu" --property=LimitMEMLOCK=infinity \
+            --property=KillMode=mixed \
             --property=NoNewPrivileges=yes --property=LimitCORE=0 \
             --setenv="LD_LIBRARY_PATH=$lab/install/lib:/opt/intel/oneapi/compiler/2025.3/lib" \
             "${options[@]}" "${program[@]}")
