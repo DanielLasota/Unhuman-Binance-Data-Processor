@@ -128,8 +128,10 @@ class IngressFixture {
             rte_eal_cleanup();
         }
 
-        void start(Market market, StreamType type, bool cid) {
+        void connect(Market market, StreamType type, bool cid, bool wrongHost = false) {
             client = std::make_unique<Client>(AssetParams{market, type, {"btcusdt"}, {}}, cid, ring, cfg);
+            if (wrongHost)
+                client->url = "wss://wrong.example.invalid/stream";
             auto &link = client->channel.get();
             link.peer = device.gateway;
             link.immediateAck = cfg.immediateAck;
@@ -146,6 +148,10 @@ class IngressFixture {
             until([&] {
                 return server->ready();
             });
+        }
+
+        void start(Market market, StreamType type, bool cid) {
+            connect(market, type, cid);
             until([&] {
                 return complete(SSL_accept(tls.get()));
             });
@@ -268,7 +274,8 @@ class IngressFixture {
                 auto *data = rte_pktmbuf_append(packet, segment->size);
                 check(data, "TX length");
                 std::memcpy(data, segment->bytes.data(), segment->size);
-                const bool payload = segment->size > 100;
+                const bool payload = segment->size >= 54 && segment->bytes[23] == 6 &&
+                    segment->size > 34u + (segment->bytes[46] >> 4) * 4u;
                 local->tx.pop();
                 if (payload && drop) {
                     drop = false;

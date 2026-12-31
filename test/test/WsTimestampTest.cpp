@@ -1,8 +1,164 @@
 #include "test/test/IngressFixture.hpp"
+#include <vector>
 
 
 class WsTimestampTest : public IngressFixture {
     public:
+        void exhaustion() {
+            auto link = std::make_unique<PacketLink>();
+            device.configure(*link, 0);
+            device.slots[0].requested.store(link.get());
+            device.sync();
+            auto *frame = link->tx.reserve();
+            check(frame, "TX reservation");
+            frame->size = 42;
+            frame->bytes[12] = 8;
+            frame->bytes[13] = 6;
+            std::memcpy(frame->bytes.data() + 28, &device.address, 4);
+            std::memcpy(frame->bytes.data() + 38, &device.gateway, 4);
+            link->tx.publish();
+            std::vector<rte_mbuf *> buffers;
+            while (auto *packet = rte_pktmbuf_alloc(device.pool))
+                buffers.push_back(packet);
+            check(!buffers.empty() && !device.transmit(*link, 0), "mbuf exhaustion went undetected");
+            check(link->tx.front() == frame && !link->txPackets, "TX lost on mbuf exhaustion");
+            for (auto *packet : buffers)
+                rte_pktmbuf_free(packet);
+            for (unsigned i = 0; i < rte_ring_get_capacity(tx[0]); ++i)
+                check(!rte_ring_enqueue(tx[0], this), "TX fill");
+            check(device.transmit(*link, 0) && link->txBusy == 1 && link->tx.front() == frame, "TX retry");
+            link->busySince = rte_get_timer_cycles() - rte_get_timer_hz();
+            check(!device.transmit(*link, 0) && link->txBusy == 2, "stalled TX did not fail");
+            void *value{};
+            while (!rte_ring_dequeue(tx[0], &value))
+                check(value == this, "unexpected TX");
+            check(device.transmit(*link, 0) && !link->tx.front() && link->txPackets == 1, "TX did not recover");
+            check(!rte_ring_dequeue(tx[0], &value), "expected one TX packet");
+            auto *reply = static_cast<rte_mbuf *>(value);
+            auto *data = rte_pktmbuf_mtod(reply, unsigned char *);
+            std::memcpy(data + 28, &device.gateway, 4);
+            std::memcpy(data + 38, &device.address, 4);
+            for (unsigned i = 0; i < 2048; ++i) {
+                auto *packet = link->rx.reserve();
+                check(packet, "RX fill");
+                packet->ns = i + 1;
+                link->rx.publish();
+            }
+            enqueue(reply);
+            check(device.poll() && link->error == ClientStatus::PacketFull, "RX overflow went undetected");
+            for (unsigned i = 0; i < 2048; ++i) {
+                check(link->rx.front() && link->rx.front()->ns == i + 1, "RX overwrite");
+                link->rx.pop();
+            }
+            check(!link->rx.front(), "spurious delivery");
+            for (unsigned i = 0; i < 256; ++i) {
+                check(link->tx.reserve(), "TX fill");
+                link->tx.publish();
+            }
+            Tcp writer(*link);
+            netif nic{};
+            nic.state = &writer;
+            pbuf payload{};
+            check(
+                Tcp::transmit(&nic, &payload) == ERR_MEM && writer.status() == ClientStatus::PacketFull,
+                "client TX overflow went undetected"
+            );
+            device.slots[0].requested.store(nullptr);
+            device.sync();
+            device.nextMaintenance = 0;
+            device.reset.store(true);
+            check(!device.poll(), "reset did not stop PMD");
+            check(rte_mempool_avail_count(device.pool) == 8191, "mbuf leak");
+        }
+
+        void controlBurst() {
+            start(Market::Spot, StreamType::TradeStream, false);
+            const std::string message(161, 'b');
+            const auto data = frame(message);
+            std::string batch;
+            for (int i = 0; i < 96; ++i)
+                batch += data;
+            batch += "\x89\x01X";
+            constexpr unsigned bursts = 1024;
+            constexpr unsigned messages = bursts * 96;
+            unsigned sent{}, consumed{}, pongs{};
+            const auto initialAcks = ackPackets;
+            std::string responses, payload;
+            std::uint64_t previous{}, stamp{};
+            until([&] {
+                if (sent < bursts && sent * 96 - consumed < 2048) {
+                    std::size_t count{};
+                    if (complete(SSL_write_ex(tls.get(), batch.data(), batch.size(), &count))) {
+                        check(count == batch.size(), "short burst write");
+                        ++sent;
+                    }
+                }
+                for (int i = 0; i < 64 && ring.getNowait(payload, stamp); ++i) {
+                    check(payload == message && stamp >= previous && stamp, "invalid burst payload");
+                    previous = stamp;
+                    ++consumed;
+                }
+                responses += readTls();
+                while (responses.size() >= 7) {
+                    const auto *data = reinterpret_cast<const unsigned char *>(responses.data());
+                    check(data[0] == 0x8a && data[1] == 0x81 && (data[2] ^ data[6]) == 'X', "invalid busy Pong");
+                    responses.erase(0, 7);
+                    ++pongs;
+                }
+                check(pongs <= sent && consumed <= messages, "duplicate burst");
+                return consumed == messages && pongs == bursts;
+            });
+            check(responses.empty() && ring.empty() && ackPackets - initialAcks > bursts, "control starvation");
+            check(client->close() == ClientStatus::Ok && channel().timerChecks > 5, "no periodic timers");
+            std::cout << "Validated " << consumed << " payloads and " << pongs << " Pongs, ACK packets "
+                      << ackPackets - initialAcks << ", timer calls " << channel().timerChecks << '\n';
+            disconnect();
+        }
+
+        void rejectCertificate(bool wrongHost) {
+            if (!wrongHost)
+                cfg.caFile.clear();
+            connect(Market::Spot, StreamType::TradeStream, false, wrongHost);
+            const auto deadline = Clock::now() + 5s;
+            bool alert{};
+            while (client->status() == ClientStatus::Ok && Clock::now() < deadline) {
+                pump();
+                if (!alert && server->readable()) {
+                    ERR_clear_error();
+                    const int rc = SSL_accept(tls.get());
+                    check(rc != 1 && !client->isOpen(), "accepted invalid TLS peer");
+                    alert = SSL_get_error(tls.get(), rc) == SSL_ERROR_SSL;
+                }
+            }
+            check(ring.empty(), "untrusted payload published");
+            disconnect(ClientStatus::Tls);
+        }
+
+        void pingDuringPressure() {
+            using namespace std::string_view_literals;
+            const std::string padding(950000, 'q');
+            check(ring.putNowait(padding, 1), "SRB padding");
+            start(Market::Spot, StreamType::TradeStream, false);
+            send("\x89\x01p"sv);
+            std::string pong;
+            const auto deadline = Clock::now() + 1s;
+            while (pong.size() < 7 && Clock::now() < deadline) {
+                pump();
+                pong += readTls();
+            }
+            check(
+                pong.size() == 7 && static_cast<unsigned char>(pong[0]) == 0x8a &&
+                    static_cast<unsigned char>(pong[1]) == 0x81 && (pong[2] ^ pong[6]) == 'p',
+                "Pong starved behind SRB watermark"
+            );
+            send(frame("held"));
+            const auto stamp = lastStamp;
+            expect(padding, 1);
+            expect("held", stamp);
+            disconnect();
+            check(ring.empty(), "duplicate after pressure");
+        }
+
         static void parser() {
             const std::string header = "HTTP/1.1 101 OK\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n"
                                        "Sec-WebSocket-Accept: abc\r\n";
@@ -155,6 +311,14 @@ class WsTimestampTest : public IngressFixture {
             expect("hello", completion);
             expect("ok", completion);
             expect("third", third);
+            reorder = true;
+            send(frame("first out of order"));
+            check(held && ring.empty(), "missing held segment");
+            send(frame("second out of order"));
+            const auto gapFill = lastStamp;
+            check(!held && !reorder, "gap was not filled");
+            expect("first out of order", gapFill);
+            expect("second out of order", gapFill);
             const std::string large(23000, 'd');
             reorder = true;
             send(frame(large));
@@ -187,7 +351,16 @@ int main(int argc, char **argv) {
     WsTimestampTest::parser();
     pinThread(0);
     WsTimestampTest test;
-    if (argc == 2 && std::string_view(argv[1]) == "large")
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (mode == "packets")
+        test.exhaustion();
+    else if (mode == "control")
+        test.controlBurst();
+    else if (mode == "untrusted" || mode == "hostname")
+        test.rejectCertificate(mode == "hostname");
+    else if (mode == "ping")
+        test.pingDuringPressure();
+    else if (mode == "large")
         test.largeMessage();
     else if (argc == 2)
         test.backpressure(std::string_view(argv[1]) == "recover");
