@@ -9,13 +9,15 @@
 class SnapshotSrv {
     public:
         SnapshotSrv(const DataSinkCfg &cfg, const std::atomic<bool> &stopFlag);
-        void run();
+        WorkerResult run();
 
     private:
+        friend class PersistenceTest;
         DataSinkCfg cfg;
         const std::atomic<bool> &stopFlag;
 
-        [[nodiscard]] std::string requestSnapshotWithTimestamps(const AssetParams &ap) const;
+        [[nodiscard]] std::expected<std::string, std::string>
+        requestSnapshotWithTimestamps(const AssetParams &ap) const;
         [[nodiscard]] std::uint64_t calcNextSnapshotTime() const;
-        void fetchAndSaveSnapshots();
+        WorkerResult fetchAndSaveSnapshots();
 };

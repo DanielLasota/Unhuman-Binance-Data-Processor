@@ -24,11 +24,6 @@ void printCompilerInfo() {
 #else
               << " | assertions enabled"
 #endif
-#if defined(_WIN32) && defined(_DEBUG)
-              << " | debug CRT"
-#elif defined(_WIN32)
-              << " | release CRT"
-#endif
               << '\n';
 
     std::cout << "Compiler command (CMake, Main.cpp):" << compilerCommand << '\n';
@@ -47,21 +42,20 @@ int runApplication(const char *configPath) {
     printCompilerInfo();
     registerSignalHandlers();
 
-    try { // TODO: check whether we can do wo it
-        const auto cfg = DataSinkCfg::fromFile(configPath);
-        if (!cfg) {
-            std::cout << cfg.error() << '\n';
-            return 1;
-        }
-        BinanceDataSink ds(*cfg);
-        ds.run();
+    const auto cfg = DataSinkCfg::fromFile(configPath);
+    if (!cfg) {
+        std::cout << cfg.error() << '\n';
+        return 1;
+    }
+    BinanceDataSink ds(*cfg);
+    ds.run();
 
-        while (ds.isRunning() && !stopRequested)
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        ds.stop();
+    while (ds.isRunning() && !stopRequested)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    ds.stop();
 
-    } catch (const std::exception &error) {
-        std::cout << error.what() << '\n';
+    if (const auto error = ds.error(); !error.empty()) {
+        std::cout << error << '\n';
         return 1;
     }
     return 0;

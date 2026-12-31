@@ -3,14 +3,16 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <exception>
+#include <expected>
 #include <mutex>
 #include <string>
 #include <string_view>
 
 
+using WorkerResult = std::expected<void, std::string>;
+
 std::uint64_t epochNs();
-void pinThread(int cpu);
+bool pinThread(int cpu);
 bool sleepWithFlagCheck(const std::atomic<bool> &stopFlag, std::chrono::milliseconds duration);
 std::string jsonQuote(std::string_view value);
 std::string withReceiveTimestamp(std::string_view msg, std::uint64_t ts);
@@ -26,15 +28,14 @@ inline std::uint64_t roundEpochNsToUs(std::uint64_t ns) {
 
 class FailureState {
     public:
-        void capture();
         void fail(std::string message);
-        void rethrow() const;
+        std::string message() const;
         bool failed() const noexcept {
             return hasError.load(std::memory_order_acquire);
         }
 
     private:
         mutable std::mutex mutex;
-        std::exception_ptr error;
+        std::string error;
         std::atomic<bool> hasError{false};
 };

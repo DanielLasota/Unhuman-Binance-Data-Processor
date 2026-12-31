@@ -355,7 +355,7 @@ int main(int argc, char **argv) {
     if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
         return Client::worker(argv);
     WsTimestampTest::parser();
-    pinThread(0);
+    assert(pinThread(0));
     WsTimestampTest test;
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (mode == "packets")

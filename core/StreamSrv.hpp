@@ -11,7 +11,7 @@
 class StreamSrv {
     public:
         StreamSrv(DataSinkCfg cfg, QPool &qPool, std::atomic<bool> &stopFlag, SrbPool &srbPool, FailureState &failure);
-        void run();
+        WorkerResult run();
 
     private:
         friend class RotationTest;

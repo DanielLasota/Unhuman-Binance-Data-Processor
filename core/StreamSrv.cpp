@@ -4,7 +4,7 @@
 #include <format>
 #include <iostream>
 #include <thread>
-#include <vector>
+#include <pthread.h>
 
 
 using namespace std::chrono_literals;
@@ -23,26 +23,48 @@ StreamSrv::StreamSrv(
     failure(failure) {
 }
 
-void StreamSrv::run() {
+WorkerResult StreamSrv::run() {
     Dpdk network;
-    if (!network.start(cfg.sCfg)) {
+    if (qPool.qLookup.size() > 4 || !network.start(cfg.sCfg)) {
         failure.fail("DPDK ENA initialization failed, hardware RX timestamps required");
         stopFlag.store(true, std::memory_order_release);
     } else {
         std::atomic<unsigned> active{};
-        std::vector<std::jthread> tasks;
+        struct Controller {
+                pthread_t thread{};
+                StreamSrv *service;
+                Dpdk *network;
+                QPool::Queue *queue;
+                std::atomic<unsigned> *active;
+                AssetParams ap;
+        };
+        std::array<Controller, 4> tasks{};
+        unsigned count{};
+        const auto start = [](void *arg) -> void * {
+            auto &task = *static_cast<Controller *>(arg);
+            std::visit(
+                [&](auto &q) {
+                    task.service->streamLoop(task.ap, q, *task.network);
+                },
+                *task.queue
+            );
+            task.active->fetch_sub(1, std::memory_order_release);
+            return nullptr;
+        };
         for (auto &[key, queue] : qPool.qLookup) {
-            AssetParams ap{key.first, key.second, cfg.instruments.getPairs(key.first), {}};
+            if (stopFlag.load(std::memory_order_acquire))
+                break;
+            auto &task = tasks[count];
+            task =
+                {{}, this, &network, &queue, &active, {key.first, key.second, cfg.instruments.getPairs(key.first), {}}};
             ++active;
-            tasks.emplace_back([&, ap] {
-                std::visit(
-                    [&](auto &q) {
-                        streamLoop(ap, q, network);
-                    },
-                    queue
-                );
-                active.fetch_sub(1, std::memory_order_release);
-            });
+            if (pthread_create(&task.thread, nullptr, start, &task)) {
+                --active;
+                failure.fail("Cannot launch WebSocket controller");
+                stopFlag.store(true, std::memory_order_release);
+                break;
+            }
+            ++count;
         }
         bool healthy = true;
         while (active.load(std::memory_order_acquire)) {
@@ -54,14 +76,21 @@ void StreamSrv::run() {
                 stopFlag.store(true, std::memory_order_release);
             }
         }
+        for (unsigned i = 0; i < count; ++i)
+            pthread_join(tasks[i].thread, nullptr);
     }
     for (auto &[key, srb] : srbPool.srbPool)
         srb.close();
+    return {};
 }
 
 template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &q, Dpdk &network) {
     using Clock = std::chrono::steady_clock;
-    pinThread(cfg.sCfg.downstreamCpu);
+    if (!pinThread(cfg.sCfg.downstreamCpu)) {
+        failure.fail("Cannot pin WebSocket controller");
+        stopFlag.store(true, std::memory_order_release);
+        return;
+    }
     std::unique_ptr<Client> oldC;
     std::unique_ptr<Client> newC;
     std::unique_lock overlap(overlapLock, std::defer_lock);

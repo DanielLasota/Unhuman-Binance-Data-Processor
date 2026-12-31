@@ -271,7 +271,7 @@ void checkConcurrentChannel(bool pin) {
     auto begin = std::chrono::steady_clock::now();
     std::thread producer([&] {
         if (pin)
-            pinThread(1);
+            assert(pinThread(1));
         std::array<char, 1024> payload;
         for (std::uint64_t i = 0; i < count; ++i) {
             auto length = static_cast<std::size_t>(64 + i % 960);
@@ -296,7 +296,7 @@ void checkConcurrentChannel(bool pin) {
     });
     std::thread consumer([&] {
         if (pin)
-            pinThread(2);
+            assert(pinThread(2));
         std::string msg;
         std::uint64_t ts = 0;
         msg.reserve(1024);

@@ -9,13 +9,9 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <linux/perf_event.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-#endif
 
 
 namespace {
@@ -42,10 +38,6 @@ void appendFrame(std::string &frames, std::string_view payload) {
 
 std::uint64_t threadCycles() {
     std::uint64_t value;
-#ifdef _WIN32
-    if (QueryThreadCycleTime(GetCurrentThread(), &value))
-        return value;
-#else
     static const int counter = [] {
         perf_event_attr event{};
         event.size = sizeof(event);
@@ -58,8 +50,7 @@ std::uint64_t threadCycles() {
     }();
     if (counter >= 0 && read(counter, &value, sizeof(value)) == sizeof(value))
         return value;
-#endif
-    throw std::runtime_error("Cannot read the parser thread's CPU cycle counter");
+    benchmarkFailure("Cannot read the parser thread's CPU cycle counter");
 }
 
 double median(std::array<double, rounds> values) {
@@ -75,11 +66,11 @@ void runWsParserBenchmark(const char *file) {
     for (auto &payload : payloads) {
         std::uint64_t ts;
         if (!(input >> ts) || input.get() != '\t' || !std::getline(input, payload) || payload.empty())
-            throw std::runtime_error(std::string("Invalid or missing record in ") + file);
+            benchmarkFailure(std::string("Invalid or missing record in ") + file);
         appendFrame(batch, payload);
     }
     if (input.peek() != std::char_traits<char>::eof())
-        throw std::runtime_error(std::string("Unexpected extra record in ") + file);
+        benchmarkFailure(std::string("Unexpected extra record in ") + file);
 
     std::string frames;
     frames.reserve(batch.size() * (messages / uniqueMessages));
@@ -94,10 +85,10 @@ void runWsParserBenchmark(const char *file) {
         while (!remaining.empty()) {
             const auto chunk = remaining.substr(0, chunkBytes);
             if (!socket.parseFrames(chunk, handler, timestamp))
-                throw std::runtime_error("Rejected valid frame");
+                benchmarkFailure("Rejected valid frame");
             while (socket.deferred)
                 if (!socket.parseFrames({}, handler, timestamp))
-                    throw std::runtime_error("Rejected buffered frame");
+                    benchmarkFailure("Rejected buffered frame");
             remaining.remove_prefix(chunk.size());
         }
     };
@@ -105,13 +96,13 @@ void runWsParserBenchmark(const char *file) {
     std::size_t count = 0;
     replay([&](std::string_view payload, std::uint64_t ts) {
         if (count >= messages || payload != payloads[count % uniqueMessages] || ts != timestamp)
-            throw std::runtime_error("Payload or timestamp mismatch at message " + std::to_string(count));
+            benchmarkFailure("Payload or timestamp mismatch at message " + std::to_string(count));
         ++count;
         return true;
     });
     const auto check = [&] {
         if (count != messages || !socket.input.empty() || socket.fragmentedOpcode != 0)
-            throw std::runtime_error("Incomplete WebSocket replay");
+            benchmarkFailure("Incomplete WebSocket replay");
     };
     check();
     const Ws::MessageHandler onMessage = [&](std::string_view, std::uint64_t) {
@@ -138,7 +129,7 @@ void runWsParserBenchmark(const char *file) {
         const auto last = threadCycles();
         check();
         if (last <= first)
-            throw std::runtime_error("Parser thread cycle counter did not advance");
+            benchmarkFailure("Parser thread cycle counter did not advance");
         nsPerMsg[i] = std::chrono::duration<double, std::nano>(end - start).count() / count;
         rates[i] = 1000 / nsPerMsg[i];
         cyclesPerMsg[i] = static_cast<double>(last - first) / count;
@@ -148,16 +139,14 @@ void runWsParserBenchmark(const char *file) {
     std::cout << "median " << median(rates) << ' ' << median(nsPerMsg) << ' ' << median(cyclesPerMsg) << std::endl;
 }
 
-int main() try {
+int main() {
     const int cpu = benchmarkCpu("client_cpu");
-    pinThread(cpu);
+    if (!pinThread(cpu))
+        benchmarkFailure("Cannot pin benchmark thread");
     unsigned eax, ebx, ecx, edx;
     if (__get_cpuid(0x1a, &eax, &ebx, &ecx, &edx) && (eax >> 24) != 0 && (eax >> 24) != 0x40)
-        throw std::runtime_error("Select a performance core for client_cpu");
+        benchmarkFailure("Select a performance core for client_cpu");
     std::cout << std::fixed << std::setprecision(3) << "CPU " << cpu << " chunk_bytes=" << chunkBytes << '\n';
     runWsParserBenchmark("UsdMFuturesTrade.tsv");
     runWsParserBenchmark("UsdMFuturesDepth.tsv");
-} catch (const std::exception &error) {
-    std::cerr << "WsParserBenchmark failed: " << error.what() << '\n';
-    return 1;
 }

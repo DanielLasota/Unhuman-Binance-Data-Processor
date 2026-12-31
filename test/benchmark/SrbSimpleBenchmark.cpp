@@ -22,10 +22,10 @@ Records loadRecords(const char *file) {
     Records records(uniqueMessages);
     for (auto &[rxTs, payload] : records) {
         if (!(input >> rxTs) || input.get() != '\t' || !std::getline(input, payload) || payload.empty())
-            throw std::runtime_error(std::string("Invalid or missing benchmark record in ") + file);
+            benchmarkFailure(std::string("Invalid or missing benchmark record in ") + file);
     }
     if (input.peek() != std::char_traits<char>::eof())
-        throw std::runtime_error(std::string("Extra benchmark record in ") + file);
+        benchmarkFailure(std::string("Extra benchmark record in ") + file);
     return records;
 }
 
@@ -37,7 +37,7 @@ void benchmark(const char *stream, const Records &records) {
     for (std::size_t i = 0; i < messagesPerRun; ++i) {
         const auto size = SRB::metaSize + records[i % uniqueMessages].second.size();
         if (size > batchLimit)
-            throw std::runtime_error("Record exceeds 75% of ring capacity");
+            benchmarkFailure("Record exceeds 75% of ring capacity");
         if (bytes + size > batchLimit) {
             batchSizes.push_back(0);
             bytes = 0;
@@ -56,7 +56,7 @@ void benchmark(const char *stream, const Records &records) {
             const auto start = Clock::now();
             for (std::size_t i = 0; i < count; ++i) {
                 if (!ring.putNowait(record->second, record->first))
-                    throw std::runtime_error("Unexpected full SRB");
+                    benchmarkFailure("Unexpected full SRB");
                 if (++record == records.end())
                     record = records.begin();
             }
@@ -65,7 +65,7 @@ void benchmark(const char *stream, const Records &records) {
             while (ring.getNowait(msg, ts))
                 ++drained;
             if (drained != count)
-                throw std::runtime_error("Unexpected SRB drain count");
+                benchmarkFailure("Unexpected SRB drain count");
         }
         return std::chrono::duration<double>(elapsed).count();
     };
@@ -87,14 +87,12 @@ void benchmark(const char *stream, const Records &records) {
 }
 }
 
-int main() try {
-    pinThread(benchmarkCpu("client_cpu"));
+int main() {
+    if (!pinThread(benchmarkCpu("client_cpu")))
+        benchmarkFailure("Cannot pin benchmark thread");
     const auto trade = loadRecords("UsdMFuturesTrade.tsv");
     const auto depth = loadRecords("UsdMFuturesDepth.tsv");
 
     benchmark("Depth", depth);
     benchmark("Trade", trade);
-} catch (const std::exception &error) {
-    std::cerr << "SrbSimpleBenchmark failed: " << error.what() << '\n';
-    return 1;
 }

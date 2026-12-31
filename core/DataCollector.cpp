@@ -12,8 +12,9 @@ DataCollector::DataCollector(const DataSinkCfg &cfg, QPool &qPool, const std::at
     stopFlag(stopFlag) {
 }
 
-void DataCollector::run() {
-    pinThread(cfg.sCfg.downstreamCpu);
+WorkerResult DataCollector::run() {
+    if (!pinThread(cfg.sCfg.downstreamCpu))
+        return std::unexpected("Cannot pin DataCollector");
     DataWriter dataWriter(cfg);
     const auto dir = cfg.saveTarget == SaveTargetEnum::Backblaze
         ? (std::filesystem::path(cfg.sCfg.savePath) / "spool").string()
@@ -26,29 +27,39 @@ void DataCollector::run() {
         std::map<std::tuple<Market, StreamType, std::string>, std::string> buffers;
 
         for (auto &[key, queue] : qPool.qLookup) {
-            std::visit(
+            const bool valid = std::visit(
                 [&](auto &q) {
                     for (auto remaining = q.qsize(); remaining > 0; --remaining) {
                         auto msg = q.getNowait();
                         auto pair = streamName(msg);
-                        pair = pair.substr(0, pair.find('@'));
+                        const auto separator = pair.find('@');
+                        if (separator == std::string::npos)
+                            return false;
+                        pair.resize(separator);
+                        if (!std::ranges::contains(cfg.instruments.getPairs(key.first), pair))
+                            return false;
                         auto &data = buffers[{key.first, key.second, pair}];
                         data += data.empty() ? "[" : ",";
                         data += msg;
                     }
+                    return true;
                 },
                 queue
             );
+            if (!valid)
+                return std::unexpected("Invalid or unconfigured market data stream");
         }
 
         for (auto &[key, data] : buffers) {
             const auto &[market, streamType, pair] = key;
             auto fName = getBaseOfBlobFileName({market, streamType, {pair}, {}});
             if (lastFileNames[key] == fName)
-                throw std::runtime_error("Archive already exists");
+                return std::unexpected("Archive already exists " + fName);
             data += ']';
-            dataWriter.saveData(data, dir, fName);
+            if (!dataWriter.saveData(data, dir, fName))
+                return std::unexpected("Failed to save archive " + fName);
             lastFileNames[key] = std::move(fName);
         }
     } while (running);
+    return {};
 }

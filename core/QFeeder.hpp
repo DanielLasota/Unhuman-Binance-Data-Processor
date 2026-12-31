@@ -1,5 +1,7 @@
 #pragma once
 
+#include "utils/Runtime.hpp"
+
 class QPool;
 class SrbPool;
 struct sCfg;
@@ -9,7 +11,7 @@ class QFeeder {
     public:
         QFeeder(QPool &qPool, SrbPool &srbPool, int cpu);
 
-        void run();
+        WorkerResult run();
 
     private:
         QPool &qPool;

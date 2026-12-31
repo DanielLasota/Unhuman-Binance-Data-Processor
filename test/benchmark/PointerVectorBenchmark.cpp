@@ -12,8 +12,9 @@
 #include <string_view>
 
 
-int main() try {
-    pinThread(benchmarkCpu("client_cpu"));
+int main() {
+    if (!pinThread(benchmarkCpu("client_cpu")))
+        benchmarkFailure("Cannot pin benchmark thread");
     std::cout << "Compiler command (CMake, PointerVectorBenchmark.cpp):" << compilerCommand << '\n' << std::flush;
     constexpr std::string_view messages[] = {
         R"({"stream":"btcusdt@trade","data":{"e":"trade","E":1793793600000000,"s":"BTCUSDT","t":4098000000,"p":"68245.13","q":"0.10000000","T":1793793599999958,"m":true,"M":true}})",
@@ -135,10 +136,10 @@ int main() try {
             samples[run] = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
         for (const auto message : batch) {
             if (!pointerVector.getNowait(msg, ts) || msg != message || ts != 1793793600000000000ULL)
-                throw std::runtime_error("Pointer vector benchmark record integrity/count mismatch");
+                benchmarkFailure("Pointer vector benchmark record integrity/count mismatch");
         }
         if (!pointerVector.empty())
-            throw std::runtime_error("Pointer vector benchmark unexpected outstanding records");
+            benchmarkFailure("Pointer vector benchmark unexpected outstanding records");
     }
 
     std::ranges::sort(samples);
@@ -154,7 +155,4 @@ int main() try {
               << ", median=" << median / messageCount << ", p99=" << static_cast<double>(p99) / messageCount
               << ", mean=" << mean / messageCount << '\n'
               << "Average throughput [puts/1s]: " << messageCount * 1'000'000'000.0 / mean << '\n';
-} catch (const std::exception &error) {
-    std::cerr << "PointerVectorBenchmark failed: " << error.what() << '\n';
-    return 1;
 }

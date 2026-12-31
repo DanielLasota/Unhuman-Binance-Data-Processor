@@ -10,8 +10,9 @@ QFeeder::QFeeder(QPool &qPool, SrbPool &srbPool, const int cpu):
     cpu(cpu) {
 }
 
-void QFeeder::run() {
-    pinThread(cpu);
+WorkerResult QFeeder::run() {
+    if (!pinThread(cpu))
+        return std::unexpected("Cannot pin QFeeder");
     std::string msg;
     std::uint64_t ts;
     bool allDone;
@@ -42,4 +43,5 @@ void QFeeder::run() {
             );
         }
     } while (!allDone);
+    return {};
 }

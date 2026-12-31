@@ -3,15 +3,16 @@
 #include <curl/curl.h>
 #include <atomic>
 #include <cstddef>
+#include <expected>
 #include <string>
 #include <string_view>
 #include <vector>
 
-void initializeNetwork();
+
+bool initializeNetwork();
 std::string websocketAccept(std::string_view key);
 std::string base64(std::string_view data);
 std::string urlEncode(std::string_view value);
-void configureHttp(CURL *handle, const std::string &url, const std::string &caFile, long timeoutSeconds);
 
 struct HttpResponse {
         long status = 0;
@@ -19,7 +20,8 @@ struct HttpResponse {
         std::string etag;
 };
 
-HttpResponse httpRequest(
+std::expected<HttpResponse, std::string> httpRequest(
+    const std::string &source,
     const std::string &url,
     std::string_view method,
     std::string_view payload = {},

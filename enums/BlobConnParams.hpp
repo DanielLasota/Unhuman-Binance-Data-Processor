@@ -14,4 +14,5 @@ struct BlobConnParams {
 
         [[nodiscard]] std::expected<void, std::string> loadEnvFile(const std::filesystem::path &path);
         void loadEnvironment();
+        [[nodiscard]] std::string region() const;
 };

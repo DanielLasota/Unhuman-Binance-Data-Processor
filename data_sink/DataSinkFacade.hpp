@@ -8,7 +8,7 @@
 #include "core/EmergencySender.hpp"
 #include <memory>
 #include <mutex>
-#include <thread>
+#include <pthread.h>
 
 
 class BinanceDataSink {
@@ -20,7 +20,7 @@ class BinanceDataSink {
         void stop();
         void requestStop() noexcept;
         bool isRunning() const;
-        void rethrowIfFailed() const;
+        std::string error() const;
 
     private:
         DataSinkCfg cfg;
@@ -33,11 +33,13 @@ class BinanceDataSink {
         std::unique_ptr<SnapshotSrv> snapshotSrv;
         std::unique_ptr<EmergencySender> emergencySender;
 
-        std::thread t1;
-        std::thread t2;
-        std::thread t3;
-        std::thread t4;
-        std::thread t5;
+        template <auto service> bool launch(pthread_t &thread);
+
+        pthread_t collectorThread{};
+        pthread_t feederThread{};
+        pthread_t streamThread{};
+        pthread_t snapshotThread{};
+        pthread_t emergencyThread{};
 
         std::atomic<bool> stopFlag{false};
         std::atomic<bool> collectorStopFlag{false};

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "utils/Runtime.hpp"
+
 #include <atomic>
 
 
@@ -9,7 +11,7 @@ class QPool;
 class DataCollector {
     public:
         DataCollector(const DataSinkCfg &cfg, QPool &qPool, const std::atomic<bool> &stopFlag);
-        void run();
+        WorkerResult run();
 
     private:
         const DataSinkCfg &cfg;

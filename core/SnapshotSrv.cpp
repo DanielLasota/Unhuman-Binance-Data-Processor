@@ -18,10 +18,11 @@ std::uint64_t SnapshotSrv::calcNextSnapshotTime() const {
     return nextPlannedTsOfFetch > nextMidnightUtcEpochSeconds - 60 ? nextMidnightUtcEpochSeconds : nextPlannedTsOfFetch;
 }
 
-void SnapshotSrv::run() {
-    pinThread(cfg.sCfg.downstreamCpu);
+WorkerResult SnapshotSrv::run() {
+    if (!pinThread(cfg.sCfg.downstreamCpu))
+        return std::unexpected("Cannot pin SnapshotSrv");
     if (!cfg.sCfg.snapshots)
-        return;
+        return {};
     auto nextSnapshotTime = calcNextSnapshotTime();
     while (!stopFlag.load(std::memory_order_acquire)) {
         auto currentTimeS = (epochNs() + 500000000) / 1000000000;
@@ -30,28 +31,33 @@ void SnapshotSrv::run() {
                 break;
             continue;
         }
-        fetchAndSaveSnapshots();
+        if (auto result = fetchAndSaveSnapshots(); !result)
+            return result;
         nextSnapshotTime = calcNextSnapshotTime();
     }
+    return {};
 }
 
-std::string SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) const {
+std::expected<std::string, std::string> SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) const {
     auto url = URLFactory::getDifferenceDepthSnapshotUrl(ap);
     auto requestTs = roundEpochNsToMs(epochNs());
-    auto resp = httpRequest(url, "GET", {}, {}, cfg.sCfg.caFile, 10, {}, {}, &stopFlag);
+    auto resp = httpRequest(cfg.sCfg.nonDpdkNic.address, url, "GET", {}, {}, cfg.sCfg.caFile, 10, {}, {}, &stopFlag);
     auto recvTs = roundEpochNsToMs(epochNs());
+    if (!resp)
+        return std::unexpected(resp.error());
     simdjson::dom::parser parser;
-    auto document = parser.parse(resp.body).value();
-    std::uint64_t lastUpdateId = document["lastUpdateId"].get_uint64();
-    static_cast<void>(lastUpdateId);
-    auto end = resp.body.find_last_not_of(" \t\r\n");
-    if (end == std::string::npos || resp.body[end] != '}')
-        throw std::runtime_error("Snapshot is not an object");
-    resp.body.insert(end, ",\"_rq\":" + std::to_string(requestTs) + ",\"_rc\":" + std::to_string(recvTs));
-    return resp.body;
+    auto document = parser.parse(resp->body);
+    std::uint64_t lastUpdateId{};
+    if (document["lastUpdateId"].get_uint64().get(lastUpdateId))
+        return std::unexpected("Snapshot has no valid lastUpdateId");
+    auto end = resp->body.find_last_not_of(" \t\r\n");
+    if (end == std::string::npos || resp->body[end] != '}')
+        return std::unexpected("Snapshot is not an object");
+    resp->body.insert(end, ",\"_rq\":" + std::to_string(requestTs) + ",\"_rc\":" + std::to_string(recvTs));
+    return std::move(resp->body);
 }
 
-void SnapshotSrv::fetchAndSaveSnapshots() {
+WorkerResult SnapshotSrv::fetchAndSaveSnapshots() {
     DataSinkCfg writerCfg = cfg;
     if (writerCfg.saveTarget == SaveTargetEnum::Backblaze) {
         writerCfg.sCfg.savePath = (std::filesystem::path(cfg.sCfg.savePath) / "spool").string();
@@ -62,18 +68,18 @@ void SnapshotSrv::fetchAndSaveSnapshots() {
             continue;
         for (const auto &p : cfg.instruments.getPairs(market)) {
             if (stopFlag.load(std::memory_order_acquire))
-                return;
+                return {};
             AssetParams ap{market, StreamType::DepthSnapshot, {p}, {}};
-            std::string data;
-            try {
-                data = requestSnapshotWithTimestamps(ap);
-            } catch (const std::exception &error) {
+            auto data = requestSnapshotWithTimestamps(ap);
+            if (!data) {
                 if (!stopFlag.load())
-                    std::cout << "Snapshot download failed: " << error.what() << '\n';
+                    std::cout << "Snapshot download failed (" << data.error() << ")\n";
                 continue;
             }
             auto fName = getBaseOfBlobFileName(ap);
-            dataWriter.saveData(data, writerCfg.sCfg.savePath, fName);
+            if (!dataWriter.saveData(*data, writerCfg.sCfg.savePath, fName))
+                return std::unexpected("Failed to save snapshot " + fName);
         }
     }
+    return {};
 }

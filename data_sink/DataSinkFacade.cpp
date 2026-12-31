@@ -5,112 +5,84 @@
 
 
 std::unique_ptr<BinanceDataSink> launchDataSink(const DataSinkCfg &cfg) {
-    auto _ = std::make_unique<BinanceDataSink>(cfg);
-    _->run();
-    return _;
+    auto sink = std::make_unique<BinanceDataSink>(cfg);
+    sink->run();
+    return sink;
 }
 
 BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
     cfg(cfg),
     qPool(cfg),
     srbPool(cfg) {
-        if (const auto valid = this->cfg.validate(); !valid) {
-            failure.fail(valid.error());
-            return;
-        }
-        initializeNetwork();
-
-        qFeeder = std::make_unique<QFeeder>(qPool, srbPool, this->cfg.sCfg.downstreamCpu);
-        streamSrv = std::make_unique<StreamSrv>(this->cfg, qPool, stopFlag, srbPool, failure);
-        dataCollector = std::make_unique<DataCollector>(this->cfg, qPool, collectorStopFlag);
-
-        if (this->cfg.sCfg.snapshots && std::ranges::any_of(this->cfg.instruments.getMarkets(), [&](auto market) {
-                return qPool.getQueue(market, StreamType::DifferenceDepthStream) != nullptr;
-            }))
-            snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
-
-        if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
-            emergencySender =
-                std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.sCfg.emergencyRetryIntervalS);
-
-        if (this->cfg.sCfg.showLogo)
-            std::cout << '\n' << unhumanArchiverLogo << '\n';
-
-        std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
+    if (const auto valid = this->cfg.validate(); !valid) {
+        failure.fail(valid.error());
+        return;
+    }
+    if (!initializeNetwork()) {
+        failure.fail("Cannot initialize libcurl");
+        return;
     }
 
-    BinanceDataSink::~BinanceDataSink() {
-        try {
-            stop();
-        } catch (...) {
+    qFeeder = std::make_unique<QFeeder>(qPool, srbPool, this->cfg.sCfg.downstreamCpu);
+    streamSrv = std::make_unique<StreamSrv>(this->cfg, qPool, stopFlag, srbPool, failure);
+    dataCollector = std::make_unique<DataCollector>(this->cfg, qPool, collectorStopFlag);
+
+    if (this->cfg.sCfg.snapshots && std::ranges::any_of(this->cfg.instruments.getMarkets(), [&](auto market) {
+            return qPool.getQueue(market, StreamType::DifferenceDepthStream) != nullptr;
+        }))
+        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
+
+    if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
+        emergencySender =
+            std::make_unique<EmergencySender>(this->cfg, stopFlag, this->cfg.sCfg.emergencyRetryIntervalS);
+
+    if (this->cfg.sCfg.showLogo)
+        std::cout << '\n' << unhumanArchiverLogo << '\n';
+
+    std::cout << "Cfg:\n" << this->cfg.prettyPrint() << '\n';
+}
+
+BinanceDataSink::~BinanceDataSink() {
+    stop();
+}
+
+template <auto service> bool BinanceDataSink::launch(pthread_t &thread) {
+    if (!(this->*service))
+        return true;
+    pthread_t id{};
+    const auto start = [](void *arg) -> void * {
+        auto &sink = *static_cast<BinanceDataSink *>(arg);
+        if (auto status = (sink.*service)->run(); !status) {
+            sink.failure.fail(std::move(status.error()));
+            sink.requestStop();
         }
+        return nullptr;
+    };
+    if (pthread_create(&id, nullptr, start, this))
+        return false;
+    thread = id;
+    return true;
 }
 
 void BinanceDataSink::run() {
     const std::lock_guard lock(lifecycle);
-    if (started)
-        throw std::logic_error("BinanceDataSink can only be started once");
-    started = true;
-    if (failure.failed()) {
+    if (started.exchange(true))
+        failure.fail("BinanceDataSink can only be started once");
+    if (!srbPool.ready())
+        failure.fail("Unable to reserve ingress shared memory");
+    if (failure.failed() || !pinThread(cfg.sCfg.downstreamCpu)) {
+        failure.fail("Cannot pin sink");
         requestStop();
         return;
     }
-    if (!srbPool.ready()) {
-        failure.fail("Unable to reserve ingress shared memory");
-        stopFlag.store(true, std::memory_order_release);
-        return;
-    }
-    pinThread(cfg.sCfg.downstreamCpu);
-
-    auto guarded = [this](auto task) {
-        try {
-            task();
-        } catch (...) {
-            failure.capture();
-            stopFlag.store(true, std::memory_order_release);
-        }
-    };
-
-    try {
-        t1 = std::thread([this, guarded] {
-            guarded([this] {
-                dataCollector->run();
-            });
-        });
-
-        t2 = std::thread([this, guarded] {
-            guarded([this] {
-                qFeeder->run();
-            });
-        });
-
-        t3 = std::thread([this, guarded] {
-            guarded([this] {
-                streamSrv->run();
-            });
-        });
-
-        if (snapshotSrv)
-            t4 = std::thread([this, guarded] {
-                guarded([this] {
-                    snapshotSrv->run();
-                });
-            });
-
-        if (emergencySender)
-            t5 = std::thread([this, guarded] {
-                guarded([this] {
-                    emergencySender->run();
-                });
-            });
-
-    } catch (...) {
-        failure.capture();
-        stopFlag.store(true, std::memory_order_release);
-        if (!t3.joinable())
-            for (auto &[key, srb] : srbPool.srbPool)
-                srb.close();
-        throw;
+    if (!launch<&BinanceDataSink::dataCollector>(collectorThread) || !launch<&BinanceDataSink::qFeeder>(feederThread) ||
+        !launch<&BinanceDataSink::streamSrv>(streamThread) || !launch<&BinanceDataSink::snapshotSrv>(snapshotThread) ||
+        !launch<&BinanceDataSink::emergencySender>(emergencyThread)) {
+        failure.fail("Cannot start sink worker");
+        requestStop();
+        if (!streamThread)
+            for (auto &[key, ring] : srbPool.srbPool)
+                ring.close();
     }
 }
 
@@ -118,21 +90,19 @@ void BinanceDataSink::stop() {
     const std::lock_guard lock(lifecycle);
     if (!started)
         return;
-    stopFlag.store(true, std::memory_order_release);
-
-    if (t3.joinable())
-        t3.join();
-    if (t4.joinable())
-        t4.join();
-    if (t2.joinable())
-        t2.join();
+    requestStop();
+    const auto join = [](pthread_t &thread) {
+        if (thread) {
+            pthread_join(thread, nullptr);
+            thread = {};
+        }
+    };
+    join(streamThread);
+    join(snapshotThread);
+    join(feederThread);
     collectorStopFlag.store(true, std::memory_order_release);
-    if (t1.joinable())
-        t1.join();
-    if (t5.joinable())
-        t5.join();
-
-    failure.rethrow();
+    join(collectorThread);
+    join(emergencyThread);
 }
 
 void BinanceDataSink::requestStop() noexcept {
@@ -143,6 +113,6 @@ bool BinanceDataSink::isRunning() const {
     return started && !stopFlag.load(std::memory_order_acquire);
 }
 
-void BinanceDataSink::rethrowIfFailed() const {
-    failure.rethrow();
+std::string BinanceDataSink::error() const {
+    return failure.message();
 }

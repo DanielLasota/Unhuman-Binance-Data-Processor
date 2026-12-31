@@ -158,6 +158,8 @@ std::expected<void, std::string> DataSinkCfg::validate() {
         if (endpoint.starts_with("s3.") &&
             (endpoint.ends_with(".backblazeb2.com") || endpoint.ends_with(".backblazeb2.com/")))
             endpoint.insert(0, "https://");
+        if (p.region().empty())
+            return std::unexpected("Invalid HTTPS Backblaze endpoint");
     }
     std::error_code error;
     std::filesystem::create_directories(sCfg.savePath, error);

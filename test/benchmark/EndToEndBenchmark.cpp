@@ -73,7 +73,8 @@ class Replay : public IngressFixture {
             std::atomic<std::size_t> completed{};
             Clock::time_point finish;
             std::jthread receiver([&] {
-                pinThread(cpu);
+                if (!pinThread(cpu))
+                    benchmarkFailure("Cannot pin benchmark thread");
                 std::string payload;
                 std::uint64_t ns;
                 ready.count_down();
@@ -240,7 +241,8 @@ int main(int argc, char **argv) {
     if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
         return Client::worker(argv);
     const auto cpu = benchmarkCpu("client_cpu");
-    pinThread(benchmarkCpu("sender_cpu"));
+    if (!pinThread(benchmarkCpu("sender_cpu")))
+        benchmarkFailure("Cannot pin benchmark thread");
     Replay test(cpu);
     const auto number = [](const char *input) {
         unsigned value{};

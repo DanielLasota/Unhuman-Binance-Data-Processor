@@ -3,17 +3,12 @@
 #include <array>
 #include <cctype>
 #include <memory>
-#include <mutex>
-#include <stdexcept>
 #include <openssl/evp.h>
 
 
-void initializeNetwork() {
-    static std::once_flag flag;
-    std::call_once(flag, [] {
-        if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
-            throw std::runtime_error("Cannot initialize curl");
-    });
+bool initializeNetwork() {
+    static const bool ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+    return ready;
 }
 
 std::string base64(std::string_view data) {
@@ -57,21 +52,8 @@ std::string urlEncode(std::string_view value) {
     return result;
 }
 
-void configureHttp(CURL *handle, const std::string &url, const std::string &caFile, long timeoutSeconds) {
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, std::min(timeoutSeconds, 15L));
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, timeoutSeconds);
-    curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
-    curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L);
-    curl_easy_setopt(handle, CURLOPT_TCP_NODELAY, 1L);
-    curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    if (!caFile.empty())
-        curl_easy_setopt(handle, CURLOPT_CAINFO, caFile.c_str());
-}
-
-HttpResponse httpRequest(
+std::expected<HttpResponse, std::string> httpRequest(
+    const std::string &source,
     const std::string &url,
     std::string_view method,
     std::string_view payload,
@@ -82,94 +64,88 @@ HttpResponse httpRequest(
     const std::string &signature,
     const std::atomic<bool> *stopFlag
 ) {
-    initializeNetwork();
+    if (!initializeNetwork() || source.empty())
+        return std::unexpected("HTTPS requires a configured kernel interface");
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
     if (!handle)
-        throw std::bad_alloc();
-    configureHttp(handle.get(), url, caFile, timeoutSeconds);
-    std::string methodString(method);
-    curl_easy_setopt(handle.get(), CURLOPT_CUSTOMREQUEST, methodString.c_str());
+        return std::unexpected("Cannot initialize HTTPS client");
+    CURLcode result = CURLE_OK;
+    const auto set = [&](CURLoption option, auto value) {
+        if (result == CURLE_OK)
+            result = curl_easy_setopt(handle.get(), option, value);
+    };
+    const auto local = "host!" + source;
+    set(CURLOPT_URL, url.c_str());
+    set(CURLOPT_INTERFACE, local.c_str());
+    set(CURLOPT_IPRESOLVE, static_cast<long>(CURL_IPRESOLVE_V4));
+    set(CURLOPT_PROXY, "");
+    set(CURLOPT_NOSIGNAL, 1L);
+    set(CURLOPT_CONNECTTIMEOUT, std::min(timeoutSeconds, 15L));
+    set(CURLOPT_TIMEOUT, timeoutSeconds);
+    set(CURLOPT_SSL_VERIFYPEER, 1L);
+    set(CURLOPT_SSL_VERIFYHOST, 2L);
+    set(CURLOPT_TCP_NODELAY, 1L);
+    set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
+    set(CURLOPT_PROTOCOLS_STR, "https");
+    if (!caFile.empty())
+        set(CURLOPT_CAINFO, caFile.c_str());
+    const std::string methodString(method);
+    set(CURLOPT_CUSTOMREQUEST, methodString.c_str());
     if (method != "GET") {
-        curl_easy_setopt(handle.get(), CURLOPT_POSTFIELDS, payload.empty() ? "" : payload.data());
-        curl_easy_setopt(handle.get(), CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.size()));
+        set(CURLOPT_POSTFIELDS, payload.empty() ? "" : payload.data());
+        set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.size()));
     }
     if (!credentials.empty()) {
-        curl_easy_setopt(handle.get(), CURLOPT_USERPWD, credentials.c_str());
-        curl_easy_setopt(handle.get(), CURLOPT_AWS_SIGV4, signature.c_str());
+        set(CURLOPT_USERPWD, credentials.c_str());
+        set(CURLOPT_AWS_SIGV4, signature.c_str());
     }
-    curl_slist *list = nullptr;
+    curl_slist *list{};
     for (const auto &header : headers) {
         auto *next = curl_slist_append(list, header.c_str());
         if (!next) {
             curl_slist_free_all(list);
-            throw std::bad_alloc();
+            return std::unexpected("Cannot allocate HTTPS headers");
         }
         list = next;
     }
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> owner(list, curl_slist_free_all);
-    curl_easy_setopt(handle.get(), CURLOPT_HTTPHEADER, list);
+    set(CURLOPT_HTTPHEADER, list);
     HttpResponse response;
-    curl_easy_setopt(
-        handle.get(),
+    constexpr std::size_t maxBody = 32 * 1024 * 1024;
+    response.body.reserve(maxBody);
+    set(
         CURLOPT_WRITEFUNCTION,
         +[](char *data, std::size_t size, std::size_t count, void *context) -> std::size_t {
             auto &body = static_cast<HttpResponse *>(context)->body;
-            auto bytes = size * count;
-            if (bytes > 32 * 1024 * 1024 || body.size() + bytes > 32 * 1024 * 1024)
-                return 0;
-            try {
-                body.append(data, bytes);
-            } catch (...) {
-                return 0;
-            }
-            return bytes;
+            if (size != 1 || count > maxBody - body.size())
+                return CURL_WRITEFUNC_ERROR;
+            body.append(data, count);
+            return count;
         }
     );
-    curl_easy_setopt(handle.get(), CURLOPT_WRITEDATA, &response);
-    curl_easy_setopt(
-        handle.get(),
-        CURLOPT_HEADERFUNCTION,
-        +[](char *data, std::size_t size, std::size_t count, void *context) -> std::size_t {
-            auto bytes = size * count;
-            try {
-                std::string_view line(data, bytes);
-                if (line.size() >= 5) {
-                    std::string key(line.substr(0, 5));
-                    std::ranges::transform(key, key.begin(), [](unsigned char ch) {
-                        return static_cast<char>(std::tolower(ch));
-                    });
-                    if (key == "etag:") {
-                        auto value = line.substr(5);
-                        auto start = value.find_first_not_of(" \t");
-                        auto end = value.find_last_not_of(" \t\r\n");
-                        if (start != std::string_view::npos && end >= start)
-                            static_cast<HttpResponse *>(context)->etag =
-                                std::string(value.substr(start, end - start + 1));
-                    }
-                }
-            } catch (...) {
-                return 0;
-            }
-            return bytes;
-        }
-    );
-    curl_easy_setopt(handle.get(), CURLOPT_HEADERDATA, &response);
+    set(CURLOPT_WRITEDATA, &response);
     if (stopFlag) {
-        curl_easy_setopt(handle.get(), CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(
-            handle.get(),
+        set(CURLOPT_NOPROGRESS, 0L);
+        set(
             CURLOPT_XFERINFOFUNCTION,
             +[](void *context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
                 return static_cast<const std::atomic<bool> *>(context)->load() ? 1 : 0;
             }
         );
-        curl_easy_setopt(handle.get(), CURLOPT_XFERINFODATA, stopFlag);
+        set(CURLOPT_XFERINFODATA, stopFlag);
     }
-    auto result = curl_easy_perform(handle.get());
+    if (result == CURLE_OK)
+        result = curl_easy_perform(handle.get());
     if (result != CURLE_OK)
-        throw std::runtime_error(std::string("HTTP transport failed: ") + curl_easy_strerror(result));
-    curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &response.status);
-    if (response.status < 200 || response.status >= 300)
-        throw std::runtime_error("HTTP status " + std::to_string(response.status));
+        return std::unexpected(std::string("HTTPS transport failed (") + curl_easy_strerror(result) + ")");
+    char *ip{};
+    if (curl_easy_getinfo(handle.get(), CURLINFO_LOCAL_IP, &ip) != CURLE_OK || !ip || source != ip)
+        return std::unexpected("Unexpected kernel source address");
+    if (curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &response.status) != CURLE_OK ||
+        response.status < 200 || response.status >= 300)
+        return std::unexpected("HTTP status " + std::to_string(response.status));
+    curl_header *header{};
+    if (curl_easy_header(handle.get(), "ETag", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
+        response.etag = header->value;
     return response;
 }

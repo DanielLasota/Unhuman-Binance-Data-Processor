@@ -85,3 +85,20 @@ void BlobConnParams::loadEnvironment() {
     load(backblazeEndpointUrl, "BACKBLAZE_ENDPOINT_URL");
     load(backblazeBucketName, "BACKBLAZE_BUCKET_NAME");
 }
+
+std::string BlobConnParams::region() const {
+    if (!backblazeEndpointUrl)
+        return {};
+    constexpr std::string_view prefix = "https://s3.";
+    constexpr std::string_view suffix = ".backblazeb2.com";
+    std::string_view host = *backblazeEndpointUrl;
+    if (host.ends_with('/'))
+        host.remove_suffix(1);
+    if (!host.starts_with(prefix) || !host.ends_with(suffix) || host.size() <= prefix.size() + suffix.size())
+        return {};
+    host.remove_prefix(prefix.size());
+    host.remove_suffix(suffix.size());
+    if (host.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz-") != host.npos)
+        return {};
+    return std::string(host);
+}

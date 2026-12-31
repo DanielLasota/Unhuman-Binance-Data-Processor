@@ -7,15 +7,16 @@
 #include <string>
 #include <string_view>
 
+
 class ZipWriter {
     public:
-        using Output = std::function<void(std::string_view)>;
+        using Output = std::function<bool(std::string_view)>;
         ZipWriter(std::string fileName, Output output);
         ~ZipWriter();
         ZipWriter(const ZipWriter &) = delete;
         ZipWriter &operator=(const ZipWriter &) = delete;
-        void write(std::string_view data);
-        void finish();
+        [[nodiscard]] bool write(std::string_view data);
+        [[nodiscard]] bool finish();
 
     private:
         void emit(std::string_view data);
@@ -29,6 +30,7 @@ class ZipWriter {
         std::uint64_t dataStart = 0;
         std::uint64_t rawBytes = 0;
         std::uint32_t crc = 0;
+        bool failed = false;
         bool finished = false;
         bool initialized = false;
 };

@@ -40,10 +40,10 @@ Records loadRecords(const char *file) {
     Records records(uniqueMessages);
     for (auto &[rxTs, payload] : records) {
         if (!(input >> rxTs) || input.get() != '\t' || !std::getline(input, payload) || payload.empty())
-            throw std::runtime_error(std::string("Invalid or missing benchmark record in ") + file);
+            benchmarkFailure(std::string("Invalid or missing benchmark record in ") + file);
     }
     if (input.peek() != std::char_traits<char>::eof())
-        throw std::runtime_error(std::string("Extra benchmark record in ") + file);
+        benchmarkFailure(std::string("Extra benchmark record in ") + file);
     return records;
 }
 
@@ -93,15 +93,9 @@ Run measure(SRB &ring, std::string &msg, auto produce) {
     std::barrier start(2, [&]() noexcept {
         t0 = Clock::now();
     });
-    std::exception_ptr pinError;
     std::jthread consumer([&] {
-        try {
-            pinThread(benchmarkCpu("receiver_cpu"));
-        } catch (...) {
-            pinError = std::current_exception();
-            start.arrive_and_drop();
-            return;
-        }
+        if (!pinThread(benchmarkCpu("receiver_cpu")))
+            benchmarkFailure("Cannot pin SRB consumer");
         start.arrive_and_wait();
         std::uint64_t rxTs;
         for (std::size_t consumed = 0; consumed < messagesPerRun;) {
@@ -111,8 +105,6 @@ Run measure(SRB &ring, std::string &msg, auto produce) {
         t2 = Clock::now();
     });
     start.arrive_and_wait();
-    if (pinError)
-        std::rethrow_exception(pinError);
     const auto failed = produce();
     const auto t1 = Clock::now();
     consumer.join();
@@ -190,7 +182,7 @@ void benchmark(const char *stream, const Records &records, double nsPerTick) {
     std::size_t payloadBytes = 0;
     for (const auto &[rxTs, payload] : records) {
         if (payload.size() > SRB::capacity - SRB::metaSize)
-            throw std::runtime_error("Benchmark record exceeds ring capacity");
+            benchmarkFailure("Benchmark record exceeds ring capacity");
         payloadBytes += payload.size();
         if (payload.size() > msg.capacity())
             msg.reserve(payload.size());
@@ -256,17 +248,15 @@ void benchmark(const char *stream, const Records &records, double nsPerTick) {
 }
 }
 
-int main() try {
-    pinThread(benchmarkCpu("client_cpu"));
+int main() {
+    if (!pinThread(benchmarkCpu("client_cpu")))
+        benchmarkFailure("Cannot pin benchmark thread");
     std::cout << "Compiler command (CMake, SrbConcurrentBenchmark.cpp):" << compilerCommand << '\n';
     const auto nsPerTick = nanosecondsPerTick();
     const auto trade = loadRecords("UsdMFuturesTrade.tsv");
     const auto depth = loadRecords("UsdMFuturesDepth.tsv");
     benchmark("Trade", trade, nsPerTick);
     benchmark("Depth", depth, nsPerTick);
-} catch (const std::exception &error) {
-    std::cerr << "SrbConcurrentBenchmark failed: " << error.what() << '\n';
-    return 1;
 }
 
 
