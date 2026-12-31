@@ -52,6 +52,33 @@ class PersistenceTest : public IngressFixture {
             assert(!oversized.write("[]") && !oversized.finish());
         }
 
+        void finalDrain() {
+            auto single = config;
+            single.time.fileDurationSeconds = 1;
+            single.instruments.usdMFutures.pairs.clear();
+            single.instruments.spot.streamTypes = {StreamType::TradeStream};
+            QPool queues(single);
+            auto &trade = std::get<TradeQueue>(*queues.getQueue(Market::Spot, StreamType::TradeStream));
+            std::atomic<bool> finish{};
+            DataCollector collector(single, queues, finish);
+            trade.put(R"({"stream":"btcusdt@trade","data":{"s":"BTCUSDT","t":101}})", 17, false);
+            using Wall = std::chrono::system_clock;
+            const auto start = std::chrono::floor<std::chrono::seconds>(Wall::now()) + 1s;
+            std::this_thread::sleep_until(start + 20ms);
+            std::jthread worker([&] {
+                const auto result = collector.run();
+                check(result.has_value(), result ? "" : result.error().c_str());
+            });
+            while (!queues.released.load(std::memory_order_acquire)) {
+                check(Wall::now() < start + 1800ms, "first collection missed scheduling window");
+                std::this_thread::sleep_for(2ms);
+            }
+            trade.put(R"({"stream":"btcusdt@trade","data":{"s":"BTCUSDT","t":102}})", 19, false);
+            finish.store(true, std::memory_order_release);
+            worker.join();
+            assert(trade.empty());
+        }
+
         void upload() {
             assert(pinThread(2));
             DataWriter primary(config);
@@ -129,6 +156,7 @@ class PersistenceTest : public IngressFixture {
             config.sCfg.downstreamCpu = 2;
             config.instruments.spot.pairs = config.instruments.usdMFutures.pairs = {"btcusdt"};
             files();
+            finalDrain();
             config.saveTarget = SaveTargetEnum::Backblaze;
             config.blobConnParams =
                 BlobConnParams{"dummy", "fixture", "https://s3.us-west-001.backblazeb2.com", "test"};

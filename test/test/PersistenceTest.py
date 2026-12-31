@@ -128,6 +128,11 @@ with Loopback(("127.0.0.1", 0), Server) as server, tempfile.TemporaryDirectory()
     assert (directory / "local.json").read_bytes() == b"[1,2,3]"
     assert (directory / "stale.json.part").read_bytes() == b"keep"
     assert readArchive((directory / "local.zip").read_bytes(), "local") == [1, 2, 3]
+    batches = [json.loads(path.read_text()) for path in directory.glob("binance_trade_stream_spot_btcusdt_*.json")]
+    assert sorted(batches, key=lambda records: records[0]["_E"]) == [
+        [{"stream": "btcusdt@trade", "data": {"s": "BTCUSDT", "t": trade}, "_E": stamp}]
+        for trade, stamp in [(101, 17), (102, 19)]
+    ]
     assert requests["retry"] == 11 and uploads.pop("retry") == [8]
     assert requests["success"] == 1 and uploads.pop("success") == [7]
     assert len(uploads) == 1

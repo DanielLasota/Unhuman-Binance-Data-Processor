@@ -6,6 +6,7 @@
 #include <simdjson.h>
 #include <format>
 #include <iostream>
+#include <thread>
 #include <tuple>
 
 
@@ -80,6 +81,7 @@ WorkerResult DataCollector::run() {
         ? (std::filesystem::path(cfg.sCfg.savePath) / "spool").string()
         : cfg.sCfg.savePath;
     std::map<std::tuple<Market, StreamType, std::string>, std::string> lastFileNames;
+    std::chrono::sys_seconds lastSave{};
     simdjson::dom::parser parser;
     bool running;
     do {
@@ -116,6 +118,11 @@ WorkerResult DataCollector::run() {
             if (!valid)
                 return std::unexpected("Invalid or unconfigured market data stream");
         }
+        if (!running && !buffers.empty()) {
+            const auto now = std::chrono::system_clock::now();
+            if (std::chrono::floor<std::chrono::seconds>(now) == lastSave)
+                std::this_thread::sleep_for(lastSave + std::chrono::seconds(1) - now);
+        }
         for (auto &[key, data] : buffers) {
             const auto &[market, streamType, pair] = key;
             auto fName = getBaseOfBlobFileName({market, streamType, {pair}, {}});
@@ -126,6 +133,8 @@ WorkerResult DataCollector::run() {
                 return std::unexpected("Failed to save archive " + fName);
             lastFileNames[key] = std::move(fName);
         }
+        if (!buffers.empty())
+            lastSave = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
         buffers.clear();
         qPool.released.fetch_add(charge, std::memory_order_release);
     } while (running);
