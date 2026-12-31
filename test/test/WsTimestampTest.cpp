@@ -41,7 +41,7 @@ class WsTimestampTest : public IngressFixture {
             auto *data = rte_pktmbuf_mtod(reply, unsigned char *);
             std::memcpy(data + 28, &device.gateway, 4);
             std::memcpy(data + 38, &device.address, 4);
-            for (unsigned i = 0; i < 2048; ++i) {
+            for (unsigned i = 0; i < link->rx.capacity; ++i) {
                 auto *packet = link->rx.reserve();
                 check(packet, "RX fill");
                 packet->ns = i + 1;
@@ -50,12 +50,12 @@ class WsTimestampTest : public IngressFixture {
             enqueue(reply);
             check(device.poll() && link->error == ClientStatus::PacketFull, "RX overflow went undetected");
             check(device.minMbufs == 8190, "mbuf sampling");
-            for (unsigned i = 0; i < 2048; ++i) {
+            for (unsigned i = 0; i < link->rx.capacity; ++i) {
                 check(link->rx.front() && link->rx.front()->ns == i + 1, "RX overwrite");
                 link->rx.pop();
             }
             check(!link->rx.front(), "spurious delivery");
-            for (unsigned i = 0; i < 256; ++i) {
+            for (unsigned i = 0; i < link->tx.capacity; ++i) {
                 check(link->tx.reserve(), "TX fill");
                 link->tx.publish();
             }
@@ -106,7 +106,16 @@ class WsTimestampTest : public IngressFixture {
             disconnect(ClientStatus::Device);
         }
 
-        void txPressure() {
+        void pauseClient() {
+            int status{};
+            check(
+                !kill(clientPid(), SIGSTOP) && waitpid(clientPid(), &status, WUNTRACED) == clientPid() &&
+                    WIFSTOPPED(status),
+                "pause client before batch"
+            );
+        }
+
+        void packetPressure(bool freezeRx) {
             start(Market::Spot, StreamType::TradeStream, false);
             until([&] {
                 return local->tx.empty();
@@ -122,46 +131,54 @@ class WsTimestampTest : public IngressFixture {
             pump();
             expect("before", lastStamp);
             until([&] {
-                return channel().tx.empty() && !server->pcb->unacked;
+                return channel().tx.empty() && channel().rx.empty() && !server->pcb->unacked;
             });
-            for (unsigned i = 0; i < rte_ring_get_capacity(tx[0]); ++i)
-                check(!rte_ring_enqueue(tx[0], this), "TX fill");
-            for (unsigned i = 0; i < 768; ++i) {
+            if (freezeRx)
+                pauseClient();
+            else
+                for (unsigned i = 0; i < rte_ring_get_capacity(tx[0]); ++i)
+                    check(!rte_ring_enqueue(tx[0], this), "TX fill");
+            const auto copies = freezeRx ? 4095u : 768u;
+            const auto acks = channel().acks;
+            for (unsigned i = 0; i < copies; ++i) {
                 auto *packet = rte_pktmbuf_alloc(device.pool);
                 check(packet, "duplicate mbuf");
                 auto *data = rte_pktmbuf_append(packet, segment.size);
                 check(data, "duplicate size");
                 std::memcpy(data, segment.bytes.data(), segment.size);
                 enqueue(packet);
+                if (rte_ring_count(rx[3]) == 16)
+                    check(device.poll(), "PMD stopped during pressure");
             }
             while (rte_ring_count(rx[3]))
-                check(device.poll(), "PMD stopped during partial TX stall");
-            std::this_thread::sleep_for(20ms);
-            check(device.poll() && channel().txBusy, "TX did not stall");
-            void *token{};
-            while (!rte_ring_dequeue(tx[0], &token))
-                check(token == this, "TX queue overwrite");
-            check(client->status() == ClientStatus::Ok, "client exited during transient TX stall");
+                check(device.poll(), "PMD stopped during pressure");
+            if (!freezeRx) {
+                std::this_thread::sleep_for(20ms);
+                check(device.poll() && channel().txBusy, "TX did not stall");
+                void *token{};
+                while (!rte_ring_dequeue(tx[0], &token))
+                    check(token == this, "TX queue overwrite");
+                check(client->status() == ClientStatus::Ok, "client exited during transient TX stall");
+            }
             send(frame("after") + "\x89\x01X");
             const auto stamp = lastStamp;
+            if (freezeRx) {
+                check(!kill(clientPid(), SIGCONT), "resume after RX pressure");
+                check(client->status() == ClientStatus::Ok, "client failed to buffer one RX ring");
+            }
             std::string pong;
             until([&] {
                 pong += readTls();
                 return pong.size() == 7;
             });
             expect("after", stamp);
-            check(channel().acks >= 768 && ring.empty(), "lost ACK or duplicate message");
+            check(channel().acks - acks >= copies && ring.empty(), "lost ACK or duplicate message");
             disconnect();
         }
 
         void peerReset() {
             start(Market::Spot, StreamType::TradeStream, false);
-            int status{};
-            check(
-                !kill(clientPid(), SIGSTOP) && waitpid(clientPid(), &status, WUNTRACED) == clientPid() &&
-                    WIFSTOPPED(status),
-                "pause client before batch"
-            );
+            pauseClient();
             std::string batch;
             for (int i = 0; i < 150; ++i)
                 batch += frame(std::to_string(i));
@@ -614,8 +631,8 @@ int main(int argc, char **argv) {
         test.reset();
     else if (mode == "rst")
         test.peerReset();
-    else if (mode == "tx")
-        test.txPressure();
+    else if (mode == "tx" || mode == "rx")
+        test.packetPressure(mode == "rx");
     else if (mode == "control")
         test.controlBurst();
     else if (mode == "untrusted" || mode == "hostname")

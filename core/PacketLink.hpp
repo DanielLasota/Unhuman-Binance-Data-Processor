@@ -30,6 +30,7 @@ struct alignas(64) Packet {
 
 template <std::size_t count> class PacketRing {
     public:
+        static constexpr std::size_t capacity = count;
         static_assert((count & (count - 1)) == 0);
         static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
@@ -113,7 +114,7 @@ struct PacketLink {
         bool sack{};
         std::array<char, 16> protocol{};
         std::array<char, 64> cipher{};
-        PacketRing<2048> rx;
+        PacketRing<4096> rx;
         PacketRing<256> tx;
 };
 
