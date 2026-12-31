@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 #include <charconv>
 #include <chrono>
+#include <cstdio>
 #include <format>
 #include <iostream>
 #include <thread>
@@ -57,6 +58,10 @@ Client::~Client() {
 }
 
 void Client::run(Dpdk &device) {
+    if (channel.descriptor() < 0 || srb.descriptor() < 0) {
+        result = ClientStatus::Process;
+        return;
+    }
     if (pid > 0 || network || cfg.cliCpus[lane] < 0 || cfg.cliCpus[lane] >= CPU_SETSIZE) {
         result = ClientStatus::Configuration;
         return;
@@ -123,6 +128,8 @@ void Client::collect(int flags) {
 }
 
 ClientStatus Client::status() {
+    if (channel.descriptor() < 0)
+        return ClientStatus::Process;
     if (pid > 0)
         collect(WNOHANG);
     const auto &link = channel.get();
@@ -131,13 +138,17 @@ ClientStatus Client::status() {
         std::array<char, INET_ADDRSTRLEN> ip{};
         inet_ntop(AF_INET, &link.peer, ip.data(), ip.size());
         std::cout << std::format(
-                         "{} Starting | Client {} cid={} pid={} {} -> {}:443\n",
+                         "{} Starting | Client {} cid={} pid={} {} -> {}:443 {} {} scale={} SACK={}\n",
                          getUtcIsoTs(),
                          slot / 2,
                          cid,
                          pid,
                          link.port,
-                         ip.data()
+                         ip.data(),
+                         link.protocol.data(),
+                         link.cipher.data(),
+                         link.receiveScale,
+                         link.sack
                      )
                   << std::flush;
     }
@@ -146,6 +157,8 @@ ClientStatus Client::status() {
 }
 
 ClientStatus Client::close() {
+    if (channel.descriptor() < 0)
+        return ClientStatus::Process;
     auto &link = channel.get();
     if (pid > 0) {
         link.stop.store(true, std::memory_order_release);
@@ -164,27 +177,35 @@ ClientStatus Client::close() {
         network->attach(slot, nullptr);
         network = nullptr;
         const auto &rx = link.rxQueues;
-        std::cout
-            << std::format(
-                   "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} messages={} SRBmax={} minCredit={} zero={} timerMaxNs={}\n",
-                   getUtcIsoTs(),
-                   slot / 2,
-                   cid,
-                   link.port,
-                   static_cast<int>(status()),
-                   rx[0],
-                   rx[1],
-                   rx[2],
-                   rx[3],
-                   link.txPackets,
-                   link.txBusy,
-                   link.messages,
-                   link.highWater,
-                   link.minWindow,
-                   link.zeroWindow,
-                   link.maxTimerGapNs
-               )
-            << std::flush;
+        std::cout << std::format(
+                         "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} messages={} "
+                         "SRBmax={} minCredit={} zero={} timerMaxNs={} ACK={} minRwnd={} pbufMax={} retransmit={} "
+                         "tcpDrops={} pongs={} timerChecks={}\n",
+                         getUtcIsoTs(),
+                         slot / 2,
+                         cid,
+                         link.port,
+                         static_cast<int>(status()),
+                         rx[0],
+                         rx[1],
+                         rx[2],
+                         rx[3],
+                         link.txPackets,
+                         link.txBusy,
+                         link.messages,
+                         link.highWater,
+                         link.minWindow,
+                         link.zeroWindow,
+                         link.maxTimerGapNs,
+                         link.acks,
+                         link.acks ? link.minAdvertised << link.receiveScale : 0,
+                         link.peakPbufs,
+                         link.retransmissions,
+                         link.tcpDrops,
+                         link.pongs,
+                         link.timerChecks
+                     )
+                  << std::flush;
     }
     return status();
 }
@@ -207,10 +228,14 @@ int Client::worker(char **argv) {
 
     SRB ring(3);
     SharedMemory<PacketLink> channel(4);
+    if (ring.descriptor() < 0 || channel.descriptor() < 0)
+        return static_cast<int>(ClientStatus::Process);
     auto &link = channel.get();
     Tcp tcp(link);
     Ws ws(tcp, argv[1], argv[2], timeout);
     ws.onOpen = [&] {
+        std::snprintf(link.protocol.data(), link.protocol.size(), "%s", SSL_get_version(ws.tls.get()));
+        std::snprintf(link.cipher.data(), link.cipher.size(), "%s", SSL_get_cipher_name(ws.tls.get()));
         link.open.store(true, std::memory_order_release);
     };
     const Ws::MessageHandler publish = [&](std::string_view payload, std::uint64_t ns) {
@@ -238,7 +263,10 @@ int Client::worker(char **argv) {
         ws.poll(publish, pause);
     }
     link.open.store(false, std::memory_order_release);
+    link.pongs = ws.pongs;
     ws.close();
     tcp.finish();
+    if (tcp.status() != ClientStatus::Ok && tcp.status() != ClientStatus::Disconnected)
+        return static_cast<int>(tcp.status());
     return static_cast<int>(ws.pendingBytes() ? ClientStatus::RingFull : ws.status());
 }

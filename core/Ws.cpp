@@ -301,8 +301,11 @@ bool Ws::parseFrames(std::string_view bytes, const MessageHandler &handler, std:
         if (control) {
             if (opcode == 8)
                 return handleClose(payload);
-            if (opcode == 9 && !sendFrame(10, payload))
-                return false;
+            if (opcode == 9) {
+                if (!sendFrame(10, payload))
+                    return false;
+                ++pongs;
+            }
             continue;
         }
         if (!fin || fragmentedOpcode) {

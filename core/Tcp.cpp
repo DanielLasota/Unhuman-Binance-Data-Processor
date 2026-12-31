@@ -2,6 +2,7 @@
 #include <lwip/etharp.h>
 #include <lwip/init.h>
 #include <lwip/priv/tcp_priv.h>
+#include <lwip/stats.h>
 #include <lwip/timeouts.h>
 #include <netif/ethernet.h>
 #include <algorithm>
@@ -61,6 +62,11 @@ Tcp::~Tcp() {
 }
 
 void Tcp::finish() {
+    if (device.input) {
+        link.peakPbufs = lwip_stats.memp[MEMP_PBUF_POOL]->max;
+        link.retransmissions = lwip_stats.mib2.tcpretranssegs;
+        link.tcpDrops = lwip_stats.tcp.drop;
+    }
     if (!pcb)
         return;
     tcp_arg(pcb, nullptr);
@@ -100,8 +106,11 @@ bool Tcp::connect() {
     lastCheck = Clock::now();
     ip_addr_t remote{link.peer};
     return tcp_bind(pcb, netif_ip_addr4(&device), link.port) == ERR_OK &&
-        tcp_connect(pcb, &remote, 443, [](void *arg, tcp_pcb *, err_t error) -> err_t {
-            static_cast<Tcp *>(arg)->established = error == ERR_OK;
+        tcp_connect(pcb, &remote, 443, [](void *arg, tcp_pcb *peer, err_t error) -> err_t {
+            auto &tcp = *static_cast<Tcp *>(arg);
+            tcp.established = error == ERR_OK;
+            tcp.link.receiveScale = peer->flags & TF_WND_SCALE ? peer->rcv_scale : 0;
+            tcp.link.sack = peer->flags & TF_SACK;
             return error;
         }) == ERR_OK;
 }
@@ -138,7 +147,6 @@ err_t Tcp::receive(void *arg, tcp_pcb *pcb, pbuf *data, err_t error) {
     else if (pcb->flags & TF_ACK_DELAY)
         tcp.ackDue = Clock::now() + 50us;
     tcp.link.minWindow = std::min(tcp.link.minWindow, pcb->rcv_wnd);
-    tcp.link.zeroWindow += pcb->rcv_wnd == 0;
     return ERR_OK;
 }
 
@@ -194,7 +202,8 @@ int Tcp::write(BIO *bio, const char *source, int count) {
         return -1;
     }
     if (error != ERR_OK || tcp_output(tcp.pcb) != ERR_OK) {
-        tcp.result = ClientStatus::Disconnected;
+        if (tcp.result == ClientStatus::Ok)
+            tcp.result = ClientStatus::Disconnected;
         return -1;
     }
     return bytes;

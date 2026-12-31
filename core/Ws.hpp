@@ -37,6 +37,7 @@ class Ws {
         std::function<void(int, std::string_view)> onClose;
 
     private:
+        friend class Client;
         friend void runWsParserBenchmark(const char *file);
         friend class WsTimestampTest;
         enum class State {
@@ -66,6 +67,7 @@ class Ws {
         std::string expectedAccept;
         Clock::time_point deadline;
         std::size_t pending{};
+        std::uint64_t pongs{};
         bool deferred{};
         bool wantWrite{};
         std::uint64_t deferredNs{};

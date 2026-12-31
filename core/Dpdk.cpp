@@ -276,8 +276,17 @@ bool Dpdk::transmit(PacketLink &link, unsigned queue) {
             return now - link.busySince < rte_get_timer_hz() / 10;
         }
         link.busySince = 0;
-        if (read16(data + 12) == 0x0800 && (data[47] & 2))
-            ++synTx;
+        if (read16(data + 12) == 0x0800) {
+            if (data[47] & 2)
+                ++synTx;
+            if ((data[47] & 0x17) == 0x10) {
+                const unsigned window = read16(data + 48);
+                ++link.acks;
+                link.minAdvertised = std::min(link.minAdvertised, window);
+                link.zeroWindow += !window && !link.blocked;
+                link.blocked = !window;
+            }
+        }
         ++sent[queue];
         ++link.txPackets;
         link.tx.pop();
@@ -337,7 +346,7 @@ void Dpdk::report() {
         if (value.id >= names.size())
             continue;
         const std::string_view name(names[value.id].name);
-        if (name.contains("allowance") ||
+        if (name.contains("allowance") || name.contains("csum_good") ||
             (value.value &&
              (name.contains("drop") || name.contains("error") || name.contains("available") || name.contains("bad") ||
               name.contains("fail"))))

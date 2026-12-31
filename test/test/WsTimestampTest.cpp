@@ -110,6 +110,11 @@ class WsTimestampTest : public IngressFixture {
             });
             check(responses.empty() && ring.empty() && ackPackets - initialAcks > bursts, "control starvation");
             check(client->close() == ClientStatus::Ok && channel().timerChecks > 5, "no periodic timers");
+            check(
+                channel().pongs == bursts && channel().peakPbufs && channel().sack &&
+                    channel().receiveScale == TCP_RCV_SCALE && channel().acks >= bursts,
+                "incomplete TCP metrics"
+            );
             std::cout << "Validated " << consumed << " payloads and " << pongs << " Pongs, ACK packets "
                       << ackPackets - initialAcks << ", timer calls " << channel().timerChecks << '\n';
             disconnect();
@@ -247,6 +252,7 @@ class WsTimestampTest : public IngressFixture {
                 return false;
             });
             check(sent > 100, "window too small");
+            check(channel().minAdvertised == 0 && channel().zeroWindow, "zero window telemetry");
             if (recover) {
                 expect(padding, 11);
                 send(bytes);

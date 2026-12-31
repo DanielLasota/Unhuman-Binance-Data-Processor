@@ -5,7 +5,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <memory>
-#include <stdexcept>
 #include <type_traits>
 
 
@@ -21,12 +20,14 @@ template <class T> class SharedMemory {
                 fstat(fd, &info) || info.st_size != sizeof(T) || fcntl(fd, F_GET_SEALS) != seals) {
                 if (fd >= 0)
                     close(fd);
-                throw std::runtime_error("Invalid or exhausted shared memory");
+                fd = -1;
+                return;
             }
             auto *address = mmap(nullptr, sizeof(T), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
             if (address == MAP_FAILED) {
                 close(fd);
-                throw std::runtime_error("Cannot map shared memory");
+                fd = -1;
+                return;
             }
             value = static_cast<T *>(address);
             if (create)
@@ -34,8 +35,10 @@ template <class T> class SharedMemory {
         }
 
         ~SharedMemory() {
-            munmap(value, sizeof(T));
-            close(fd);
+            if (value) {
+                munmap(value, sizeof(T));
+                close(fd);
+            }
         }
 
         SharedMemory(const SharedMemory &) = delete;
@@ -50,6 +53,6 @@ template <class T> class SharedMemory {
         }
 
     private:
-        T *value;
+        T *value{};
         int fd;
 };

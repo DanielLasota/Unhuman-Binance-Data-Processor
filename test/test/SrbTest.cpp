@@ -354,6 +354,13 @@ void checkClientFailure() {
     client.run(device);
     assert(client.status() == ClientStatus::Configuration);
     assert(client.close() == ClientStatus::Configuration && !client.isOpen() && ring.empty());
+    const int fd = memfd_create("Unsealed", MFD_CLOEXEC);
+    assert(fd >= 0);
+    SRB invalid(fd);
+    assert(invalid.descriptor() == -1);
+    Client failed(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, invalid, cfg);
+    failed.run(device);
+    assert(failed.status() == ClientStatus::Process && !failed.isOpen());
 }
 
 int main() {

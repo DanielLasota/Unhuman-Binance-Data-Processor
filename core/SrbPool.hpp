@@ -2,6 +2,7 @@
 
 #include "core/SRB.hpp"
 #include "enums/DataSinkCfg.hpp"
+#include <algorithm>
 #include <map>
 
 
@@ -16,6 +17,12 @@ class SrbPool {
         }
 
         std::map<std::size_t, SRB> srbPool;
+
+        bool ready() const noexcept {
+            return std::ranges::all_of(srbPool, [](const auto &entry) {
+                return entry.second.descriptor() >= 0;
+            });
+        }
 
         SRB &getSrb(const Market m, const StreamType st, const bool cid) {
             return srbPool.at(2 * apSrbIdx(m, st) + static_cast<std::size_t>(cid));

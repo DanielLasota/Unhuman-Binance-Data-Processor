@@ -47,8 +47,13 @@ void BinanceDataSink::run() {
     const std::lock_guard lock(lifecycle);
     if (started)
         throw std::logic_error("BinanceDataSink can only be started once");
-    pinThread(cfg.sCfg.downstreamCpu);
     started = true;
+    if (!srbPool.ready()) {
+        failure.fail("Unable to reserve ingress shared memory");
+        stopFlag.store(true, std::memory_order_release);
+        return;
+    }
+    pinThread(cfg.sCfg.downstreamCpu);
 
     auto guarded = [this](auto task) {
         try {

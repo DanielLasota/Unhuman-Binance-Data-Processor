@@ -19,7 +19,7 @@ class Client {
         }
 
         bool isOpen() const {
-            return channel.get().open.load(std::memory_order_acquire);
+            return channel.descriptor() >= 0 && channel.get().open.load(std::memory_order_acquire);
         }
 
         static int worker(char **argv);
