@@ -103,6 +103,7 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
     add_test(NAME FourStreamBurstTest COMMAND RotationTest burst)
     set_tests_properties(RotationTest FourStreamBurstTest PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME ArchiveAuditTest COMMAND Python3::Interpreter -B "${PROJECT_SOURCE_DIR}/test/test/ArchiveAuditTest.py")
     addIngressTest(PersistenceTest test/test/PersistenceTest.cpp)
     target_sources(PersistenceTest PRIVATE cloud_storage_clients/S3Client.cpp core/DataWriter.cpp core/ZipWriter.cpp
         core/SnapshotSrv.cpp core/EmergencySender.cpp core/DataCollector.cpp core/TradeQueue.cpp core/DepthQueue.cpp

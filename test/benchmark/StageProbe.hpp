@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -105,6 +106,17 @@ inline void consumed(unsigned slot, std::uint64_t ns, std::string_view message, 
     const auto now = epochNs();
     const auto event = live ? field(message, R"("E":)") : 0;
     const auto id = live ? field(message, slot & 2 ? R"("u":)" : R"("t":)") : 0;
-    consumer.add({slot, ns, message.size(), now, event, id});
+    Row row{slot, ns, message.size(), now, event, id};
+    constexpr std::string_view prefix = R"("stream":")";
+    if (live) {
+        const auto start = message.find(prefix);
+        if (start != message.npos) {
+            const auto name = message.substr(start + prefix.size());
+            const auto length = name.find('@');
+            if (length <= 16)
+                std::memcpy(row.data() + 6, name.data(), length);
+        }
+    }
+    consumer.add(row);
 }
 }
