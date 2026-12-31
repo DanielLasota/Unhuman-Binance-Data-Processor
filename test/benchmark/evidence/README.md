@@ -1,0 +1,110 @@
+# ENA migration measurements
+
+**Decision.** The secondary ENA received four live Binance subscriptions through DPDK, including reconnects and rotations. The current host is unsuitable for production. It has two physical cores, no IOMMU group and large scheduling stalls. A controlled reset interrupted collection. Only an isolated test used VFIO no-IOMMU. [Deployment, diagram and rollback](../../../README.md) · [Runtime and failure policy](../../../MAP.md).
+
+## Target and experiment boundaries
+
+* EC2 c8i.xlarge, KVM, Xeon 6975P-C, SMT pairs 0/2 and 1/3, NUMA 0, 7,966,080 KiB RAM, 2.7 GHz TSC, Amazon Linux 2023.12.20261219, 6.18.65-135.196.amzn2023.x86_64, ENA 2.17.4g. IntelLLVM 2025.3.3 Release, OpenSSL 3.5.8, DPDK 26.11, lwIP 2.2.1. Rebuild with the [pinned dependencies](../../../cmake/Dependencies.cmake).
+* Device 0 remained on Linux for SSH, DNS, IMDS, NTP, HTTPS and upload. Device 1 shared the /20 and gateway, with its own source rule and DHCP routes. During each trial only the secondary PCI function was bound to VFIO. Inspection covered IMDS indices, PCI, MAC, IPv4, routing, process descriptors, interface bytes, PMD counters and HTTPS source. The kernel's timestamp filter was off on both ENAs and stayed off on device 0. There was no second PHC device. The first 48 TCP SYNs had no answer before egress for device 1 became available.
+* [AWS instance specifications](https://docs.aws.amazon.com/ec2/latest/instancetypes/co.html) give 1.875 Gbit/s baseline and 12.5 peak. Both ENIs consume [instance limits](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-network-bandwidth.html). No allowance-exceeded signal appeared in the inspected counters. PPS ceiling, burst credits and sustained external capacity remain unmeasured. No resize or VPC change was made here.
+* For 8 vCPUs evaluate c8i.2xlarge (four physical cores, 3.75/15 Gbit/s). Four workers, PMD, QFeeder and compression will still contend. For physical isolation provision at least eight actual cores on a suitable NUMA node. Assign one each to PMD, four Clients, downstream, housekeeping and overlap. The current overlap shares its lane CPU. Require a verified dedicated IOMMU group, PHC and hardware RX support before production. A larger virtual CPU count alone cannot provide DMA isolation. A possible qualification host is c8i.metal-48xl, subject to cost approval, [AWS ENA driver requirements](https://github.com/amzn/amzn-drivers/blob/master/userspace/dpdk/README.md) and an actual audit. Neither candidate was tested.
+
+**Stack choice.** The [lwIP raw API](https://www.nongnu.org/lwip/2_1_x/group__tcp__raw.html) permits one independent stack per worker, direct receive credits, timers and a nonblocking [OpenSSL BIO](https://docs.openssl.org/3.5/man3/SSL_read/). It keeps a stamp with each delivered pbuf chain. [F-Stack](https://github.com/F-Stack/f-stack/releases) includes a FreeBSD stack and supports timestamp propagation. It would also require reconciling its bundled DPDK, socket semantics and event loop with the archive timestamp and process contracts. A shared service such as [VPP](https://docs.fd.io/vpp/26.02/aboutvpp/featurelist.html) would add session IPC and another scheduler. No latency ranking was measured for these alternatives. [EAL secondaries](https://doc.dpdk.org/guides/prog_guide/multi_proc_support.html) require coordinated memory mappings and queue ownership. Four queues cannot guarantee a distinct queue for a fifth overlapping flow or correct delivery after an RSS collision. The selected primary copies each packet to a bounded per-connection link and the worker copies to lwIP. The cost includes two process handoffs on the ACK path.
+
+## Live verification
+
+The [ENA PMD](https://doc.dpdk.org/guides/nics/ena.html) reported four queues per direction, 8,192/1,024 maximum RX/TX descriptors, 4,096/1,024 configured, RETA 64, offload masks 0x600e/0x1800e, LLQ 128 B and low latency placement. PAT showed write combining over the LLQ BAR. RSS hash field selection was unsupported (default 0xc30). Key and RETA readback worked. A local port search biased each flow to its lane. The software filter still checks the actual tuple. [LiveQueues.tsv](LiveQueues.tsv) lists observed RX counts per flow and TX totals checked against per-queue PMD counters. Forced collisions on queue 3 were tested offline. The receive pool holds 32,767 mbufs with a 256-entry cache. The minimum sampled availability in trial6 was 16,387.
+
+| Run (UTC on 2026-12-31) | Source and workload | Published / saved | Observations |
+| --- | --- | --- | --- |
+| trial4, 15:34 | 4f3b051, BTCUSDT, rotation after 18 s | 10,026 / 10,018 | 8 sessions on preferred queues, RX/TX 4,311/2,701. Overlap is consistent with the difference of 8. This run lacks a per-ID trace to prove it. |
+| trial5, 16:48 | f2a5258 with probes, BTCUSDT, rotation, snapshots and B2 | 5,896 / 5,856 | 40 surplus publications matched duplicate IDs across CIDs. Two rounded stamps ambiguous for latency. 2,948 TCP packets with good IP and TCP checksums and RSS, 8 ARP, 1 filtered. |
+| trial6, 16:56 | da68026, stock PMD, 18 Spot and 19 USD-M pairs | 26,446 / 26,446 | 74 files, 4,754 / 3,471 / 12,737 / 5,484 messages. RX 15,237, TX 8,865, no missed packets, descriptor errors, invalid stamps, pbuf failures, gaps or Zero Window. |
+| pair-check, 18:03 | 7ffeeeb with probes and isolated e5e39f9 reference, BTCUSDT, snapshots and B2 | 4,212 / 4,212 | 3,580 reference records matched payload and ID. 1,656 of 1,665 matched Spot trades differed in exchange E. Zero unexplained records. |
+
+All four lanes used TLS 1.3, AES-128-GCM, SNI, hostname and certificate checks, scale 5 and SACK on trial6. During deliberate shutdown Binance could return Close 1000 and TCP FIN without TLS close_notify. OpenSSL recorded unexpected EOF (0xa000126, status 3). This is an unclean TLS close even when the stream was complete. Worker descriptors were inspected while connected. An offline `strace -ff -e trace=%network,execve,capset,prctl,sched_setaffinity` of RotationTest covered ten worker execs, with no worker network syscalls.
+
+**Resources.** Trial6 consumed 71.045 CPU seconds in 35.480 s. A systemd sample showed 70,160,384 bytes in memory.current, parent 39,692 KiB RSS at 95.8% CPU, workers 20,424–23,472 KiB each at 24.3–27.3%. Shared mappings overlap in RSS. The separate reservation was 128 × 2 MiB. Peak SRB was 165,506 bytes, minimum advertised window 1,009,504, peak pbuf count 34. Maximum worker timer and PMD maintenance gaps reached 60.14 and 51.00 ms during concurrent local testing. The 100 µs and 1 ms service targets are not wall-clock guarantees.
+
+**Descriptor sampling.** The driver returned zero for queue count and -95 for descriptor status. [EnaProbe](../EnaProbe.py) sampled a diagnostic PMD. [Ena.tsv](Ena.tsv) records nonempty completion depth, refill demand and outstanding TX descriptors. Trial5 peaks by queue were RX ready 19/8/42/10, pending refill 256/256/263/258 at threshold 256 and TX 11/6/31/10. These samples cannot rule out unsampled peaks.
+
+**Linux path.** Trial5 fetched Spot and USD-M snapshots in 42 and 41 ms, 320,052 and 42,103 bytes, while writing one 10,152,982-byte synthetic multipart ZIP. Primary RX rose by 11,532,108 bytes and TX by 10,834,827 including other management traffic. A separate process pinned to the downstream CPU used the sink's DataWriter and S3Client. Single-part and multipart transfers and signed readback matched recompressed bytes. The paired run included four HTTP 200 snapshots and another verified multipart upload. The unsafe diagnostic sink itself had no cloud credentials. The production upload path was also exercised against a loopback HTTPS fixture with failure injection.
+
+### Time and paired attribution
+
+ENA advertised RX hardware timestamps, dynamic offset 96, flag 8388608. All accepted live TCP stamps were present. [AWS hardware timestamps](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/set-time.html) are in epoch nanoseconds. [Clock.tsv](Clock.tsv) compares the primary ENA PHC to CLOCK_REALTIME. Three 40-sample sets at 10 Hz had midpoint-minus-PHC medians −10,322.5, +1,233.5 and −4,872.5 ns. Median read brackets were 12,232, 7,529 and 9,331 ns. Maximum reported PHC error bounds were 28,735, 28,682 and 29,635 ns. Both APIs report 1 ns resolution. NTP tracking and a shared Nitro time source do not independently establish secondary timestamp accuracy. Keep signed differences including negatives. In pair-check RX to PMD reached −7,817 ns.
+
+[Pipeline.tsv](Pipeline.tsv) uses nanoseconds, nearest ranks, p99−p50 jitter and a dash for insufficient tail samples (fewer than five observations beyond a percentile). Raw RX uses the packet completing the contiguous authenticated record. See [timestamp semantics](../../../MAP.md#rx-timestamp-semantics). PMD dispatch precedes the link copy. TCP is the lwIP receive callback. Plaintext follows SSL_read, frame precedes the callback, SRB completion follows release publication and consumer follows the SRB copy. The SRB-to-consumer upper estimate starts before the release store. PMD submission marks driver acceptance. No hardware TX timestamp was available. ACK intervals cover cumulative data acknowledgements seen by the probe. A Pong is matched to the next payload transmission after parsing a Ping. The probes add clock reads and buffered stores.
+
+Trial5 RX→SRB p50/p99/max were 16.740/55.298/68.878 ms. RX→QFeeder was 20.432/61.615/77.901 ms. TCP→plaintext p50 was 26.4 µs, plaintext→frame 627 ns and frame→SRB 71 ns. First TCP callback→ACK generation p50/p99 was 11.3/68.2 µs, but first callback→PMD acceptance was 7.68/40.00 ms. Four Ping→PMD intervals spanned 11.9–31.6 ms. Concurrent soaks and process sharing dominated these trials. This is evidence of a scheduler bottleneck and a production risk.
+
+The historical comparison used the same pinned remote IPv4 per market with separate connections and NICs. The old code recorded Linux software RX timestamps in an isolated diagnostic export. [ArchiveAudit](../ArchiveAudit.py) pairs by market, stream, symbol and ID, checks content excluding E, and splits equal and unequal E. RX−E includes exchange timing, network conditions and clock uncertainty. RX→SRB and RX→QFeeder measure local delay from different hardware and software capture points. The paired results cannot establish a causal NIC latency advantage.
+
+## Replay and tuning
+
+The pre-migration e5e39f9 kernel loopback TLS→WS callback medians over 15 × 1 million were 17.426 and 1.569 million messages/s for trade and depth. Through the SRB consumer the medians were 10.027 and 1.163. A later CPU profiling pass on depth failed with BufferOverrun. [Paired.tsv](Paired.tsv) instead alternates the same prepared TLS 1.3 AES-256-GCM ciphertext **sizes** and message counts across the isolated historical sender and the new net_ring fixture. Each uses its own TLS keys. The timed region starts at sender release and ends after the last SRB get. CPU 0 sends, CPU 1 receives, CPU 2 consumes on CPU 0's SMT sibling. DPDK polling and the peer stack share the sender CPU. This measures a local pipeline including different sender work.
+
+| Initial 7 paired runs, million completed messages/s | Median trade (range) | Median depth (range) |
+| --- | --- | --- |
+| Linux TCP loopback | 8.998 (8.336–9.920) | 1.166 (1.120–1.213) |
+| DPDK net_ring with lwIP | 7.596 (7.370–8.124) | 0.950 (0.908–0.966) |
+
+[Replay.tsv](Replay.tsv) uses a second harness. CPU 0 drives TLS, the virtual NIC and SRB drain. CPU 1 runs the worker. Each run warms 10,000 records, checks all bytes and order, counts accepted and consumed messages, and requires an empty SRB. The timestamps are synthetic packet enqueue times. p999 and p9999 denote p99.9 and p99.99, all in ns. Hardware cycles count the worker in user mode including polling. Bytes in MiB/s are payload. The bytes column covers virtual RX. An offered rate of zero means saturation. Saturation includes sender and receiver. These short runs do not establish long-term ENA capacity.
+
+| Initial saturation, median of 3 × 450,000 | Trade | Depth |
+| --- | ---: | ---: |
+| Mmsg/s, MiB/s, Mpps | 7.328 / 1172 / 0.926 | 0.731 / 1602 / 1.221 |
+| cycles per message / RX packet | 530 / 4,189 | 5,313 / 3,181 |
+| RX→SRB consumer p50 / p90 / p99 ns | 11,513 / 14,102 / 18,374 | 12,118 / 14,040 / 18,262 |
+| p99.9 / p99.99 / max ns | 37,854 / 58,589 / 60,658 | 32,456 / 44,528 / 114,200 |
+| p99−p50 ns | 6,768 | 6,341 |
+
+With a fixed record schedule, 7.0/0.65 Mmsg/s achieved 6.999/0.650. At 7.5/0.75 the rates were 7.271/0.731, with p99 sender lag of 1.88/16.54 ms. The initial service-time percentiles omit that backlog. Current paced runs also report scheduled record→consumption, keeping original due times for late records. Do not add separate percentiles.
+
+| Decision and recorded experiment | Evidence |
+| --- | --- |
+| Adaptive delayed ACK with 50 µs flush target | Five held-out runs of 500k at 5M/450k. Adaptive versus immediate gave 36,903/477,829 versus 68,505/917,799 ACKs. p99 was 18.76/18.28 versus 20.14/19.53 µs. |
+| 16 MSS window update with early low-credit reopening | Swept 1/2/4/8/16/32 MSS. Five paced 350k rechecks at 5.5M/500k reduced ACKs from 25,834/334,489 at 2 MSS to 22,122/292,557. p99 moved from 18.97/18.91 to 17.73/19.00 µs. |
+| Poll at most 16 packets, process immediately | Five 300k runs each at 4/8/16/32/64. Adaptive at 4 had 63/54 µs p99 against 19/19 at 16. At 64, trade throughput rose to 7.64 from 7.29, depth fell to 0.689 from 0.705. A shorter bound limits time between control checks. |
+| Keep pooled receive copies | Nine paired 500k runs. Custom pbuf ownership with 8,192 slots lowered 7.505/0.744 to 7.141/0.713 Mmsg/s and raised trade p99 from 18.21 to 20.26 µs. |
+| Keep ordinary copies and WS parser | Seven 300k runs each. Prefetch distances 1/2/4/8, bulk mbuf release, alternate copy, direct read and special-casing common frame headers had mixed throughput and tail results. No repeatable joint improvement established. |
+| Compare full depth windows before extracting stream names | A 19-symbol mismatch then cutover fixture made 6,038 calls, admitted 3,019 and reduced stream-name parses from 228,038 to 19. Equality and uniqueness retained. |
+
+No custom AVX-512 code, PGO, hand-tuned TLS cipher order, TLS early data, session cache, fixed busy waits to fill bursts or kernel fallback was adopted. Hardware AES and VAES are CPU capabilities. OpenSSL provider dispatch, allocation cost and resumption benefit remain unquantified.
+
+## Pressure and restart evidence
+
+* The stream replay with an SRB prefilled by 950,000 bytes reached a real TCP Zero Window after 264 writes of 8,096-byte payloads in a recorded run, up from 135. Reopening preserved payload order. The unreleased case explicitly failed without overwriting the padding. Under pressure the previous code missed the Ping deadline. A held-plaintext buffer now allows continued control processing within its finite headroom.
+* One burst test delivered 98,304 messages and 1,024 Pongs. Four colliding connections delivered 49,152 each and 3,072 Pongs in total. ACK and timer progress was checked. Synthetic loss, out-of-order delivery, corrupted checksums, WS/TLS fragmentation, truncation, invalid controls, untrusted chains and wrong hosts were tested offline. A reset in the same receive batch previously discarded 151 complete messages. Buffered authenticated messages now drain before reporting the reset.
+* A 20 ms blocked TX path with 768 repeated packets used to fail. Keeping 64 slots free before the next worker burst passed 40 repetitions. Raising link capacity from 2,048 to 4,096 costs about 3 MiB per active link and absorbed a full physical RX ring. With all slots occupied, the 4,097th packet was explicitly counted and left unacknowledged. Actual TCP retransmission closed the gap in ten tests. Prolonged pressure triggers termination after the 100 ms limit. Buffer depletion cannot be lossless indefinitely.
+* When the downstream budget was artificially constrained, 32,256 of 35,840 messages had drained before failure. A bounded shutdown allowance recovered all pending messages in 30 Release and 8 Debug repetitions. Shutdown can still lose unsaved work on a persistent storage failure, a process crash or a hard deadline. The queue budget tracks charged payloads through saving. It excludes allocator overhead, ZIP workspace, TLS and packet buffers.
+* A 512-rotation offline run exercised 513 connections and 1,024 Pongs. [Depth recovery](../../../MAP.md#rotation-recovery-and-exceptional-paths) checks the [Spot](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#how-to-manage-a-local-order-book-correctly) and [USD-M](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly) bridge conditions. A snapshot cannot restore interrupted trades.
+
+In three temporary BTCUSDT trials a test-only trigger called the registered reset handler 12 s into reception. The real PMD returned success from rte_eth_dev_reset, systemd restarted the process once and all four lanes resumed with new REST bridges. This tests the recovery path without inducing a physical device fault. Missing trade IDs were calculated across the two sets of archives.
+
+| Trial | Trigger to reset | RX gap range across lanes | Missing Spot / USD-M trade IDs | Saved before + after |
+| --- | ---: | ---: | ---: | ---: |
+| 6c33314 | 2,203 ms | 6.43–7.42 s | 398 / 315 | 987 + 2,023 |
+| 959bb77 | 40 ms | 2.35–2.91 s | 127 / 193 | 2,400 + 1,390 |
+| bd8d184 | 47 ms | 2.25–2.64 s | 5 / 76 | 1,238 + 1,661 |
+
+Skipping graceful TX on a failed port removed the peer timeout. The restart delay fell from 3 to 1 s. The final trigger to all lanes receiving took 2.49 s. The middle run lost six published records to an explicitly reported same-second filename collision at shutdown. A deterministic regression reproduced it. Waiting for a fresh archive second only for pending final data preserved all 2,899 publications in the last run, including a stop 125 ms after a periodic drain. The number of missing trade IDs depends on activity during each outage.
+
+## Reproduction and limits
+
+Use the [build and launch instructions](../../../README.md). To reproduce the baseline, export e5e39f9 into a separate directory with `git archive` and build its original Release loopback benchmarks there. The paired experiment isolated one throughput pass of the historical EndToEndBenchmark with the same CPU mapping. No kernel transport is linked into the sink. Record the compiler, local topology and load. Do not benchmark alongside builds or unrelated tests.
+
+```bash
+out="$PWD/build/dpdk/release"
+"$out/EndToEndBenchmark" validate depth 10
+"$out/EndToEndBenchmark" compare trade 100
+"$out/EndToEndBenchmark" adaptive trade 45 5500000
+"$out/EndToEndBenchmark" immediate depth 50 450000
+"$out/RotationTest" burst
+"$out/RotationTest" 82800
+python3 -B test/benchmark/StageProbe.py instrument build/dpdk/probe
+```
+
+Build the probe export in isolation with its own build directory and the same toolchain. For driver sampling first run `python3 -B test/benchmark/EnaProbe.py build/dpdk/downloads/dpdk.tar.xz build/dpdk/probe` and build that separate DPDK tree. For stage replay run an adaptive test with 10 repeats from a new directory, then `python3 -B test/benchmark/StageProbe.py report DIRECTORY 10000`. For live measurements omit the warmup and run `python3 -B test/benchmark/ArchiveAudit.py ARCHIVES --trace DIRECTORY`. Each probe is capped at 262,144 rows per array and fails on overflow. Never use an instrumented build for archival service. `sudo python3 -IS test/benchmark/ClockAudit.py /dev/ptp0 --samples 40` reads the primary clock without adjusting it.
+
+At 7ffeeeb all 36 non-benchmark CTests passed in Release, Debug and a separate Intel ASan+UBSan build. A fresh source export passed all 36 in Release with the pinned dependency cache. This did not exercise installation on an empty AMI, safe group binding, production confirmation, a spontaneous ENA watchdog event, external line-rate loss, per-packet hardware TX time, a day-long live session, full end-to-end archival to a production bucket or multi-day disk or credential failures. A privileged trial can leave the kernel tainted until reboot even after full driver, routing, hugepage and VFIO rollback.
