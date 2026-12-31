@@ -29,6 +29,8 @@ class QPool {
         std::map<std::pair<Market, StreamType>, Queue> qLookup;
         std::map<Market, std::map<std::string, Continuity, std::less<>>> continuity;
 
+        alignas(64) std::atomic<std::size_t> released{};
+
         Queue *getQueue(Market m, StreamType st) {
             const auto it = qLookup.find({m, st});
             return it == qLookup.end() ? nullptr : &it->second;

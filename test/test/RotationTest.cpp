@@ -198,10 +198,10 @@ class RotationTest : public IngressFixture {
             SrbPool rings(config);
             std::atomic<bool> stop{};
             FailureState failure;
-            QFeeder feeder(queues, rings, 2);
+            QFeeder feeder(queues, rings, 2, stop);
             StreamSrv service(config, queues, stop, rings, failure);
             std::jthread consumer([&] {
-                feeder.run();
+                check(feeder.run().has_value(), "queue admission");
             });
             std::vector<std::jthread> tasks;
             std::atomic<unsigned> active{};

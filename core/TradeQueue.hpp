@@ -15,7 +15,7 @@ class TradeQueue {
         class QueueStrategy {
             public:
                 virtual ~QueueStrategy() = default;
-                virtual void put(std::string_view msg, std::uint64_t ts, bool cid) = 0;
+                virtual Admission put(std::string_view msg, std::uint64_t ts, bool cid) = 0;
         };
 
         class ContinuousListeningStrategy final : public QueueStrategy {
@@ -23,7 +23,7 @@ class TradeQueue {
                 explicit ContinuousListeningStrategy(TradeQueue &context):
                     context(context) {
                 }
-                void put(std::string_view msg, std::uint64_t ts, bool cid) override;
+                Admission put(std::string_view msg, std::uint64_t ts, bool cid) override;
 
             private:
                 TradeQueue &context;
@@ -34,7 +34,7 @@ class TradeQueue {
                 explicit SwitchingWsStrategy(TradeQueue &context):
                     context(context) {
                 }
-                void put(std::string_view msg, std::uint64_t ts, bool cid) override;
+                Admission put(std::string_view msg, std::uint64_t ts, bool cid) override;
                 static std::string getMsgSigns(std::string_view msg);
 
             private:
@@ -58,9 +58,9 @@ class TradeQueue {
         void updatePairsN(int n);
         void setContinuousListeningMode();
         void setSwitchingWsMode();
-        void put(std::string_view msg, std::uint64_t ts, bool cid);
+        Admission put(std::string_view msg, std::uint64_t ts, bool cid);
         std::string get();
-        std::string getNowait();
+        std::string getNowait(std::size_t *charge = nullptr);
         bool empty() const;
         std::size_t qsize() const;
         void clear();

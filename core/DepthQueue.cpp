@@ -1,35 +1,26 @@
 #include "core/DepthQueue.hpp"
 
-// #include <iostream>
 #include "Exceptions.hpp"
 #include "utils/Runtime.hpp"
-#include <regex>
 #include <set>
 #include <stdexcept>
 
 
-void DepthQueue::ContinuousListeningStrategy::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
-    // std::cout << "ContinuousListeningStrategy::put: ... cid=" << cid << " whereas accepted cid=" << context.acceptedCid << std::endl;
-
+Admission DepthQueue::ContinuousListeningStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
     if (cid != context.acceptedCid)
-        return;
-
+        return Admission::Ignored;
     context.q.push_back({std::string(msg), ts});
-    // std::cout << "  ContinuousListeningStrategy added" << std::endl;
+    return Admission::Accepted;
 }
 
-void DepthQueue::SwitchingWsStrategy::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
-    // std::cout << "SwitchingWsStrategy::put: ... cid=" << cid << " whereas accepted cid=" << context.acceptedCid << std::endl;
-
-    if (cid == context.acceptedCid)
+Admission DepthQueue::SwitchingWsStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
+    const bool accept = cid == context.acceptedCid;
+    if (accept)
         context.q.push_back({std::string(msg), ts});
-
     appendMsgToCompareStruct(cid, context.pairsAmount, msg);
-
-    if (doLastTwoThrowsMatch(context.pairsAmount, twoLastThrows)) {
-        // std::cout << " >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> SWITCHED!!!" << std::endl;
+    if (doLastTwoThrowsMatch(context.pairsAmount, twoLastThrows))
         setNewClientIdAsAccepted();
-    }
+    return accept ? Admission::Accepted : Admission::Ignored;
 }
 
 void DepthQueue::SwitchingWsStrategy::appendMsgToCompareStruct(
@@ -46,8 +37,20 @@ void DepthQueue::SwitchingWsStrategy::appendMsgToCompareStruct(
 }
 
 std::string DepthQueue::SwitchingWsStrategy::delEventTs(std::string_view message) {
-    static const std::regex eventTimestampCompiledPattern(R"("E":\d+,)");
-    return std::regex_replace(std::string(message), eventTimestampCompiledPattern, "");
+    constexpr std::string_view key = R"("E":)";
+    std::string result;
+    result.reserve(message.size());
+    std::size_t start = 0;
+    for (auto pos = message.find(key); pos != message.npos; pos = message.find(key, pos + key.size())) {
+        const auto digits = pos + key.size();
+        const auto next = message.find_first_not_of("0123456789", digits);
+        if (next == digits || next == message.npos || message[next] != ',')
+            continue;
+        result.append(message.substr(start, pos - start));
+        start = next + 1;
+    }
+    result.append(message.substr(start));
+    return result;
 }
 
 bool DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
@@ -60,7 +63,8 @@ bool DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
     const auto &lastThrow = twoLastThrows.begin()->second;
     const auto &secondLastThrow = std::next(twoLastThrows.begin())->second;
 
-    if (lastThrow.size() != static_cast<std::size_t>(pairsAmount) || secondLastThrow.size() != static_cast<std::size_t>(pairsAmount))
+    if (lastThrow.size() != static_cast<std::size_t>(pairsAmount) ||
+        secondLastThrow.size() != static_cast<std::size_t>(pairsAmount))
         return false;
 
     std::set<std::string> lastThrowStreamsSet;
@@ -76,16 +80,6 @@ bool DepthQueue::SwitchingWsStrategy::doLastTwoThrowsMatch(
         secondLastThrowStreamsSet.size() != static_cast<std::size_t>(pairsAmount))
         return false;
 
-    // std::cout << " " << "):\n";
-    // std::cout << "==========================================="<< "):\n";
-    // std::cout << "lastThrow (" << lastThrow.size() << "):\n";
-    // for (std::size_t i = 0; i < lastThrow.size(); ++i)
-    //     std::cout << "  [" << i << "] " << lastThrow[i] << '\n';
-    // std::cout << "secondLastThrow (" << secondLastThrow.size() << "):\n";
-    // for (std::size_t i = 0; i < secondLastThrow.size(); ++i)
-    //     std::cout << "  [" << i << "] " << secondLastThrow[i] << '\n';
-    // std::cout << "===========================================" << lastThrow.size() << "):\n";
-    // std::cout << std::flush;
 
     return lastThrow == secondLastThrow;
 }
@@ -152,24 +146,28 @@ void DepthQueue::setSwitchingWsMode() {
     strategy = std::make_shared<SwitchingWsStrategy>(*this);
 }
 
-void DepthQueue::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
+Admission DepthQueue::put(const std::string_view msg, const std::uint64_t ts, const bool cid) {
     const std::lock_guard lock(mutex);
     const auto currentStrategy = strategy;
-    currentStrategy->put(msg, ts, cid);
+    return currentStrategy->put(msg, ts, cid);
 }
 
 std::string DepthQueue::get() {
-    const std::lock_guard lock(mutex);
-    if (q.empty())
-        throw std::out_of_range("Empty DifferenceDepthQueue");
-    auto msg = q.front();
-    auto result = withReceiveTimestamp(msg.msg, msg.ts);
-    q.pop_front();
-    return result;
+    return getNowait();
 }
 
-std::string DepthQueue::getNowait() {
-    return get();
+std::string DepthQueue::getNowait(std::size_t *charge) {
+    QMsg message;
+    {
+        const std::lock_guard lock(mutex);
+        if (q.empty())
+            throw std::out_of_range("Empty DifferenceDepthQueue");
+        message = std::move(q.front());
+        q.pop_front();
+    }
+    if (charge)
+        *charge += QMsg::charge(message.msg.size());
+    return withReceiveTimestamp(message.msg, message.ts);
 }
 
 Market DepthQueue::getMarket() const {

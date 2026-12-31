@@ -6,6 +6,8 @@
 #include <cassert>
 #include <iostream>
 #include <thread>
+#include <random>
+#include <regex>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -64,8 +66,9 @@ void checkAlternating(int order) {
             srb.close();
         }
     }
-    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
-    qFeeder.run();
+    std::atomic<bool> stop{};
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu, stop);
+    assert(qFeeder.run());
     for (auto &[key, queue] : qPool.qLookup) {
         std::visit(
             [&](auto &q) {
@@ -104,8 +107,9 @@ void checkSingleRing(bool cid) {
         assert(srb.putNowait(tradeMessage(i), (count - i) * 1000));
     for (auto &[key, ring] : srbPool.srbPool)
         ring.close();
-    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
-    qFeeder.run();
+    std::atomic<bool> stop{};
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu, stop);
+    assert(qFeeder.run());
     assert(q.qsize() == count);
     for (std::size_t i = 0; i < count; ++i)
         assert(q.getNowait() == withReceiveTimestamp(tradeMessage(i), count - i));
@@ -127,8 +131,9 @@ void checkTimestampIndependentAlternation(std::uint64_t differenceNs, bool earli
         assert(srb.putNowait(tradeMessage(1), cid ? tsB : tsA));
         srb.close();
     }
-    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
-    qFeeder.run();
+    std::atomic<bool> stop{};
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu, stop);
+    assert(qFeeder.run());
     assert(q.didWsSwitch.load() && q.acceptedCid && q.qsize() == 2);
     assert(q.getNowait() == withReceiveTimestamp(tradeMessage(0), roundEpochNsToUs(tsA)));
     assert(q.getNowait() == withReceiveTimestamp(tradeMessage(1), roundEpochNsToUs(tsB)));
@@ -158,8 +163,9 @@ void checkBacklogWithoutAlignment(bool oldCid) {
             srb.close();
         }
     }
-    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
-    qFeeder.run();
+    std::atomic<bool> stop{};
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu, stop);
+    assert(qFeeder.run());
     for (auto &[key, queue] : qPool.qLookup) {
         std::visit(
             [&](auto &q) {
@@ -187,9 +193,10 @@ void checkConcurrentDrain(bool acceptedCid) {
     auto &q = std::get<TradeQueue>(*qPool.getQueue(Market::Spot, StreamType::TradeStream));
     q.acceptedCid = acceptedCid;
     q.notAcceptedCid = !acceptedCid;
-    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu);
+    std::atomic<bool> stop{};
+    QFeeder qFeeder(qPool, srbPool, cfg.sCfg.downstreamCpu, stop);
     std::thread consumer([&] {
-        qFeeder.run();
+        assert(qFeeder.run());
     });
     std::array<std::thread, 2> producers;
     constexpr std::size_t count = 20000;
@@ -215,7 +222,129 @@ void checkConcurrentDrain(bool acceptedCid) {
         assert(srb.empty());
 }
 
+class QFeederTest {
+    public:
+        static void pressure(bool release, bool interrupt = false) {
+            using namespace std::chrono_literals;
+            auto cfg = makeCfg();
+            cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
+            QPool queues(cfg);
+            SrbPool rings(cfg);
+            auto &queue = std::get<TradeQueue>(*queues.getQueue(Market::Spot, StreamType::TradeStream));
+            std::atomic<bool> stop{};
+            QFeeder feeder(queues, rings, cfg.sCfg.downstreamCpu, stop);
+            assert(feeder.budget > 0);
+            const auto bytes = QMsg::charge(tradeMessage(1).size());
+            feeder.budget = 2 * bytes;
+            for (auto &[key, ring] : rings.srbPool)
+                for (int i = 1; i <= 3; ++i)
+                    assert(ring.putNowait(tradeMessage(i), i * 1000));
+
+            WorkerResult status;
+            std::jthread thread([&] {
+                status = feeder.run();
+            });
+            const auto until = std::chrono::steady_clock::now() + 8s;
+            while (queue.qsize() < 2) {
+                assert(std::chrono::steady_clock::now() < until);
+                std::this_thread::yield();
+            }
+            std::this_thread::sleep_for(20ms);
+            assert(!stop.load() && queue.qsize() == 2);
+            assert(!rings.getSrb(Market::Spot, StreamType::TradeStream, false).empty());
+            std::size_t consumed{};
+            if (release) {
+                for (int i = 1; i <= 2; ++i)
+                    assert(queue.getNowait(&consumed) == withReceiveTimestamp(tradeMessage(i), i));
+                assert(consumed == feeder.budget);
+                assert(queue.empty());
+                queues.released.fetch_add(consumed, std::memory_order_release);
+            } else {
+                if (interrupt)
+                    stop.store(true, std::memory_order_release);
+                while (!stop.load(std::memory_order_acquire)) {
+                    assert(std::chrono::steady_clock::now() < until);
+                    std::this_thread::sleep_for(2ms);
+                }
+            }
+            for (auto &[key, ring] : rings.srbPool)
+                ring.close();
+            thread.join();
+            assert(status.has_value() == (release || interrupt));
+            if (!status)
+                assert(status.error().starts_with("Collector backlog exhausted"));
+            assert(stop.load() != release);
+            for (int i = release ? 3 : 1; i <= 3; ++i)
+                assert(queue.getNowait(&consumed) == withReceiveTimestamp(tradeMessage(i), i));
+            assert(queue.empty() && consumed == 3 * bytes);
+            for (auto &[key, ring] : rings.srbPool)
+                assert(ring.empty());
+        }
+
+        static void invalidDuringSwitch() {
+            auto cfg = makeCfg();
+            cfg.instruments.spot.streamTypes = {StreamType::TradeStream};
+            QPool queues(cfg);
+            SrbPool rings(cfg);
+            auto &queue = std::get<TradeQueue>(*queues.getQueue(Market::Spot, StreamType::TradeStream));
+            queue.setSwitchingWsMode();
+            auto &input = rings.getSrb(Market::Spot, StreamType::TradeStream, false);
+            assert(input.putNowait("{}", 3000));
+            assert(input.putNowait(tradeMessage(5), 5000));
+            for (auto &[key, ring] : rings.srbPool)
+                ring.close();
+            std::atomic<bool> stop{};
+            QFeeder feeder(queues, rings, cfg.sCfg.downstreamCpu, stop);
+            auto status = feeder.run();
+            assert(!status && status.error().starts_with("Invalid raw trade") && stop);
+            assert(!queue.didWsSwitch && queue.qsize() == 1);
+            assert(queue.getNowait() == withReceiveTimestamp(tradeMessage(5), 5));
+        }
+};
+
+void checkSignatures() {
+    const std::regex trade(R"pattern("s":"([^"]+)","t":(\d+))pattern");
+    const std::regex depth(R"("E":\d+,)");
+    constexpr std::array<std::string_view, 14> parts{
+        R"("s":")",
+        R"(","t":)",
+        "A",
+        "7",
+        "9000",
+        R"("E":)",
+        ",",
+        R"("s":"A","t":1)",
+        R"("E":88,)",
+        R"("E":,)",
+        R"("s":"","t":)",
+        "\n",
+        "_",
+        R"("t":)"
+    };
+    std::mt19937 random(55);
+    for (int i = 0; i < 10000; ++i) {
+        std::string text;
+        const auto size = random() % 18;
+        for (unsigned j = 0; j < size; ++j)
+            text += parts[random() % parts.size()];
+        std::smatch match;
+        const auto signature = std::regex_search(text, match, trade) ? match.str() : "";
+        assert(TradeQueue::SwitchingWsStrategy::getMsgSigns(text) == signature);
+        assert(DepthQueue::SwitchingWsStrategy::delEventTs(text) == std::regex_replace(text, depth, ""));
+    }
+    const std::string digits(SRB::capacity - 100, '8');
+    const auto signature = R"("s":"A","t":)" + digits;
+    assert(TradeQueue::SwitchingWsStrategy::getMsgSigns(signature) == signature);
+    assert(TradeQueue::SwitchingWsStrategy::getMsgSigns(R"("s":")" + digits).empty());
+    assert(DepthQueue::SwitchingWsStrategy::delEventTs(R"("E":)" + digits + ",tail") == "tail");
+}
+
 int main() {
+    QFeederTest::pressure(true);
+    QFeederTest::pressure(false);
+    QFeederTest::pressure(false, true);
+    QFeederTest::invalidDuringSwitch();
+    checkSignatures();
     for (int order = 0; order < 3; ++order)
         checkAlternating(order);
     checkSingleRing(false);
@@ -227,5 +356,6 @@ int main() {
     checkBacklogWithoutAlignment(true);
     checkConcurrentDrain(false);
     checkConcurrentDrain(true);
-    std::cout << "Dual-ring CID, timestamp-independent alternation, FIFO, backlog, cutover and shutdown checks passed\n";
+    std::cout
+        << "Dual-ring CID, timestamp-independent alternation, FIFO, backlog, cutover and shutdown checks passed\n";
 }

@@ -85,12 +85,13 @@ WorkerResult DataCollector::run() {
     do {
         running = sleepWithFlagCheck(stopFlag, std::chrono::seconds(cfg.time.fileDurationSeconds));
         std::map<std::tuple<Market, StreamType, std::string>, std::string> buffers;
+        std::size_t charge{};
         for (auto &[key, queue] : qPool.qLookup) {
             auto &sequences = qPool.continuity.at(key.first);
             const bool valid = std::visit(
                 [&](auto &q) {
                     for (auto remaining = q.qsize(); remaining > 0; --remaining) {
-                        auto msg = q.getNowait();
+                        auto msg = q.getNowait(&charge);
                         auto document = parser.parse(msg);
                         simdjson::dom::element event;
                         std::string_view name;
@@ -125,6 +126,8 @@ WorkerResult DataCollector::run() {
                 return std::unexpected("Failed to save archive " + fName);
             lastFileNames[key] = std::move(fName);
         }
+        buffers.clear();
+        qPool.released.fetch_add(charge, std::memory_order_release);
     } while (running);
     return {};
 }

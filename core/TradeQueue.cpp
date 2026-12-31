@@ -2,43 +2,49 @@
 #include "Exceptions.hpp"
 #include "utils/Runtime.hpp"
 
-// #include <iostream>
-#include <regex>
 #include <stdexcept>
 
 
-void TradeQueue::ContinuousListeningStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
-    // std::cout << "ContinuousListeningStrategy::put: " << msg << " cid=" << cid << " whereas accepted cid=" << context.acceptedCid << std::endl;
-
-    if (cid == context.acceptedCid) {
-        // std::cout << "  ContinuousListeningStrategy added" << std::endl;
-        context.q.push_back({std::string(msg), ts});
-    }
+Admission TradeQueue::ContinuousListeningStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
+    if (cid != context.acceptedCid)
+        return Admission::Ignored;
+    context.q.push_back({std::string(msg), ts});
+    return Admission::Accepted;
 }
 
-void TradeQueue::SwitchingWsStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
-    // std::cout << "SwitchingWsStrategy::put: " << msg << " cid=" << cid << " whereas accepted cid=" << context.acceptedCid << std::endl;
-
-    if (cid == context.acceptedCid)
+Admission TradeQueue::SwitchingWsStrategy::put(std::string_view msg, std::uint64_t ts, bool cid) {
+    auto signature = getMsgSigns(msg);
+    if (signature.empty())
+        return Admission::Invalid;
+    const bool accept = cid == context.acceptedCid;
+    if (accept)
         context.q.push_back({std::string(msg), ts});
-    auto currentMsgSigns = getMsgSigns(msg);
-    if (currentMsgSigns == context.lastMsgSigns) {
-        // std::cout << "  SwitchingWsStrategy currentMsgSigns=" << currentMsgSigns << " context.lastMsgSigns=" << context.lastMsgSigns << std::endl;
+    if (signature == context.lastMsgSigns) {
         context.notAcceptedCid = !context.notAcceptedCid;
         context.acceptedCid = !context.acceptedCid;
         context.strategy = std::make_shared<ContinuousListeningStrategy>(context);
         context.didWsSwitch.store(true, std::memory_order_release);
-        // std::cout << " SWITCHED!!!" << std::endl;
     }
-    context.lastMsgSigns = std::move(currentMsgSigns);
+    context.lastMsgSigns = std::move(signature);
+    return accept ? Admission::Accepted : Admission::Ignored;
 }
 
 std::string TradeQueue::SwitchingWsStrategy::getMsgSigns(std::string_view msg) {
-    static const std::regex transactionSignsCompiledPattern(R"pattern("s":"([^"]+)","t":(\d+))pattern");
-    std::match_results<std::string_view::const_iterator> match;
-    if (!std::regex_search(msg.begin(), msg.end(), match, transactionSignsCompiledPattern))
-        throw std::invalid_argument("Trade signature does not match the Python raw-trade schema");
-    return "\"s\":\"" + match[1].str() + "\",\"t\":" + match[2].str();
+    constexpr std::string_view symbol = R"("s":")";
+    constexpr std::string_view trade = R"(","t":)";
+    for (auto pos = msg.find(symbol); pos != msg.npos; pos = msg.find(symbol, pos + 1)) {
+        const auto begin = pos + symbol.size();
+        const auto end = msg.find('"', begin);
+        if (end == msg.npos)
+            break;
+        if (end == begin || !msg.substr(end).starts_with(trade))
+            continue;
+        const auto digits = end + trade.size();
+        const auto next = msg.find_first_not_of("0123456789", digits);
+        if (digits < msg.size() && next != digits)
+            return std::string(msg.substr(pos, next - pos));
+    }
+    return {};
 }
 
 TradeQueue::TradeQueue(Market market):
@@ -66,31 +72,34 @@ void TradeQueue::clearInstances() {
 void TradeQueue::updatePairsN(int) {
 }
 void TradeQueue::setContinuousListeningMode() {
-    // std::cout << "  TradeQueue::setContinuousListeningMode" << std::endl;
     const std::lock_guard lock(mutex);
     strategy = std::make_shared<ContinuousListeningStrategy>(*this);
 }
 void TradeQueue::setSwitchingWsMode() {
-    // std::cout << "  TradeQueue::setSwitchingWsMode" << std::endl;
     const std::lock_guard lock(mutex);
     strategy = std::make_shared<SwitchingWsStrategy>(*this);
 }
-void TradeQueue::put(std::string_view msg, std::uint64_t ts, bool cid) {
+Admission TradeQueue::put(std::string_view msg, std::uint64_t ts, bool cid) {
     const std::lock_guard lock(mutex);
     auto currentStrategy = strategy;
-    currentStrategy->put(msg, ts, cid);
+    return currentStrategy->put(msg, ts, cid);
 }
 std::string TradeQueue::get() {
-    const std::lock_guard lock(mutex);
-    if (q.empty())
-        throw std::out_of_range("Empty TradeQueue");
-    auto message = q.front();
-    auto result = withReceiveTimestamp(message.msg, message.ts);
-    q.pop_front();
-    return result;
+    return getNowait();
 }
-std::string TradeQueue::getNowait() {
-    return get();
+
+std::string TradeQueue::getNowait(std::size_t *charge) {
+    QMsg message;
+    {
+        const std::lock_guard lock(mutex);
+        if (q.empty())
+            throw std::out_of_range("Empty TradeQueue");
+        message = std::move(q.front());
+        q.pop_front();
+    }
+    if (charge)
+        *charge += QMsg::charge(message.msg.size());
+    return withReceiveTimestamp(message.msg, message.ts);
 }
 
 Market TradeQueue::getMarket() const {

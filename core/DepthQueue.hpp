@@ -16,7 +16,7 @@ class DepthQueue {
         class QueueStrategy {
             public:
                 virtual ~QueueStrategy() = default;
-                virtual void put(std::string_view msg, std::uint64_t ts, bool cid) = 0;
+                virtual Admission put(std::string_view msg, std::uint64_t ts, bool cid) = 0;
         };
 
         class ContinuousListeningStrategy final : public QueueStrategy {
@@ -24,7 +24,7 @@ class DepthQueue {
                 explicit ContinuousListeningStrategy(DepthQueue &context):
                     context(context) {
                 }
-                void put(std::string_view msg, std::uint64_t ts, bool cid) override;
+                Admission put(std::string_view msg, std::uint64_t ts, bool cid) override;
 
             private:
                 DepthQueue &context;
@@ -35,7 +35,7 @@ class DepthQueue {
                 explicit SwitchingWsStrategy(DepthQueue &context):
                     context(context) {
                 }
-                void put(std::string_view msg, std::uint64_t ts, bool cid) override;
+                Admission put(std::string_view msg, std::uint64_t ts, bool cid) override;
                 void appendMsgToCompareStruct(bool id, int pairsAmount, std::string_view msg);
                 static std::string delEventTs(std::string_view message);
                 static bool
@@ -66,9 +66,9 @@ class DepthQueue {
         void updatePairsN(int n) const;
         void setContinuousListeningMode();
         void setSwitchingWsMode();
-        void put(std::string_view msg, std::uint64_t ts, bool cid);
+        Admission put(std::string_view msg, std::uint64_t ts, bool cid);
         std::string get();
-        std::string getNowait();
+        std::string getNowait(std::size_t *charge = nullptr);
         bool empty() const;
         std::size_t qsize() const;
         void close();

@@ -4,17 +4,22 @@
 
 class QPool;
 class SrbPool;
-struct sCfg;
 
 
 class QFeeder {
     public:
-        QFeeder(QPool &qPool, SrbPool &srbPool, int cpu);
+        QFeeder(QPool &qPool, SrbPool &srbPool, int cpu, std::atomic<bool> &stopFlag);
 
         WorkerResult run();
 
     private:
+        friend class QFeederTest;
+
         QPool &qPool;
         SrbPool &srbPool;
         int cpu;
+        std::atomic<bool> &stopFlag;
+        std::size_t budget;
+
+        bool waitForSpace(std::size_t admitted, std::size_t &limit);
 };
