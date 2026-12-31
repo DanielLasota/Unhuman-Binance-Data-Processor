@@ -60,6 +60,8 @@ class Ws {
         std::unique_ptr<SSL, decltype(&SSL_free)> tls{nullptr, SSL_free};
         State state = State::Connecting;
         ClientStatus result{};
+        unsigned long tlsError{};
+        int peerClose{-1};
         std::string input;
         std::string output;
         std::size_t outputOffset{};

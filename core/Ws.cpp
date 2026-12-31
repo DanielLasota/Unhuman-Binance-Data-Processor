@@ -132,6 +132,7 @@ bool Ws::retry(int error) {
     wantWrite = error == SSL_ERROR_WANT_WRITE;
     if (wantWrite || error == SSL_ERROR_WANT_READ)
         return false;
+    tlsError = ERR_peek_last_error();
     return fail(error == SSL_ERROR_ZERO_RETURN ? ClientStatus::Disconnected : ClientStatus::Tls);
 }
 
@@ -258,6 +259,7 @@ bool Ws::handleClose(std::string_view payload) {
             (code >= 1016 && code < 3000))
             return fail(ClientStatus::Protocol);
     }
+    peerClose = code;
     if (onClose)
         onClose(code, payload.empty() ? payload : payload.substr(2));
     if (state != State::Closing) {

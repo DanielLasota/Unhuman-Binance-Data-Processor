@@ -214,7 +214,11 @@ BIO *Tcp::makeBio() {
         []() -> BIO_METHOD * {
             auto *type = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_SOURCE_SINK, "Unhuman TCP");
             if (type && BIO_meth_set_read(type, read) && BIO_meth_set_write(type, write) &&
-                BIO_meth_set_ctrl(type, [](BIO *, int cmd, long, void *) -> long {
+                BIO_meth_set_ctrl(type, [](BIO *bio, int cmd, long, void *) -> long {
+                    if (cmd == BIO_CTRL_EOF) {
+                        const auto &tcp = *static_cast<Tcp *>(BIO_get_data(bio));
+                        return tcp.eof && tcp.head == tcp.tail;
+                    }
                     return cmd == BIO_CTRL_FLUSH;
                 }))
                 return type;

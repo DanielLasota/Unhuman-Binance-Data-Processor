@@ -206,7 +206,7 @@ ClientStatus Client::close() {
             << std::format(
                    "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} messages={} "
                    "SRBmax={} heldMax={} minCredit={} zero={} timerMaxNs={} ACK={} minRwnd={} pbufMax={} retransmit={} "
-                   "tcpDrops={} pongs={} timerChecks={}\n",
+                   "tcpDrops={} pongs={} timerChecks={} peerClose={} tlsShutdown={} tlsError=0x{:x}\n",
                    getUtcIsoTs(),
                    slot / 2,
                    cid,
@@ -230,7 +230,10 @@ ClientStatus Client::close() {
                    link.retransmissions,
                    link.tcpDrops,
                    link.pongs,
-                   link.timerChecks
+                   link.timerChecks,
+                   link.peerClose,
+                   link.tlsShutdown,
+                   link.tlsError
                )
             << std::flush;
     }
@@ -354,6 +357,9 @@ int Client::worker(char **argv) {
     }
     link.open.store(false, std::memory_order_release);
     link.pongs = ws.pongs;
+    link.peerClose = ws.peerClose;
+    link.tlsShutdown = ws.tls ? SSL_get_shutdown(ws.tls.get()) : 0;
+    link.tlsError = ws.tlsError;
     tcp.finish();
     if (status != ClientStatus::Ok)
         return static_cast<int>(status);

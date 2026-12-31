@@ -104,6 +104,9 @@ struct PacketLink {
         std::uint64_t maxTimerGapNs{};
         std::uint64_t timerChecks{};
         std::uint64_t pongs{};
+        unsigned long tlsError{};
+        int peerClose{-1};
+        int tlsShutdown{};
         std::uint8_t receiveScale{};
         bool sack{};
         std::array<char, 16> protocol{};

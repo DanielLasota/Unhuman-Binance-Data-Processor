@@ -192,7 +192,7 @@ class IngressFixture {
             return client->channel.get();
         }
 
-        ClientStatus stopClient(bool inFlight = false) {
+        void receiveClose() {
             client->channel.get().stop.store(true, std::memory_order_release);
             std::string close;
             until([&] {
@@ -205,6 +205,10 @@ class IngressFixture {
                     (data[3] ^ data[7]) == 232,
                 "masked normal Close"
             );
+        }
+
+        ClientStatus stopClient(bool inFlight = false) {
+            receiveClose();
             if (inFlight)
                 send(frame("in flight"));
             send(std::string_view("\x88\x02\x03\xe8", 4));
@@ -214,7 +218,9 @@ class IngressFixture {
                 return rc && complete(rc);
             });
             check(SSL_get_shutdown(tls.get()) == (SSL_SENT_SHUTDOWN | SSL_RECEIVED_SHUTDOWN), "TLS close_notify");
-            return client->close();
+            const auto status = client->close();
+            check(channel().peerClose == 1000 && channel().tlsShutdown == 3 && !channel().tlsError, "unclean shutdown");
+            return status;
         }
 
         void disconnect(ClientStatus expected = ClientStatus::Ok) {

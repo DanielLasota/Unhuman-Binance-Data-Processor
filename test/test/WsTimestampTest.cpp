@@ -317,6 +317,39 @@ class WsTimestampTest : public IngressFixture {
             check(ring.empty(), "extra buffered record");
         }
 
+        void truncate(bool closing) {
+            start(Market::Spot, StreamType::TradeStream, false);
+            if (closing) {
+                receiveClose();
+                send(std::string_view("\x88\x02\x03\xe8", 4));
+            } else {
+                send(std::string_view("\x81\x09partial", 9));
+            }
+            server->finish();
+            const auto end = Clock::now() + 4s;
+            while (client->status() == ClientStatus::Ok && Clock::now() < end)
+                pump();
+            check(client->status() == ClientStatus::Tls && ring.empty(), "accepted truncated TLS stream");
+            check(channel().peerClose == (closing ? 1000 : -1), "WebSocket Close diagnostic");
+            std::cout << "TLS truncation closing=" << closing << " flags=" << channel().tlsShutdown << " error=0x"
+                      << std::hex << channel().tlsError << std::dec << std::endl;
+            check(
+                !(channel().tlsShutdown & SSL_RECEIVED_SHUTDOWN) &&
+                    ERR_GET_REASON(channel().tlsError) == SSL_R_UNEXPECTED_EOF_WHILE_READING,
+                "TLS truncation diagnostic"
+            );
+            disconnect(ClientStatus::Tls);
+        }
+
+        void tls12() {
+            check(SSL_CTX_set_max_proto_version(context.get(), TLS1_2_VERSION), "limit TLS protocol");
+            start(Market::UsdMFutures, StreamType::TradeStream, false);
+            check(std::string_view(channel().protocol.data()) == "TLSv1.2", "TLS 1.2 not negotiated");
+            send(frame("tls12"));
+            expect("tls12", lastStamp);
+            disconnect();
+        }
+
         void silentPeer() {
             start(Market::Spot, StreamType::TradeStream, false);
             const auto startTime = Clock::now();
@@ -350,6 +383,9 @@ class WsTimestampTest : public IngressFixture {
             expect("hello", completion);
             expect("ok", completion);
             expect("third", third);
+            check(SSL_key_update(tls.get(), SSL_KEY_UPDATE_REQUESTED) == 1, "TLS key update");
+            send(frame("after update"));
+            expect("after update", lastStamp);
             reorder = true;
             send(frame("first out of order"));
             check(held && ring.empty(), "missing held segment");
@@ -405,6 +441,10 @@ int main(int argc, char **argv) {
         test.largeMessage();
     else if (mode == "silent")
         test.silentPeer();
+    else if (mode == "truncate" || mode == "missing-notify")
+        test.truncate(mode == "missing-notify");
+    else if (mode == "tls12")
+        test.tls12();
     else if (argc == 2)
         test.backpressure(std::string_view(argv[1]) == "recover");
     else
