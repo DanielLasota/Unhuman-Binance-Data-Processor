@@ -518,7 +518,7 @@ class WsTimestampTest : public IngressFixture {
             disconnect();
         }
 
-        void truncate(bool closing) {
+        void truncate(bool closing, bool reset) {
             start(Market::Spot, StreamType::TradeStream, false);
             if (closing) {
                 receiveClose();
@@ -526,20 +526,33 @@ class WsTimestampTest : public IngressFixture {
             } else {
                 send(std::string_view("\x81\x09partial", 9));
             }
-            server->finish();
+            if (reset) {
+                until([&] {
+                    return server->readable();
+                });
+                check(server->pcb && server->pcb->rcv_wnd < TCP_WND, "expected unread client alert");
+                server->finish();
+            } else {
+                check(server->pcb && tcp_shutdown(server->pcb, 0, 1) == ERR_OK, "server TCP half-close");
+            }
             const auto end = Clock::now() + 4s;
             while (client->status() == ClientStatus::Ok && Clock::now() < end)
                 pump();
-            check(client->status() == ClientStatus::Tls && ring.empty(), "accepted truncated TLS stream");
+            const auto expected = reset ? ClientStatus::Disconnected : ClientStatus::Tls;
+            check(client->status() == expected && ring.empty(), "accepted truncated TLS stream");
             check(channel().peerClose == (closing ? 1000 : -1), "WebSocket Close diagnostic");
-            std::cout << "TLS truncation closing=" << closing << " flags=" << channel().tlsShutdown << " error=0x"
-                      << std::hex << channel().tlsError << std::dec << std::endl;
-            check(
-                !(channel().tlsShutdown & SSL_RECEIVED_SHUTDOWN) &&
+            std::cout << "TLS truncation closing=" << closing << " reset=" << reset
+                      << " flags=" << channel().tlsShutdown << " error=0x" << std::hex << channel().tlsError << std::dec
+                      << std::endl;
+            check(!(channel().tlsShutdown & SSL_RECEIVED_SHUTDOWN), "unexpected peer close_notify");
+            if (reset)
+                check(channel().tlsShutdown == SSL_SENT_SHUTDOWN && !channel().tlsError, "RST after local alert");
+            else
+                check(
                     ERR_GET_REASON(channel().tlsError) == SSL_R_UNEXPECTED_EOF_WHILE_READING,
-                "TLS truncation diagnostic"
-            );
-            disconnect(ClientStatus::Tls);
+                    "TLS truncation diagnostic"
+                );
+            disconnect(expected);
         }
 
         void tls12() {
@@ -693,8 +706,8 @@ int main(int argc, char **argv) {
         test.silentPeer();
     else if (mode == "isolation")
         test.isolation();
-    else if (mode == "truncate" || mode == "missing-notify")
-        test.truncate(mode == "missing-notify");
+    else if (mode == "truncate" || mode == "missing-notify" || mode == "alert-reset")
+        test.truncate(mode != "truncate", mode == "alert-reset");
     else if (mode == "tls12")
         test.tls12();
     else if (argc == 2)
