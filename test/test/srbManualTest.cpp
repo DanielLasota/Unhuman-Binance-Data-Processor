@@ -6,7 +6,7 @@
 
 
 int main() {
-    SRB srb(4096);
+    SRB srb;
 
     constexpr std::string_view trade1 = R"({"stream":"btcusdt@trade","data":{"e":"trade","E":1700000000000000,"s":"BTCUSDT","t":1,"p":"65000.00","q":"0.001","T":1700000000000000,"m":false,"M":true}})";
     constexpr std::string_view trade2 = R"({"stream":"btcusdt@trade","data":{"e":"trade","E":1700000000001000,"s":"BTCUSDT","t":2,"p":"65001.00","q":"0.002","T":1700000000001000,"m":true,"M":true}})";

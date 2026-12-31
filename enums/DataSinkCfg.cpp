@@ -1,9 +1,7 @@
-#include "core/SRB.hpp"
 #include "enums/DataSinkCfg.hpp"
 #include "utils/Runtime.hpp"
 #include <sstream>
 #include <simdjson.h>
-#include <bit>
 #include <cctype>
 #include <filesystem>
 #include <limits>
@@ -59,7 +57,6 @@ std::string DataSinkCfg::prettyPrint() const {
            << "    sCfg=sCfg(\n";
     output << "        savePath=" << jsonQuote(sCfg.savePath) << ",\n"
            << "        showLogo=" << sCfg.showLogo << ",\n"
-           << "        srbCapacityBytes=" << sCfg.srbCapacityBytes << ",\n"
            << "        connTimeOutS=" << sCfg.connTimeOutS << ",\n"
            << "        uploadRetryIntervalS=" << sCfg.uploadRetryIntervalS << ",\n"
            << "        emergencyRetryIntervalS=" << sCfg.emergencyRetryIntervalS << ",\n"
@@ -108,9 +105,6 @@ void DataSinkCfg::validate() {
         throw std::invalid_argument("Time intervals must be positive");
     if (static_cast<std::int64_t>(time.wsLifetimeSeconds) + sCfg.connTimeOutS >= 86400)
         throw std::invalid_argument("WebSocket rotation must leave time for connection setup before 24 hours");
-    if (!std::has_single_bit(sCfg.srbCapacityBytes) || sCfg.srbCapacityBytes <= SRB::metaSize ||
-        sCfg.srbCapacityBytes - SRB::metaSize > std::numeric_limits<std::uint32_t>::max())
-        throw std::invalid_argument("Invalid sCfg.srbCapacityBytes");
     if (sCfg.connTimeOutS <= 0)
         throw std::invalid_argument("sCfg.connTimeOutS must be positive");
     if (sCfg.uploadRetryIntervalS < 0)
@@ -209,21 +203,15 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     if (document["sCfg"].get(sCfg) == simdjson::NO_SUCH_FIELD)
         throw std::invalid_argument("Missing sCfg configuration");
     for (const auto key :
-         {"srbCapacityBytes",
-          "connTimeOutS",
-          "uploadRetryIntervalS",
-          "emergencyRetryIntervalS",
-          "downstreamCpu",
-          "ingressCpus"})
+         {"connTimeOutS", "uploadRetryIntervalS", "emergencyRetryIntervalS", "downstreamCpu", "ingressCpus"})
         if (sCfg[key].error() == simdjson::NO_SUCH_FIELD)
             throw std::invalid_argument(std::string("Missing sCfg.") + key);
-    for (const auto key : {"slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"})
+    for (const auto key : {"srbCapacityBytes", "slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"})
         if (!sCfg[key].error())
-            throw std::invalid_argument(std::string("Removed sCfg setting: ") + key + "; use srbCapacityBytes");
+            throw std::invalid_argument(std::string("Removed sCfg setting: ") + key);
     auto &r = cfg.sCfg;
     readString(sCfg, "savePath", r.savePath);
     readBool(sCfg, "showLogo", r.showLogo);
-    readInt(sCfg, "srbCapacityBytes", r.srbCapacityBytes);
     readInt(sCfg, "connTimeOutS", r.connTimeOutS);
     for (std::size_t i = 0; i < cliIpKeys.size(); ++i)
         readString(sCfg, cliIpKeys[i], r.cliIps[i]);

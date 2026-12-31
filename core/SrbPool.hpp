@@ -10,8 +10,8 @@ class SrbPool {
         explicit SrbPool(const DataSinkCfg &cfg) {
             for (const auto m : cfg.instruments.getMarkets())
                 for (const auto st : cfg.instruments.getStreamTypes(m)) {
-                    srbPool.try_emplace(2 * apSrbIdx(m, st), cfg.sCfg.srbCapacityBytes);
-                    srbPool.try_emplace(2 * apSrbIdx(m, st) + 1, cfg.sCfg.srbCapacityBytes);
+                    srbPool.try_emplace(2 * apSrbIdx(m, st));
+                    srbPool.try_emplace(2 * apSrbIdx(m, st) + 1);
                 }
         }
 

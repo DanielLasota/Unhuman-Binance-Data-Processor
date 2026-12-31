@@ -44,7 +44,7 @@ void Client::run() {
             };
             while (!stop.stop_requested()) {
                 poll();
-                open.store(ws->isOpen(), std::memory_order_release);
+                open.store(ws->isOpen(), std::memory_order_release); //remove
             }
         } catch (...) {
             failure.capture();

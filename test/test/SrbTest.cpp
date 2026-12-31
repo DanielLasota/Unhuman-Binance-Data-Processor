@@ -78,18 +78,8 @@ void operator delete[](void *memory, std::size_t, std::align_val_t alignment) no
 }
 
 void checkRing() {
-    constexpr std::size_t capacity = 128;
-    constexpr auto maximum = capacity - SRB::metaSize;
-    for (auto invalid : {std::size_t{0}, std::size_t{1}, std::size_t{127}}) {
-        bool rejected = false;
-        try {
-            SRB ring(invalid);
-        } catch (const std::invalid_argument &) {
-            rejected = true;
-        }
-        assert(rejected);
-    }
-    SRB ring(capacity);
+    constexpr auto maximum = SRB::capacity - SRB::metaSize;
+    SRB ring;
     std::string msg;
     std::uint64_t ts = 0;
     msg.reserve(maximum);
@@ -116,8 +106,8 @@ void checkRing() {
     assert(ring.getNowait(msg, ts) && msg.empty() && ts == 42);
     assert(ring.getNowait(msg, ts) && msg == "pending" && ts == 43);
     assert(!ring.getNowait(msg, ts) && ring.producerDone.load());
-    SRB largeRing(8 * 1024 * 1024);
-    const std::string largePayload(5 * 1024 * 1024, 'y');
+    SRB largeRing;
+    const std::string largePayload(SRB::capacity / 2, 'y');
     for (int i = 0; i < 3; ++i) {
         assert(largeRing.putNowait(largePayload, 99));
         assert(!largeRing.putNowait(largePayload, 100));
@@ -128,8 +118,7 @@ void checkRing() {
 }
 
 void checkPayloadCopies() {
-    constexpr std::size_t capacity = 4096;
-    SRB ring(capacity);
+    const std::string padding(SRB::capacity, 'p');
     std::string msg;
     std::uint64_t ts;
     auto checkLength = [&](std::size_t length) {
@@ -138,8 +127,12 @@ void checkPayloadCopies() {
             payload[i] = static_cast<char>(i * 31 + length);
         const auto expected = payload;
         const auto total = SRB::metaSize + length;
-        const std::string padding(capacity + 1 - total - SRB::metaSize, 'p');
-        for (std::size_t start = 0; start < capacity; ++start) {
+        for (const auto remaining : {total + 1, total, total - 1, total / 2, SRB::metaSize + 1, SRB::metaSize,
+                                     SRB::metaSize - 1, sizeof(ts), sizeof(ts) - 1, std::size_t{1}}) {
+            const auto start = SRB::capacity - remaining;
+            SRB ring;
+            assert(ring.putNowait(std::string_view(padding).substr(0, start - SRB::metaSize), 2));
+            assert(ring.getNowait(msg, ts) && msg.size() == start - SRB::metaSize && ts == 2);
             countAllocations = true;
             allocations = 0;
             const bool accepted = ring.putNowait(payload, start);
@@ -149,11 +142,10 @@ void checkPayloadCopies() {
             assert(ring.peekTimestamp(ts) && ts == start);
             assert(ring.getNowait(msg, ts) && msg == expected && ts == start);
             payload = expected;
-            assert(ring.putNowait(padding, 2));
-            assert(ring.getNowait(msg, ts) && msg == padding && ts == 2);
         }
+        SRB ring;
         for (auto freeBytes : {total - 1, total, total + 1}) {
-            const std::string prefix(capacity - freeBytes - SRB::metaSize, 'a');
+            const auto prefix = std::string_view(padding).substr(0, SRB::capacity - freeBytes - SRB::metaSize);
             assert(ring.putNowait(prefix, 3));
             assert(ring.putNowait(payload, 4) == (freeBytes >= total));
             assert(!ring.putNowait(payload, 5));
@@ -172,33 +164,34 @@ void checkPayloadCopies() {
 
 void checkPutAllocations() {
     sCfg sCfg;
-    sCfg.srbCapacityBytes = 2048;
     sCfg.connTimeOutS = 15;
     sCfg.uploadRetryIntervalS = 5;
     sCfg.emergencyRetryIntervalS = 3600;
     sCfg.downstreamCpu = 0;
     sCfg.cliCpus = {1, 1, 1, 1, 1, 1};
-    SRB ring(2048);
+    SRB ring;
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, sCfg);
     std::string msg;
     std::uint64_t ts = 0;
     msg.reserve(1024);
     const std::string payload(1024, 'x');
     allocations = 0;
-    for (int i = 0; i < 10000; ++i) {
-        countAllocations = true;
-        bool first = client.putNowait(payload, 42);
-        bool full = ring.putNowait(payload, 43);
-        countAllocations = false;
-        assert(first && !full && allocations == 0);
-        assert(ring.getNowait(msg, ts) && msg == payload && ts == 42);
-    }
+    const auto count = SRB::capacity / (payload.size() + SRB::metaSize);
+    countAllocations = true;
+    for (std::size_t i = 0; i < count; ++i)
+        assert(client.putNowait(payload, i));
+    assert(!client.putNowait(payload, count));
+    countAllocations = false;
+    assert(allocations == 0);
+    for (std::size_t i = 0; i < count; ++i)
+        assert(ring.getNowait(msg, ts) && msg == payload && ts == i);
+    assert(ring.empty());
 }
 
 void checkReferenceRing() {
     std::mt19937_64 random(826493);
-    for (std::size_t capacity : {16, 32, 128, 512, 4096}) {
-        SRB ring(capacity);
+    for (std::size_t maxLength : {16, 32, 128, 512, 4096}) {
+        SRB ring;
         std::deque<QMsg> expected;
         std::size_t used = 0;
         std::string msg;
@@ -223,8 +216,8 @@ void checkReferenceRing() {
                 consume();
                 continue;
             }
-            const std::string payload(random() % (capacity + 1), static_cast<char>(i % 251));
-            const bool fits = payload.size() + SRB::metaSize <= capacity - used;
+            const std::string payload(random() % (maxLength + 1), static_cast<char>(i % 251));
+            const bool fits = payload.size() + SRB::metaSize <= SRB::capacity - used;
             assert(ring.putNowait(payload, i) == fits);
             if (fits) {
                 used += SRB::metaSize + payload.size();
@@ -239,7 +232,7 @@ void checkReferenceRing() {
 }
 
 void checkProducerHandoff() {
-    SRB ring(512);
+    SRB ring;
     std::atomic<bool> failed{false};
     std::thread consumer([&] {
         std::string msg;
@@ -267,7 +260,7 @@ void checkProducerHandoff() {
 }
 
 void checkConcurrentChannel(bool pin) {
-    SRB ring(1024 * 1024);
+    SRB ring;
     constexpr std::uint64_t count = 400000;
     std::atomic<bool> failed{false};
     std::vector<std::uint64_t> latencies;
@@ -349,13 +342,12 @@ void checkConcurrentChannel(bool pin) {
 
 void checkClientFailure() {
     sCfg cfg;
-    cfg.srbCapacityBytes = 128;
     cfg.connTimeOutS = 15;
     cfg.uploadRetryIntervalS = 5;
     cfg.emergencyRetryIntervalS = 3600;
     cfg.downstreamCpu = 0;
     cfg.cliCpus.fill(-1);
-    SRB ring(cfg.srbCapacityBytes);
+    SRB ring;
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, cfg);
     client.rethrowIfFailed();
     client.run();

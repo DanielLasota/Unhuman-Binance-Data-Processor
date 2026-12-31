@@ -34,7 +34,7 @@
   "time": {
     "fileDurationSeconds": 60,
     "snapshotIntervalSeconds": 180,
-    "wsLifetimeSeconds": 10
+    "wsLifetimeSeconds": 3600
   },
   "blobConnParamsEnv": "C:/Users/daniel/Documents/env/binance1-test.env",
   "saveTarget": "json",
@@ -42,7 +42,6 @@
     "savePath": "../dump/",
     "showLogo": true,
     "snapshots": true,
-    "srbCapacityBytes": 16777216,
     "connTimeOutS": 15,
     "spotTradeIp": "",
     "spotDepthIp": "",

@@ -85,7 +85,7 @@ ctest --test-dir build/cli -C Release --output-on-failure --no-tests=error
 
 CTest runs URLFactory, the complete TradeQueueTest and DepthQueueTest suites (17 and 26 cases), the manual SRB test, SrbTest, QFeederTest and the available benchmarks. CMake registers ClientBenchmark when its source is present. Each queue suite preserves the case order defined in C++; pass an exact case name to its executable to run one case. All targets inherit the application's shared compiler/linker options through `ubdp_options`. Regression tests additionally use warnings-as-errors and keep assertions enabled in Release. Standalone benchmarks use the application's options directly, retaining `NDEBUG` in Release and assertions in Debug. ClientBenchmark uses a 4 GiB ring plus prepared messages and needs substantial RAM; use `ctest -E '[Bb]enchmark'` to skip standalone benchmarks. Runtime and persistence integration tests are not currently available; see [MAP.md](MAP.md#build-and-verification).
 
-Each configured market/stream has two preallocated SPSC rings, one per connection CID. `srbCapacityBytes` is the capacity of each ring, so ring memory is twice that value per configured stream. The feeder performs 16 iterations per queue per pass, attempting one read from srb0 (CID=false), then one from srb1 (CID=true), independently of receive timestamps. It preserves each connection's FIFO and does not wait for an empty peer; this does not guarantee a live cutover.
+Each configured market/stream has two preallocated SPSC rings, one per connection CID. Each ring holds 1 MiB, for 2 MiB per configured market/stream. The feeder performs 16 iterations per queue per pass, attempting one read from srb0 (CID=false), then one from srb1 (CID=true), independently of receive timestamps. It preserves each connection's FIFO and does not wait for an empty peer; this does not guarantee a live cutover.
 
 ### Benchmark CPU placement
 
@@ -128,7 +128,7 @@ every pipeline and control run reads back all three singleton affinity masks and
 executing the consumer. A mismatch fails the run.
 The sender accepts a fresh certificate-verified loopback WSS connection per trial and prepares all TLS
 ciphertext in memory before warmup. Allow about 2.5 GiB of free RAM for the larger depth replay.
-The production Client publishes into a 64 MiB SRB. The consumer busy-polls `getNowait` into one reused string.
+The production Client publishes into a 1 MiB SRB. The consumer busy-polls `getNowait` into one reused string.
 
 For each USD-M dataset the consumer drains 10,000 warmup messages before the sender starts the timed
 million-message replay. Each of the 100 batches contains every original payload once. Successive batches
@@ -146,7 +146,7 @@ MiB/s counts JSON bytes.
 Each timed run is paired with a TCP capacity control. The order alternates across the 15 pairs. Both
 runs use the same sender, core placement, socket configuration, frame sequence, TLS record preparation
 and write sizes. In the control the second core drains ciphertext directly from the warmed TCP socket
-and the third core busy-polls an empty 64 MiB SRB. The benchmark checks the negotiated TLS parameters
+and the third core busy-polls an empty 1 MiB SRB. The benchmark checks the negotiated TLS parameters
 and the number of measured ciphertext bytes against the validation run. The control completes when
 the reader receives the full byte count. Its Mmsg/s are equivalent fixture messages per elapsed second.
 The report also gives sender write rates through T1 for both workloads, the paired control/pipeline drain-rate ratios and the number of pairs with a faster control.
@@ -176,7 +176,7 @@ The TSVs preserve source order and the original 100 records. The additional 9,90
 of equal row intervals among the remaining records in the first trade capture and the first five depth captures
 (CID A, November 30, 2026). The benchmark loads the fixtures before timing and replays them at saturation.
 
-Each capacity (64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB) gets three warmups and fifteen measured runs
+The 1 MiB ring gets three warmups and fifteen measured runs
 of one million completed messages per stream. The barrier records T0 before releasing the two pinned threads.
 The producer records T1 after the final successful put. The consumer records T2 after the final get into a reused
 string. The text report shows T1 and T2 relative to T0 from the run with median SPSC throughput.
@@ -195,7 +195,7 @@ on the pinned producer. Percentiles use nearest ranks. Windows uses the OS threa
 and Linux uses the per-thread hardware CPU cycles event (user mode).
 [Windows thread cycles](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime) · [Linux perf events](https://man7.org/linux/man-pages/man2/perf_event_open.2.html)
 
-The single-threaded `SrbSimpleBenchmark` replays the same TSVs, capacities and run counts on `client_cpu`.
+The single-threaded `SrbSimpleBenchmark` replays the same TSVs and run counts on `client_cpu`.
 It packs whole records, including SRB metadata, into batches of up to 75% of ring capacity. Only the put loop
 is timed. The same thread drains each batch afterwards. Rate and mean time per message use the median summed
 put time. A rejected put fails the run, so every valid run has zero failed attempts.
@@ -244,7 +244,7 @@ Linux invocation after building:
 
 Configuration keeps the Python field names, converted to camelCase:
 
-The JSON settings section is named `sCfg` (case-sensitive); its C++ counterpart is `cfg.sCfg`. The former JSON key `runtime` is no longer read. Memory capacity, timeouts and CPU assignments are required; other omitted settings retain their defaults.
+The JSON settings section is named `sCfg` (case-sensitive); its C++ counterpart is `cfg.sCfg`. The former JSON key `runtime` is no longer read. Timeouts, retry intervals and CPU assignments are required; other omitted settings retain their defaults.
 
 Each WebSocket stream has an optional IP in `sCfg`.
 
@@ -287,7 +287,6 @@ const DataSinkCfg cfg{
     .sCfg = {
         .savePath = "../dump/",
         .showLogo = true,
-        .srbCapacityBytes = 16777216,
         .connTimeOutS = 15,
         .uploadRetryIntervalS = 5,
         .emergencyRetryIntervalS = 3600,

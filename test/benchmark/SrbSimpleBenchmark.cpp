@@ -29,9 +29,9 @@ Records loadRecords(const char *file) {
     return records;
 }
 
-void benchmark(const char *stream, const Records &records, std::size_t capacityKiB) {
-    SRB ring(capacityKiB * 1024);
-    const auto batchLimit = capacityKiB * 1024 * 3 / 4;
+void benchmark(const char *stream, const Records &records) {
+    SRB ring;
+    constexpr auto batchLimit = SRB::capacity * 3 / 4;
     std::vector<std::size_t> batchSizes{0};
     std::size_t bytes = 0;
     for (std::size_t i = 0; i < messagesPerRun; ++i) {
@@ -80,7 +80,7 @@ void benchmark(const char *stream, const Records &records, std::size_t capacityK
     auto row = [](const char *label, double value, const char *unit) {
         std::cout << std::left << std::setw(22) << label << std::right << std::setw(10) << value << unit << '\n';
     };
-    std::cout << "\n" << stream << " - " << capacityKiB << " KiB\n" << std::fixed << std::setprecision(3);
+    std::cout << "\n" << stream << " - " << SRB::capacity / 1048576 << " MiB\n" << std::fixed << std::setprecision(3);
     row("*time per 1s", messagesPerRun / seconds / 1e6, " Milion/s");
     row("*1 msg mean put time", seconds * 1e9 / messagesPerRun, " ns");
     row("Failed put attempts", 0.0, "%");
@@ -92,9 +92,8 @@ int main() try {
     const auto trade = loadRecords("UsdMFuturesTrade.tsv");
     const auto depth = loadRecords("UsdMFuturesDepth.tsv");
 
-    for (const auto size : {64, 256, 1024, 4096, 16384, 65536}) { benchmark("Depth", depth, size);}
-    for (const auto size : {64, 256, 1024, 4096, 16384, 65536}) { benchmark("Trade", trade, size);}
-
+    benchmark("Depth", depth);
+    benchmark("Trade", trade);
 } catch (const std::exception &error) {
     std::cerr << "SrbSimpleBenchmark failed: " << error.what() << '\n';
     return 1;
