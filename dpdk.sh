@@ -524,7 +524,7 @@ case ${1:-status} in
         [[ -x "$binary" ]] || fail "Build Release first"
         cpu=$(jq -er '.sCfg.downstreamCpu' "$cfg")
         [[ $cpu =~ ^[0-9]+$ ]] || fail "Invalid CPU"
-        options=(--property=Type=exec --property=Restart=on-failure --property=RestartSec=3s
+        options=(--property=Type=exec --property=Restart=on-failure --property=RestartSec=1s
             --property=StartLimitIntervalSec=120s --property=StartLimitBurst=4 --property=TimeoutStopSec=150s)
         program=("$binary" "$cfg")
         if [[ $1 == trial ]]; then

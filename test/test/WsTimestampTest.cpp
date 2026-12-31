@@ -74,6 +74,37 @@ class WsTimestampTest : public IngressFixture {
             check(rte_mempool_avail_count(device.pool) == 8191, "mbuf leak");
         }
 
+        void reset() {
+            const std::string full(SRB::capacity - SRB::metaSize, 'x');
+            check(ring.putNowait(full, 1), "initial pressure");
+            start(Market::Spot, StreamType::TradeStream, false);
+            send(frame("first") + frame("second") + "\x89\x01X");
+            const auto ns = lastStamp;
+            std::string pong;
+            until([&] {
+                pong += readTls();
+                return pong.size() == 7;
+            });
+            device.nextMaintenance = 0;
+            device.reset.store(true);
+            check(!device.poll(), "missed reset");
+            device.quiesce();
+            check(client->status() == ClientStatus::Device, "PMD failure notification");
+            std::string payload;
+            std::uint64_t stamp{};
+            check(ring.getNowait(payload, stamp) && payload == full && stamp == 1, "overwritten SRB");
+            const auto startTime = Clock::now();
+            check(client->close() == ClientStatus::Device && Clock::now() - startTime < 1s, "dead device Close");
+            device.quiesce();
+            check(channel().txUnsent && channel().tx.empty(), "undeliverable TX accounting");
+            check(channel().messages == 2 && channel().heldMax > 0, "lost buffered records on reset");
+            expect("first", ns);
+            expect("second", ns);
+            check(ring.empty(), "duplicate on reset");
+            device.reset.store(false);
+            disconnect(ClientStatus::Device);
+        }
+
         void controlBurst() {
             start(Market::Spot, StreamType::TradeStream, false);
             const std::string message(161, 'b');
@@ -500,6 +531,8 @@ int main(int argc, char **argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
     if (mode == "packets")
         test.exhaustion();
+    else if (mode == "reset")
+        test.reset();
     else if (mode == "control")
         test.controlBurst();
     else if (mode == "untrusted" || mode == "hostname")

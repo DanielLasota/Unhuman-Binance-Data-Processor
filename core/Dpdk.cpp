@@ -208,6 +208,20 @@ void Dpdk::sync() {
     }
 }
 
+void Dpdk::quiesce() {
+    sync();
+    for (auto *link : links) {
+        if (!link)
+            continue;
+        if (link->error.load(std::memory_order_relaxed) == ClientStatus::Ok)
+            link->error.store(ClientStatus::Device, std::memory_order_release);
+        for (int i = 0; i < 16 && link->tx.front(); ++i) {
+            ++link->txUnsent;
+            link->tx.pop();
+        }
+    }
+}
+
 void Dpdk::receive(rte_mbuf *packet, unsigned queue) {
     const auto ns = (packet->ol_flags & timestampFlag)
         ? *RTE_MBUF_DYNFIELD(packet, timestampOffset, const rte_mbuf_timestamp_t *)

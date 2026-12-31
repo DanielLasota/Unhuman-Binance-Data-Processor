@@ -18,7 +18,7 @@ class Dpdk {
         void configure(PacketLink &link, unsigned slot);
         void attach(unsigned slot, PacketLink *link);
         bool poll();
-        void sync();
+        void quiesce();
 
     private:
         friend class WsTimestampTest;
@@ -28,6 +28,7 @@ class Dpdk {
                 std::atomic<PacketLink *> requested{};
                 std::atomic<PacketLink *> active{};
         };
+        void sync();
         void receive(rte_mbuf *packet, unsigned queue);
         bool transmit(PacketLink &link, unsigned queue);
         bool readRss(std::uint16_t retaSize, std::uint16_t keySize);

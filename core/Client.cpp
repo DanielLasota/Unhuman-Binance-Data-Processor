@@ -213,7 +213,7 @@ ClientStatus Client::close() {
         const auto &rx = link.rxQueues;
         std::cout
             << std::format(
-                   "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} messages={} "
+                   "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} unsent={} messages={} "
                    "SRBmax={} heldMax={} minCredit={} zero={} timerMaxNs={} ACK={} minRwnd={} pbufMax={} retransmit={} "
                    "tcpDrops={} pongs={} timerChecks={} peerClose={} tlsShutdown={} tlsError=0x{:x}\n",
                    getUtcIsoTs(),
@@ -227,6 +227,7 @@ ClientStatus Client::close() {
                    rx[3],
                    link.txPackets,
                    link.txBusy,
+                   link.txUnsent,
                    link.messages,
                    link.highWater,
                    link.heldMax,
@@ -306,8 +307,17 @@ int Client::worker(char **argv) {
     ClientStatus status{};
     for (;;) {
         const bool stopping = link.stop.load(std::memory_order_acquire);
+        const auto error = link.error.load(std::memory_order_acquire);
+        if (error != ClientStatus::Ok) [[unlikely]] {
+            if (error != ClientStatus::Device ||
+                (held.empty() && link.rx.empty() && !tcp.readable() && !ws.deferred &&
+                 (!ws.tls || !SSL_pending(ws.tls.get())))) {
+                status = error;
+                break;
+            }
+        }
         if (stopping || ws.isClosed()) [[unlikely]] {
-            if (stopping)
+            if (stopping && error != ClientStatus::Device)
                 ws.close();
             if (held.empty() && ws.isClosed())
                 break;
@@ -317,10 +327,6 @@ int Client::worker(char **argv) {
                 status = ws.pendingBytes() || !held.empty() ? ClientStatus::RingFull : ClientStatus::Timeout;
                 break;
             }
-        }
-        if (const auto error = link.error.load(std::memory_order_acquire); error != ClientStatus::Ok) {
-            status = error;
-            break;
         }
         auto used = ring.usedByProducer();
         link.highWater = std::max(link.highWater, used);

@@ -89,6 +89,7 @@ struct PacketLink {
         alignas(64) std::array<std::uint64_t, 4> rxQueues{};
         std::uint64_t txPackets{};
         std::uint64_t txBusy{};
+        std::uint64_t txUnsent{};
         std::uint64_t busySince{};
         std::uint64_t acks{};
         std::uint32_t minAdvertised{65535};

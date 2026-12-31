@@ -69,10 +69,11 @@ WorkerResult StreamSrv::run() {
         bool healthy = true;
         while (active.load(std::memory_order_acquire)) {
             if (!healthy) {
-                network.sync();
+                network.quiesce();
             } else if (!network.poll()) {
                 healthy = false;
                 failure.fail("ENA reset, RX timestamp failure or packet exhaustion, possible gap");
+                network.quiesce();
                 stopFlag.store(true, std::memory_order_release);
             }
         }
