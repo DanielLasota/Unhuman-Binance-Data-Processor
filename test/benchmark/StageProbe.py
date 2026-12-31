@@ -57,6 +57,9 @@ def instrument(destination):
             "if (frame->ns) StageProbe::accepted.add({link.port & 7u, frame->ns, epochNs(), link.tx.occupancy()});", True))
     change("core/QFeeder.cpp",
            ("const auto stamp = key.first", f"StageProbe::consumed({slot}, ts, msg, true);", True))
+    change("core/Network.cpp", ("return response;",
+           'std::cout << "HTTPS status=" << response.status << " local=" << ip << " bytes=" << response.body.size() << std::endl;',
+           True))
     change("test/test/IngressFixture.hpp", ("IngressFixture(int clientCpu = 1) {", setup, False))
     change("test/benchmark/EndToEndBenchmark.cpp",
            ("while (ring.getNowait(payload, ns)) {",
