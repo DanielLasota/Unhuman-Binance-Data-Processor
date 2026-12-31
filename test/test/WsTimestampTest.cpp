@@ -48,7 +48,10 @@ class WsTimestampTest : public IngressFixture {
                 link->rx.publish();
             }
             enqueue(reply);
-            check(device.poll() && link->error == ClientStatus::PacketFull, "RX overflow went undetected");
+            check(device.poll() && link->rxMissed == 1 && link->rxBusySince, "RX overflow went undetected");
+            link->rxBusySince = rte_get_timer_cycles() - rte_get_timer_hz();
+            device.nextMaintenance = 0;
+            check(!device.poll() && link->error == ClientStatus::PacketFull, "stalled RX did not fail");
             check(device.minMbufs == 8190, "mbuf sampling");
             for (unsigned i = 0; i < link->rx.capacity; ++i) {
                 check(link->rx.front() && link->rx.front()->ns == i + 1, "RX overwrite");
@@ -115,7 +118,9 @@ class WsTimestampTest : public IngressFixture {
             );
         }
 
-        void packetPressure(bool freezeRx) {
+        void packetPressure(std::string_view mode) {
+            const bool freezeRx = mode != "tx";
+            const bool overrun = mode == "overrun" || mode == "stuck";
             start(Market::Spot, StreamType::TradeStream, false);
             until([&] {
                 return local->tx.empty();
@@ -162,6 +167,37 @@ class WsTimestampTest : public IngressFixture {
             }
             send(frame("after") + "\x89\x01X");
             const auto stamp = lastStamp;
+            if (overrun) {
+                const auto bytes = frame("recovered");
+                check(
+                    SSL_write_ex(tls.get(), bytes.data(), bytes.size(), &sent) && sent == bytes.size(),
+                    "overrun TLS write"
+                );
+                auto *lostPacket = local->tx.front();
+                check(lostPacket && lostPacket->size > 54, "missing overflow segment");
+                std::uint32_t sequence;
+                std::memcpy(&sequence, lostPacket->bytes.data() + 38, 4);
+                pump();
+                lost = sequence;
+            }
+            if (mode == "stuck") {
+                const auto deadline = Clock::now() + 2s;
+                while (device.poll())
+                    check(Clock::now() < deadline, "persistent overrun not detected");
+                check(channel().rxMissed == 1 && client->status() == ClientStatus::PacketFull, "wrong RX failure");
+                device.quiesce();
+                client->channel.get().stop.store(true, std::memory_order_release);
+                check(!kill(clientPid(), SIGCONT), "resume after RX timeout");
+                while (clientPid() > 0 && Clock::now() < deadline) {
+                    device.quiesce();
+                    client->status();
+                }
+                check(clientPid() < 0 && channel().messages == 2, "failed to drain before restart");
+                expect("after", stamp);
+                check(ring.empty(), "accepted dropped packet");
+                disconnect(ClientStatus::PacketFull);
+                return;
+            }
             if (freezeRx) {
                 check(!kill(clientPid(), SIGCONT), "resume after RX pressure");
                 check(client->status() == ClientStatus::Ok, "client failed to buffer one RX ring");
@@ -173,6 +209,18 @@ class WsTimestampTest : public IngressFixture {
             });
             expect("after", stamp);
             check(channel().acks - acks >= copies && ring.empty(), "lost ACK or duplicate message");
+            if (overrun) {
+                send(frame("following"));
+                const auto earlier = lastStamp;
+                until([&] {
+                    return retransmissionNs;
+                });
+                const auto recovered = retransmissionNs;
+                check(recovered > earlier, "no retransmission after pressure");
+                expect("recovered", recovered);
+                expect("following", recovered);
+                check(ring.empty() && channel().rxMissed == 1 && !channel().rxBusySince, "RX recovery accounting");
+            }
             disconnect();
         }
 
@@ -598,7 +646,7 @@ class WsTimestampTest : public IngressFixture {
             drop = true;
             send(frame(large));
             expect(large, 0);
-            check(!drop && retransmitted, "no retransmission");
+            check(!drop && retransmissionNs, "no retransmission");
             check(client->channel.get().rxQueues[3] > 0, "RSS collision routing");
             send(frame("pending"));
             until([&] {
@@ -631,8 +679,8 @@ int main(int argc, char **argv) {
         test.reset();
     else if (mode == "rst")
         test.peerReset();
-    else if (mode == "tx" || mode == "rx")
-        test.packetPressure(mode == "rx");
+    else if (mode == "tx" || mode == "rx" || mode == "overrun" || mode == "stuck")
+        test.packetPressure(mode);
     else if (mode == "control")
         test.controlBurst();
     else if (mode == "untrusted" || mode == "hostname")

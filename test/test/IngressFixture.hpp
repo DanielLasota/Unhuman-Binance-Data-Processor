@@ -315,13 +315,14 @@ class IngressFixture {
                     rte_pktmbuf_free(packet);
                     continue;
                 }
-                if (payload && lost && std::memcmp(&lost, data + 38, 4) == 0)
-                    retransmitted = true;
+                const bool retransmission = payload && lost && std::memcmp(&lost, data + 38, 4) == 0;
                 if (payload && reorder && !held) {
                     held = packet;
                     continue;
                 }
                 enqueue(packet);
+                if (retransmission && !retransmissionNs)
+                    retransmissionNs = lastStamp;
                 if (held && payload) {
                     enqueue(held);
                     held = nullptr;
@@ -375,7 +376,8 @@ class IngressFixture {
         unsigned minimumWindow{65535};
         std::uint64_t lastStamp{};
         unsigned iterations{};
-        bool drop{}, reorder{}, retransmitted{}, sawZero{}, reopened{};
+        bool drop{}, reorder{}, sawZero{}, reopened{};
+        std::uint64_t retransmissionNs{};
         std::uint32_t lost{};
         rte_mbuf *held{};
 };

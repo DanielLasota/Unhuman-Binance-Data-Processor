@@ -181,6 +181,11 @@ ClientStatus Client::status() {
         std::cout << std::format("{} Receiving | Client {} cid={} pid={}\n", getUtcIsoTs(), slot / 2, cid, pid)
                   << std::flush;
     }
+    if (!overrunReported && link.rxMissed.load(std::memory_order_relaxed)) {
+        overrunReported = true;
+        std::cout << std::format("{} RX packet loss before TCP | Client {} cid={}\n", getUtcIsoTs(), slot / 2, cid)
+                  << std::flush;
+    }
     const auto error = link.error.load(std::memory_order_acquire);
     return error == ClientStatus::Ok ? result : error;
 }
@@ -215,7 +220,7 @@ ClientStatus Client::close() {
             << std::format(
                    "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} unsent={} messages={} "
                    "SRBmax={} heldMax={} minCredit={} zero={} timerMaxNs={} ACK={} minRwnd={} pbufMax={} retransmit={} "
-                   "tcpDrops={} pongs={} timerChecks={} peerClose={} tlsShutdown={} tlsError=0x{:x}\n",
+                   "tcpDrops={} pongs={} timerChecks={} peerClose={} tlsShutdown={} tlsError=0x{:x} rxMissed={}\n",
                    getUtcIsoTs(),
                    slot / 2,
                    cid,
@@ -243,7 +248,8 @@ ClientStatus Client::close() {
                    link.timerChecks,
                    link.peerClose,
                    link.tlsShutdown,
-                   link.tlsError
+                   link.tlsError,
+                   link.rxMissed.load(std::memory_order_relaxed)
                )
             << std::flush;
     }
@@ -309,15 +315,14 @@ int Client::worker(char **argv) {
         const bool stopping = link.stop.load(std::memory_order_acquire);
         const auto error = link.error.load(std::memory_order_acquire);
         if (error != ClientStatus::Ok) [[unlikely]] {
-            if (error != ClientStatus::Device ||
-                (held.empty() && link.rx.empty() && !tcp.readable() && !ws.deferred &&
-                 (!ws.tls || !SSL_pending(ws.tls.get())))) {
+            if (held.empty() && link.rx.empty() && !tcp.readable() && !ws.deferred &&
+                (!ws.tls || !SSL_pending(ws.tls.get()))) {
                 status = error;
                 break;
             }
         }
         if (stopping || ws.isClosed()) [[unlikely]] {
-            if (stopping && error != ClientStatus::Device)
+            if (stopping && error == ClientStatus::Ok)
                 ws.close();
             if (held.empty() && ws.isClosed())
                 break;

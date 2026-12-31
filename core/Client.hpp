@@ -50,4 +50,5 @@ class Client {
         ClientStatus result{};
         bool announced{};
         bool receiving{};
+        bool overrunReported{};
 };

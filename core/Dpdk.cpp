@@ -54,9 +54,12 @@ int onReset(std::uint16_t, rte_eth_event_type, void *arg, void *) {
 void deliver(PacketLink &link, const unsigned char *data, std::uint16_t size, std::uint64_t ns, unsigned queue) {
     auto *packet = link.rx.reserve();
     if (!packet) {
-        link.error.store(ClientStatus::PacketFull, std::memory_order_release);
+        link.rxMissed.store(link.rxMissed.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        if (!link.rxBusySince)
+            link.rxBusySince = rte_get_timer_cycles();
         return;
     }
+    link.rxBusySince = 0;
     if (read16(data + 12) == 0x0800)
         ++link.rxQueues[queue];
     packet->ns = ns;
@@ -325,6 +328,16 @@ bool Dpdk::poll() {
         rte_timer_manage();
         if (reset.load(std::memory_order_acquire))
             return false;
+        for (auto *link : links) {
+            if (!link || !link->rxBusySince)
+                continue;
+            if (link->rx.reserve())
+                link->rxBusySince = 0;
+            else if (now - link->rxBusySince >= rte_get_timer_hz() / 10) {
+                link->error.store(ClientStatus::PacketFull, std::memory_order_release);
+                return false;
+            }
+        }
         for (unsigned q = 0; q < queues; ++q) {
             const auto count = rte_eth_tx_done_cleanup(port, q, 0);
             if (count >= 0)
