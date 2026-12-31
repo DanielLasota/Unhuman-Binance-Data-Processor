@@ -132,8 +132,9 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
     add_test(NAME BurstControlTest COMMAND WsTimestampTest control)
     add_test(NAME PacketExhaustionTest COMMAND WsTimestampTest packets)
     add_test(NAME DeviceResetTest COMMAND WsTimestampTest reset)
+    add_test(NAME PeerResetTest COMMAND WsTimestampTest rst)
     set_tests_properties(TlsUntrustedTest TlsHostnameTest CloseTimeoutTest TlsTruncationTest TlsCloseNotifyTest
-        SocketIsolationTest Tls12Test PingPressureTest BurstControlTest PacketExhaustionTest DeviceResetTest
+        SocketIsolationTest Tls12Test PingPressureTest BurstControlTest PacketExhaustionTest DeviceResetTest PeerResetTest
         PROPERTIES TIMEOUT 15 RUN_SERIAL TRUE)
     add_test(NAME WindowLargeMessageTest COMMAND WsTimestampTest large)
     add_test(NAME WindowRecoveryTest COMMAND WsTimestampTest recover)

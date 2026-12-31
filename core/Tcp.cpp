@@ -153,10 +153,10 @@ err_t Tcp::receive(void *arg, tcp_pcb *pcb, pbuf *data, err_t error) {
 int Tcp::read(BIO *bio, char *destination, int count) {
     BIO_clear_retry_flags(bio);
     auto &tcp = *static_cast<Tcp *>(BIO_get_data(bio));
-    if (!tcp.pcb || count <= 0)
+    if (count <= 0)
         return 0;
     if (tcp.head == tcp.tail) {
-        if (tcp.eof)
+        if (tcp.eof || !tcp.pcb)
             return 0;
         BIO_set_retry_read(bio);
         return -1;
@@ -180,6 +180,8 @@ int Tcp::read(BIO *bio, char *destination, int count) {
         }
     }
     auto *pcb = tcp.pcb;
+    if (!pcb) [[unlikely]]
+        return copied;
     const bool wasLow = pcb->rcv_ann_wnd < pcb->mss;
     tcp_recved(pcb, static_cast<u16_t>(copied));
     if (wasLow && pcb->rcv_ann_wnd >= pcb->mss &&

@@ -1,5 +1,6 @@
 #include "test/test/IngressFixture.hpp"
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <filesystem>
 #include <vector>
 
@@ -103,6 +104,36 @@ class WsTimestampTest : public IngressFixture {
             check(ring.empty(), "duplicate on reset");
             device.reset.store(false);
             disconnect(ClientStatus::Device);
+        }
+
+        void peerReset() {
+            start(Market::Spot, StreamType::TradeStream, false);
+            int status{};
+            check(
+                !kill(clientPid(), SIGSTOP) && waitpid(clientPid(), &status, WUNTRACED) == clientPid() &&
+                    WIFSTOPPED(status),
+                "pause client before batch"
+            );
+            std::string batch;
+            for (int i = 0; i < 150; ++i)
+                batch += frame(std::to_string(i));
+            send(batch + "\x89\x01X");
+            const auto first = lastStamp;
+            send(frame("complete") + std::string("\x81\x09partial", 9));
+            const auto second = lastStamp;
+            tcp_abort(server->pcb);
+            pump();
+            check(lastStamp > second && second > first && !kill(clientPid(), SIGCONT), "resume after RST");
+            const auto end = Clock::now() + 4s;
+            while (client->status() == ClientStatus::Ok && Clock::now() < end)
+                pump();
+            check(client->status() == ClientStatus::Disconnected, "RST must still cause reconnect");
+            check(channel().messages == 151, "lost authenticated records preceding RST");
+            for (int i = 0; i < 150; ++i)
+                expect(std::to_string(i), first);
+            expect("complete", second);
+            check(ring.empty(), "accepted partial frame or duplicate after RST");
+            disconnect(ClientStatus::Disconnected);
         }
 
         void controlBurst() {
@@ -533,6 +564,8 @@ int main(int argc, char **argv) {
         test.exhaustion();
     else if (mode == "reset")
         test.reset();
+    else if (mode == "rst")
+        test.peerReset();
     else if (mode == "control")
         test.controlBurst();
     else if (mode == "untrusted" || mode == "hostname")

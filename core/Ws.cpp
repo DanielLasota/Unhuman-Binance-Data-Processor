@@ -157,8 +157,11 @@ bool Ws::poll(const MessageHandler &handler, bool pause) {
     if (state == State::Closed)
         return false;
     const bool packets = tcp->poll();
-    if (tcp->status() != ClientStatus::Ok)
-        return fail(tcp->status());
+    if (tcp->status() != ClientStatus::Ok) [[unlikely]] {
+        if (tcp->status() != ClientStatus::Disconnected || (state != State::Open && state != State::Closing) ||
+            !output.empty() || (!deferred && !tcp->readable() && !SSL_pending(tls.get())))
+            return fail(tcp->status());
+    }
     if (state != State::Open && Clock::now() >= deadline)
         return fail(ClientStatus::Timeout);
     if (state == State::Connecting) {
@@ -318,7 +321,7 @@ bool Ws::parseFrames(std::string_view bytes, const MessageHandler &handler, std:
         if (control) {
             if (opcode == 8)
                 return handleClose(payload);
-            if (opcode == 9) {
+            if (opcode == 9 && (!tcp || tcp->status() != ClientStatus::Disconnected)) {
                 if (!sendFrame(10, payload))
                     return false;
                 ++pongs;
