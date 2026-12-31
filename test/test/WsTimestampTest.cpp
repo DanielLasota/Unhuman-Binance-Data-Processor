@@ -386,6 +386,48 @@ class WsTimestampTest : public IngressFixture {
             disconnect(ClientStatus::Timeout);
         }
 
+        void checksums() {
+            constexpr auto good = RTE_MBUF_F_RX_IP_CKSUM_GOOD | RTE_MBUF_F_RX_L4_CKSUM_GOOD;
+            const auto filtered = device.filtered;
+            const auto verified = device.tcpVerified;
+            for (int i = 0; i < 2; ++i) {
+                until([&] {
+                    return local->tx.empty();
+                });
+                const auto payload = "checksum " + std::to_string(i);
+                const auto bytes = frame(payload);
+                std::size_t count{};
+                check(
+                    SSL_write_ex(tls.get(), bytes.data(), bytes.size(), &count) && count == bytes.size(),
+                    "checksum TLS write"
+                );
+                auto *segment = local->tx.front();
+                check(segment && segment->size > 54 && segment->bytes[23] == 6, "expected a TCP segment");
+                const auto copy = [&](std::uint64_t flags, unsigned corrupt) {
+                    auto *packet = rte_pktmbuf_alloc(device.pool);
+                    check(packet, "no mbuf for checksum test");
+                    auto *data = rte_pktmbuf_append(packet, segment->size);
+                    check(data, "mbuf for checksum test too small");
+                    std::memcpy(data, segment->bytes.data(), segment->size);
+                    if (corrupt)
+                        data[corrupt] ^= 1;
+                    packet->ol_flags = flags;
+                    enqueue(packet);
+                };
+                copy(RTE_MBUF_F_RX_IP_CKSUM_BAD, 0);
+                copy(RTE_MBUF_F_RX_L4_CKSUM_BAD, 0);
+                copy(0, 24);
+                copy(0, 50);
+                copy(RTE_MBUF_F_RX_IP_CKSUM_GOOD, 50);
+                copy(RTE_MBUF_F_RX_L4_CKSUM_GOOD, 24);
+                copy(good, 0);
+                local->tx.pop();
+                expect(payload, lastStamp);
+                check(ring.empty(), "duplicate after checksum failure");
+            }
+            check(device.filtered == filtered + 4 && device.tcpVerified == verified + 4, "checksum accounting");
+        }
+
         void run() {
             using namespace std::string_view_literals;
             start(Market::Spot, StreamType::TradeStream, false);
@@ -409,6 +451,7 @@ class WsTimestampTest : public IngressFixture {
             expect("hello", completion);
             expect("ok", completion);
             expect("third", third);
+            checksums();
             check(SSL_key_update(tls.get(), SSL_KEY_UPDATE_REQUESTED) == 1, "TLS key update");
             send(frame("after update"));
             expect("after update", lastStamp);
