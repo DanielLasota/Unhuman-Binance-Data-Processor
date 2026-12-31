@@ -1,53 +1,44 @@
 #pragma once
 
+#include "core/Dpdk.hpp"
 #include "core/SRB.hpp"
-#include "core/Ws.hpp"
 #include "enums/AssetParams.hpp"
-#include "enums/sCfg.hpp"
-#include "utils/Runtime.hpp"
-#include <memory>
-#include <thread>
+#include <sys/types.h>
 
-
-class BufferOverrun : public std::runtime_error {
-    public:
-        using std::runtime_error::runtime_error;
-};
 
 class Client {
     public:
-        AssetParams ap;
-        bool cid;
-
-        Client(const AssetParams &ap, bool cid, SRB &srb, const sCfg &sCfg);
-
-        void run();
-
-        void close();
-
-        void rethrowIfFailed() const {
-            if (failure.failed())
-                failure.rethrow();
-        }
+        Client(const AssetParams &ap, bool cid, SRB &srb, const sCfg &cfg);
+        ~Client();
+        void run(Dpdk &network);
+        ClientStatus status();
+        ClientStatus close();
 
         bool putNowait(std::string_view msg, std::uint64_t ts) noexcept {
             return srb.putNowait(msg, ts);
         }
 
         bool isOpen() const {
-            return open.load(std::memory_order_acquire);
+            return channel.get().open.load(std::memory_order_acquire);
         }
 
-    private:
-        friend class ClientBenchmark;
+        static int worker(char **argv);
+        const bool cid;
 
-        bool poll();
+    private:
+        friend class WsTimestampTest;
+        friend class IngressFixture;
+        void spawn();
+        void collect(int flags);
 
         SRB &srb;
-        sCfg sCfg;
-        std::unique_ptr<Ws> ws;
+        const sCfg &cfg;
         std::string url;
-        std::atomic<bool> open{false};
-        FailureState failure;
-        std::jthread thread;
+        unsigned lane;
+        unsigned slot;
+        SharedMemory<PacketLink> channel;
+        Dpdk *network{};
+        pid_t pid{-1};
+        ClientStatus result{};
+        bool announced{};
 };

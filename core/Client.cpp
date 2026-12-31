@@ -1,85 +1,244 @@
 #include "core/Client.hpp"
+#include "core/Tcp.hpp"
 #include "core/URLFactory.hpp"
+#include "core/Ws.hpp"
 #include "utils/TimeUtils.hpp"
-#include <simdjson.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <spawn.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <linux/capability.h>
+#include <sys/wait.h>
+#include <charconv>
 #include <chrono>
 #include <format>
 #include <iostream>
+#include <thread>
 
 
-Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const ::sCfg &sCfg):
-    ap(ap),
+namespace {
+using namespace std::chrono_literals;
+
+bool resolve(const std::string &url, const std::string &ip, std::uint32_t &peer) {
+    if (!ip.empty())
+        return inet_pton(AF_INET, ip.c_str(), &peer) == 1;
+    const auto host = url.substr(6, url.find_first_of(":/", 6) - 6);
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo *addresses{};
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &addresses))
+        return false;
+    peer = reinterpret_cast<sockaddr_in *>(addresses->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(addresses);
+    return true;
+}
+
+int number(std::string_view text) {
+    int value{};
+    const auto end = text.data() + text.size();
+    const auto [ptr, error] = std::from_chars(text.data(), end, value);
+    return error == std::errc{} && ptr == end ? value : -1;
+}
+}
+
+Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const sCfg &cfg):
     cid(cid),
     srb(srb),
-    sCfg(sCfg),
-    url(URLFactory::getStreamUrl(ap)) {
+    cfg(cfg),
+    url(URLFactory::getStreamUrl(ap)),
+    lane(apSrbIdx(ap.market, ap.streamType)),
+    slot(4 * (ap.market == Market::UsdMFutures) + 2 * (ap.streamType == StreamType::DifferenceDepthStream) + cid) {
 }
 
-void Client::run() {
-    thread = std::jthread([this](std::stop_token stop) {
-        try {
-            const auto idx = apSrbIdx(ap.market, ap.streamType);
-            pinThread(sCfg.cliCpus[idx]);
-            ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS, sCfg.cliIps[idx]);
-            ws->onOpen = [this](std::string_view ip) {
-                std::cout << std::format(
-                    "{} Starting | {:<15} {:<23} | cid={} | ip={}\n",
-                    getUtcIsoTs(),
-                    toString(ap.market),
-                    toString(ap.streamType),
-                    static_cast<int>(cid),
-                    ip
-                );
-            };
-            ws->onClose = [this](const int code, const std::string_view reason) {
-                std::cout << std::format(
-                    "{} Closed   | {:<15} {:<23} | cid={} | code={} | reason={}\n",
-                    getUtcIsoTs(),
-                    toString(ap.market),
-                    toString(ap.streamType),
-                    static_cast<int>(cid),
-                    code ? std::to_string(code) : "none",
-                    jsonQuote(reason)
-                );
-            };
-            while (!stop.stop_requested()) {
-                poll();
-                open.store(ws->isOpen(), std::memory_order_release); //remove
-            }
-        } catch (...) {
-            failure.capture();
-        }
-        open.store(false, std::memory_order_release);
-    });
+Client::~Client() {
+    close();
 }
 
-bool Client::poll() {
-    const bool progress = ws->poll([&](const std::string_view msg, const std::uint64_t ns) {
-        if (!putNowait(msg, ns)) //make non throwable
-            throw BufferOverrun("Ingress byte ring exhausted; stream stopped with explicit gap");
-    });
-
-    if (ws->isClosed())
-        throw std::runtime_error("WebSocket closed by peer");
-
-    return progress;
+void Client::run(Dpdk &device) {
+    if (pid > 0 || network || cfg.cliCpus[lane] < 0 || cfg.cliCpus[lane] >= CPU_SETSIZE) {
+        result = ClientStatus::Configuration;
+        return;
+    }
+    auto &link = channel.get();
+    if (!resolve(url, cfg.cliIps[lane], link.peer)) {
+        result = ClientStatus::Disconnected;
+        return;
+    }
+    link.immediateAck = cfg.immediateAck;
+    device.configure(link, slot);
+    device.attach(slot, &link);
+    network = &device;
+    spawn();
 }
 
-void Client::close() {
-    thread.request_stop();
-    if (thread.joinable())
-        thread.join();
-    const bool localClose = ws && ws->isOpen();
-    if (ws && !ws->isClosed())
-        ws->close();
-    ws.reset();
-    if (localClose)
+void Client::spawn() {
+    auto cpu = std::to_string(cfg.cliCpus[lane]);
+    auto timeout = std::to_string(cfg.connTimeOutS);
+    auto parent = std::to_string(getpid());
+    char name[] = "UnhumanClient";
+    char *args[] =
+        {name, url.data(), const_cast<char *>(cfg.caFile.c_str()), cpu.data(), timeout.data(), parent.data(), nullptr};
+    const auto *path = getenv("LD_LIBRARY_PATH");
+    auto libraries = std::string("LD_LIBRARY_PATH=") + (path ? path : "");
+    char *environment[] = {libraries.data(), nullptr};
+
+    result = ClientStatus::Process;
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions))
+        return;
+    const int ring = fcntl(srb.descriptor(), F_DUPFD_CLOEXEC, 5);
+    const int packets = fcntl(channel.descriptor(), F_DUPFD_CLOEXEC, 5);
+    pid_t child{};
+    if (ring >= 0 && packets >= 0 && !posix_spawn_file_actions_adddup2(&actions, ring, 3) &&
+        !posix_spawn_file_actions_adddup2(&actions, packets, 4) &&
+        !posix_spawn_file_actions_addclosefrom_np(&actions, 5) &&
+        !posix_spawn(&child, "/proc/self/exe", &actions, nullptr, args, environment)) {
+        pid = child;
+        result = ClientStatus::Ok;
+    }
+    if (ring >= 0)
+        ::close(ring);
+    if (packets >= 0)
+        ::close(packets);
+    posix_spawn_file_actions_destroy(&actions);
+}
+
+void Client::collect(int flags) {
+    int code{};
+    pid_t done;
+    do {
+        done = waitpid(pid, &code, flags);
+    } while (done < 0 && errno == EINTR);
+    if (!done)
+        return;
+    pid = -1;
+    result = done > 0 && WIFEXITED(code) && WEXITSTATUS(code) <= static_cast<int>(ClientStatus::Device)
+        ? static_cast<ClientStatus>(WEXITSTATUS(code))
+        : ClientStatus::Process;
+    if (result == ClientStatus::Ok && !channel.get().stop.load(std::memory_order_acquire))
+        result = ClientStatus::Process;
+    channel.get().open.store(false, std::memory_order_release);
+}
+
+ClientStatus Client::status() {
+    if (pid > 0)
+        collect(WNOHANG);
+    const auto &link = channel.get();
+    if (!announced && isOpen()) {
+        announced = true;
+        std::array<char, INET_ADDRSTRLEN> ip{};
+        inet_ntop(AF_INET, &link.peer, ip.data(), ip.size());
         std::cout << std::format(
-            "{} Closed   | {:<15} {:<23} | cid={:d} | local\n",
-            getUtcIsoTs(),
-            toString(ap.market),
-            toString(ap.streamType),
-            cid
-        );
-    failure.rethrow();
+                         "{} Starting | Client {} cid={} pid={} {} -> {}:443\n",
+                         getUtcIsoTs(),
+                         slot / 2,
+                         cid,
+                         pid,
+                         link.port,
+                         ip.data()
+                     )
+                  << std::flush;
+    }
+    const auto error = link.error.load(std::memory_order_acquire);
+    return error == ClientStatus::Ok ? result : error;
+}
+
+ClientStatus Client::close() {
+    auto &link = channel.get();
+    if (pid > 0) {
+        link.stop.store(true, std::memory_order_release);
+        const auto deadline = std::chrono::steady_clock::now() + 2500ms;
+        while (pid > 0 && std::chrono::steady_clock::now() < deadline) {
+            collect(WNOHANG);
+            if (pid > 0)
+                std::this_thread::sleep_for(1ms);
+        }
+        if (pid > 0) {
+            kill(pid, SIGKILL);
+            collect(0);
+        }
+    }
+    if (network) {
+        network->attach(slot, nullptr);
+        network = nullptr;
+        const auto &rx = link.rxQueues;
+        std::cout
+            << std::format(
+                   "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} messages={} SRBmax={} minCredit={} zero={} timerMaxNs={}\n",
+                   getUtcIsoTs(),
+                   slot / 2,
+                   cid,
+                   link.port,
+                   static_cast<int>(status()),
+                   rx[0],
+                   rx[1],
+                   rx[2],
+                   rx[3],
+                   link.txPackets,
+                   link.txBusy,
+                   link.messages,
+                   link.highWater,
+                   link.minWindow,
+                   link.zeroWindow,
+                   link.maxTimerGapNs
+               )
+            << std::flush;
+    }
+    return status();
+}
+
+int Client::worker(char **argv) {
+    __user_cap_header_struct header{_LINUX_CAPABILITY_VERSION_3, 0};
+    __user_cap_data_struct caps[2]{};
+    if (syscall(SYS_capset, &header, caps) || prctl(PR_SET_NAME, "UnhumanClient"))
+        return static_cast<int>(ClientStatus::Configuration);
+    const auto cpu = number(argv[3]);
+    const auto timeout = number(argv[4]);
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != number(argv[5]) || cpu < 0 || cpu >= CPU_SETSIZE ||
+        timeout <= 0 || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))
+        return static_cast<int>(ClientStatus::Configuration);
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    CPU_SET(cpu, &mask);
+    if (sched_setaffinity(0, sizeof(mask), &mask))
+        return static_cast<int>(ClientStatus::Configuration);
+
+    SRB ring(3);
+    SharedMemory<PacketLink> channel(4);
+    auto &link = channel.get();
+    Tcp tcp(link);
+    Ws ws(tcp, argv[1], argv[2], timeout);
+    ws.onOpen = [&] {
+        link.open.store(true, std::memory_order_release);
+    };
+    const Ws::MessageHandler publish = [&](std::string_view payload, std::uint64_t ns) {
+        if (!ring.putNowait(payload, ns))
+            return false;
+        ++link.messages;
+        return true;
+    };
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point stalled{};
+    while (!link.stop.load(std::memory_order_acquire) && !ws.isClosed()) {
+        if (const auto error = link.error.load(std::memory_order_acquire); error != ClientStatus::Ok)
+            return static_cast<int>(error);
+        const auto used = ring.usedByProducer();
+        link.highWater = std::max(link.highWater, used);
+        const bool pause = used >= SRB::capacity * 7 / 8 || ws.pendingBytes() > SRB::capacity - used;
+        if (pause) {
+            if (stalled == Clock::time_point{})
+                stalled = Clock::now();
+            else if (Clock::now() - stalled >= 5s)
+                return static_cast<int>(ClientStatus::RingFull);
+        } else {
+            stalled = {};
+        }
+        ws.poll(publish, pause);
+    }
+    link.open.store(false, std::memory_order_release);
+    ws.close();
+    tcp.finish();
+    return static_cast<int>(ws.pendingBytes() ? ClientStatus::RingFull : ws.status());
 }

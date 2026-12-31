@@ -103,3 +103,10 @@ void FailureState::rethrow() const {
     if (error)
         std::rethrow_exception(error);
 }
+
+void FailureState::fail(std::string message) {
+    const std::lock_guard lock(mutex);
+    if (!error)
+        error = std::make_exception_ptr(std::runtime_error(std::move(message)));
+    hasError.store(true, std::memory_order_release);
+}

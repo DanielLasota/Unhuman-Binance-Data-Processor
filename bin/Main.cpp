@@ -66,6 +66,8 @@ int runApplication(const char *configPath) {
 }
 
 int main(const int argc, char *argv[]) {
+    if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
+        return Client::worker(argv);
     if (argc != 2) {
         std::cout << "Usage: " << argv[0] << " <config.json>\n";
         return 1;

@@ -8,7 +8,6 @@
 #include <vector>
 
 void initializeNetwork();
-void secureRandom(void *data, std::size_t size);
 std::string websocketAccept(std::string_view key);
 std::string base64(std::string_view data);
 std::string urlEncode(std::string_view value);

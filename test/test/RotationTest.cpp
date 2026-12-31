@@ -1,0 +1,298 @@
+#include "test/test/IngressFixture.hpp"
+#include "core/QFeeder.hpp"
+#include "core/StreamSrv.hpp"
+#include <charconv>
+#include <format>
+
+
+class RotationTest : public IngressFixture {
+    private:
+        struct Peer {
+                Peer(PacketLink &link, SSL_CTX *context):
+                    tcp(link),
+                    tls(SSL_new(context), SSL_free) {
+                    auto *bio = tcp.makeBio();
+                    check(tls && bio, "server BIO");
+                    SSL_set_bio(tls.get(), bio, bio);
+                    SSL_set_accept_state(tls.get());
+                }
+
+                Tcp tcp;
+                std::unique_ptr<SSL, decltype(&SSL_free)> tls;
+                std::string request;
+                bool established{};
+                bool open{};
+                bool closing{};
+                unsigned pongs{};
+        };
+
+        std::array<std::unique_ptr<Peer>, 8> peers;
+        std::array<unsigned, 8> accepted{};
+        std::array<std::uint16_t, 8> ports{};
+        std::array<unsigned, 4> received{};
+        std::array<unsigned, 4> sent{};
+        unsigned maxConcurrent{};
+        unsigned pings{};
+        unsigned pongs{};
+
+        static std::string event(unsigned lane, unsigned id) {
+            const auto key = lane % 2 ? "depth@100ms" : "trade";
+            auto fields =
+                lane % 2 ? std::format("\"U\":{},\"u\":{},\"pu\":{}", id, id, id - 1) : std::format("\"t\":{}", id);
+            return std::format(
+                R"({{"stream":"btcusdt@{}","data":{{"E":{},"s":"BTCUSDT",{},"a":[],"b":[]}}}})",
+                key,
+                id,
+                fields
+            );
+        }
+
+        static void write(Peer &peer, std::string_view message) {
+            std::size_t bytes{};
+            ERR_clear_error();
+            check(
+                SSL_write_ex(peer.tls.get(), message.data(), message.size(), &bytes) == 1 && bytes == message.size(),
+                "server TLS write"
+            );
+        }
+
+        void advance(Peer &peer, unsigned slot) {
+            if (peer.closing || peer.tcp.eof || !peer.tcp.ready() || !peer.tcp.readable())
+                return;
+            auto *ssl = peer.tls.get();
+            ERR_clear_error();
+            if (!peer.established) {
+                const auto rc = SSL_accept(ssl);
+                if (rc != 1) {
+                    check(SSL_get_error(ssl, rc) == SSL_ERROR_WANT_READ, "SSL_accept");
+                    return;
+                }
+                const auto *name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+                check(
+                    name && std::string_view(name) == (slot < 4 ? "stream.binance.com" : "fstream.binance.com"),
+                    "wrong SNI"
+                );
+                peer.established = true;
+            }
+            std::array<char, 4096> buffer;
+            std::size_t bytes{};
+            const int rc = SSL_read_ex(ssl, buffer.data(), buffer.size(), &bytes);
+            if (!rc) {
+                check(SSL_get_error(ssl, rc) == SSL_ERROR_WANT_READ, "SSL_read");
+                return;
+            }
+            peer.request.append(buffer.data(), bytes);
+            auto &request = peer.request;
+            if (!peer.open) {
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                const std::string prefix = "Sec-WebSocket-Key: ";
+                auto start = request.find(prefix);
+                check(start != request.npos && request.contains(slot % 4 < 2 ? "@trade" : "@depth@100ms"), "URL");
+                start += prefix.size();
+                const auto key = request.substr(start, request.find("\r\n", start) - start);
+                write(
+                    peer,
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    "Sec-WebSocket-Accept: " +
+                        websocketAccept(key) + "\r\n\r\n"
+                );
+                peer.open = true;
+                request.clear();
+                ++accepted[slot];
+                if (slot == 1 && accepted[slot] == 1) {
+                    write(peer, std::string_view("\x88\x02\x03\xe8", 4));
+                    peer.closing = true;
+                }
+                return;
+            }
+            while (request.size() >= 6) {
+                const auto *data = reinterpret_cast<const unsigned char *>(request.data());
+                const unsigned size = data[1] & 127;
+                check((data[1] & 128) && size <= 125, "control header");
+                if (request.size() < 6 + size)
+                    return;
+                if (data[0] == 0x88) {
+                    peer.closing = true;
+                    return;
+                }
+                check(data[0] == 0x8a && size == 1 && (data[2] ^ data[6]) == 'X', "masked Pong");
+                ++pongs;
+                ++peer.pongs;
+                request.erase(0, 6 + size);
+            }
+        }
+
+        void step() {
+            pump();
+            unsigned live{};
+            for (unsigned slot = 0; slot < peers.size(); ++slot) {
+                auto &peer = peers[slot];
+                if (!peer)
+                    continue;
+                if (!device.links[slot] || device.links[slot]->port != ports[slot]) {
+                    peer.reset();
+                    continue;
+                }
+                ++live;
+                advance(*peer, slot);
+            }
+            maxConcurrent = std::max(maxConcurrent, live);
+            check(live <= 5 && server->status() == ClientStatus::Ok, "overlap or server error");
+        }
+
+        void drain(QPool &queues) {
+            for (auto &[key, queue] : queues.qLookup) {
+                const unsigned lane =
+                    (key.first == Market::UsdMFutures ? 2 : 0) + (key.second == StreamType::DifferenceDepthStream);
+                std::visit(
+                    [&](auto &q) {
+                        while (!q.empty()) {
+                            const auto record = q.getNowait();
+                            auto expected = event(lane, ++received[lane]);
+                            expected.pop_back();
+                            check(
+                                record.starts_with(expected + ",\"_E\":") && record.ends_with('}'),
+                                "gap, duplicate, order or timestamp error"
+                            );
+                        }
+                    },
+                    queue
+                );
+            }
+        }
+
+    public:
+        void run(int lifetime) {
+            tcp_arg(listener, this);
+            tcp_accept(listener, [](void *arg, tcp_pcb *connection, err_t error) -> err_t {
+                auto &test = *static_cast<RotationTest *>(arg);
+                const unsigned slot = connection->remote_port & 7;
+                auto &peer = test.peers[slot];
+                check(error == ERR_OK && !peer && test.ports[slot] != connection->remote_port, "flow reuse");
+                test.ports[slot] = connection->remote_port;
+                peer = std::make_unique<Peer>(*test.local, test.context.get());
+                peer->tcp.configure(connection);
+                peer->tcp.established = true;
+                peer->tcp.incoming = 1;
+                return ERR_OK;
+            });
+
+            DataSinkCfg config;
+            config.instruments.spot.pairs = config.instruments.usdMFutures.pairs = {"btcusdt"};
+            config.sCfg = cfg;
+            config.sCfg.cliCpus = {1, 3, 1, 3, 1, 3};
+            config.sCfg.downstreamCpu = 2;
+            config.time.wsLifetimeSeconds = lifetime;
+            QPool queues(config);
+            SrbPool rings(config);
+            std::atomic<bool> stop{};
+            FailureState failure;
+            QFeeder feeder(queues, rings, 2);
+            StreamSrv service(config, queues, stop, rings, failure);
+            std::jthread consumer([&] {
+                feeder.run();
+            });
+            std::vector<std::jthread> tasks;
+            std::atomic<unsigned> active{};
+            const auto begin = Clock::now();
+            for (auto &[key, queue] : queues.qLookup) {
+                AssetParams ap{key.first, key.second, {"btcusdt"}, {}};
+                ++active;
+                tasks.emplace_back([&, ap] {
+                    std::visit(
+                        [&](auto &q) {
+                            service.streamLoop(ap, q, device);
+                        },
+                        queue
+                    );
+                    active.fetch_sub(1, std::memory_order_release);
+                });
+            }
+            auto next = begin;
+            auto progress = begin + 60s;
+            bool reconnect{};
+            unsigned done{};
+            while (active.load(std::memory_order_acquire)) {
+                step();
+                if ((++iterations & 255) != 0)
+                    continue;
+                const auto now = Clock::now();
+                check(now < begin + std::chrono::seconds(lifetime) + 25s, "rotation timeout");
+                if (now < next || stop.load())
+                    continue;
+                if (now >= progress) {
+                    std::cout << "Runtime " << std::chrono::duration_cast<std::chrono::seconds>(now - begin).count()
+                              << "s messages=" << received[0] << " pongs=" << pongs << " RX=" << rxPackets << std::endl;
+                    progress = now + 60s;
+                }
+                next = now + 50ms;
+                drain(queues);
+                if (!reconnect && sent[0] >= 4 && received[0] == sent[0] && peers[0] && peers[0]->pongs) {
+                    write(*peers[0], std::string_view("\x88\x02\x03\xe8", 4));
+                    peers[0]->closing = true;
+                    reconnect = true;
+                }
+                bool rotated = reconnect && accepted[0] == 2;
+                for (unsigned lane = 0; lane < 4; ++lane) {
+                    auto &a = peers[2 * lane];
+                    auto &b = peers[2 * lane + 1];
+                    rotated &= !a && b && b->open && b->pongs;
+                    if (received[lane] != sent[lane])
+                        continue;
+                    bool send = false;
+                    for (const auto *peer : {a.get(), b.get()})
+                        send |= peer && peer->open && !peer->closing;
+                    if (!send)
+                        continue;
+                    const auto message = frame(event(lane, ++sent[lane]));
+                    for (auto *peer : {a.get(), b.get()}) {
+                        if (!peer || !peer->open || peer->closing)
+                            continue;
+                        const bool ping = !peer->pongs || sent[lane] % 400 == 0;
+                        write(*peer, ping ? message + "\x89\x01X" : message);
+                        pings += ping;
+                    }
+                }
+                if (rotated && ++done == 3) {
+                    const auto end = Clock::now() + 2s;
+                    while (sent != received && Clock::now() < end) {
+                        step();
+                        drain(queues);
+                    }
+                    stop.store(true, std::memory_order_release);
+                }
+            }
+            tasks.clear();
+            consumer.join();
+            drain(queues);
+            check(!failure.failed() && maxConcurrent == 5 && done == 3 && sent == received, "rotation failed");
+            for (auto &[key, queue] : queues.qLookup)
+                std::visit(
+                    [](auto &q) {
+                        check(q.acceptedCid && !q.didWsSwitch.load(), "switch not consumed");
+                    },
+                    queue
+                );
+            for (unsigned i = 0; i < 8; ++i)
+                check(accepted[i] == (i < 2 ? 2 : 1), "missing or extra connection");
+            check(pongs == pings, "missing pong");
+            std::cout << "Four WSS, reconnect and serialized rotations, synthetic RX timestamps, sent=received ["
+                      << sent[0] << ',' << sent[1] << ',' << sent[2] << ',' << sent[3] << "] pings=" << pings
+                      << " pongs=" << pongs << " RX=" << rxPackets << " ACK=" << ackPackets << std::endl;
+        }
+};
+
+int main(int argc, char **argv) {
+    if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
+        return Client::worker(argv);
+    int lifetime = 4;
+    if (argc == 2) {
+        const auto end = argv[1] + std::strlen(argv[1]);
+        auto [ptr, error] = std::from_chars(argv[1], end, lifetime);
+        check(error == std::errc{} && ptr == end && lifetime >= 4 && lifetime <= 82800, "lifetime");
+    }
+    pinThread(0);
+    RotationTest test;
+    test.run(lifetime);
+}

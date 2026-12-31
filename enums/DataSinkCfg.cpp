@@ -7,11 +7,9 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
-#ifdef _WIN32
-#include <ws2tcpip.h>
-#else
 #include <arpa/inet.h>
-#endif
+#include <regex>
+#include <sched.h>
 
 
 namespace {
@@ -61,6 +59,8 @@ std::string DataSinkCfg::prettyPrint() const {
            << "        uploadRetryIntervalS=" << sCfg.uploadRetryIntervalS << ",\n"
            << "        emergencyRetryIntervalS=" << sCfg.emergencyRetryIntervalS << ",\n"
            << "        snapshots=" << sCfg.snapshots << ",\n"
+           << "        dpdk_nic=" << sCfg.dpdkNic.pci << ", non_dpdk_nic=" << sCfg.nonDpdkNic.pci << ",\n"
+           << "        dpdkCpu=" << sCfg.dpdkCpu << ", immediateAck=" << sCfg.immediateAck << ",\n"
            << "        downstreamCpu=" << sCfg.downstreamCpu << ",\n"
            << "        ingressCpus=[";
     for (std::size_t i = 0; i < sCfg.cliCpus.size(); ++i)
@@ -73,18 +73,45 @@ std::string DataSinkCfg::prettyPrint() const {
 }
 
 void DataSinkCfg::validate() {
+    const auto &dpdk = sCfg.dpdkNic;
+    const auto &kernel = sCfg.nonDpdkNic;
+    auto ipv4 = [](const std::string &address) {
+        in_addr ip{};
+        if (address.contains('\0') || inet_pton(AF_INET, address.c_str(), &ip) != 1 || !ip.s_addr ||
+            (ntohl(ip.s_addr) >> 24) >= 224 || (ntohl(ip.s_addr) >> 24) == 127)
+            throw std::invalid_argument("Invalid ENI IPv4 address");
+        return ntohl(ip.s_addr);
+    };
+    for (const auto *nic : {&dpdk, &kernel}) {
+        if (!std::regex_match(nic->pci, std::regex("[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\\.[0-7]")) ||
+            !std::regex_match(nic->mac, std::regex("([0-9a-f]{2}:){5}[0-9a-f]{2}")))
+            throw std::invalid_argument("Invalid NIC PCI BDF or MAC");
+        ipv4(nic->address);
+    }
+    if (dpdk.pci == kernel.pci || dpdk.mac == kernel.mac || dpdk.address == kernel.address ||
+        dpdk.prefix < 1 || dpdk.prefix > 30 || dpdk.gateway == dpdk.address ||
+        (ipv4(dpdk.gateway) ^ ipv4(dpdk.address)) >> (32 - dpdk.prefix))
+        throw std::invalid_argument("ENIs must be distinct and the DPDK gateway must be on link");
+    if (sCfg.downstreamCpu < 0 || sCfg.downstreamCpu >= CPU_SETSIZE || sCfg.dpdkCpu < 0 || sCfg.dpdkCpu >= CPU_SETSIZE ||
+        sCfg.downstreamCpu == sCfg.dpdkCpu || !instruments.coinMFutures.pairs.empty())
+        throw std::invalid_argument("Use separate PMD and downstream CPUs and only Spot / USD-M");
     for (std::size_t i = 0; i < cliIpKeys.size(); ++i) {
+        if (sCfg.cliCpus[i] < 0 || sCfg.cliCpus[i] >= CPU_SETSIZE)
+            throw std::invalid_argument("Invalid Client CPU");
         const auto &ip = sCfg.cliIps[i];
-        in6_addr address{};
+        in_addr address{};
         if (!ip.empty() &&
             (ip.contains('\0') ||
-             (inet_pton(AF_INET, ip.c_str(), &address) != 1 && inet_pton(AF_INET6, ip.c_str(), &address) != 1)))
+             inet_pton(AF_INET, ip.c_str(), &address) != 1))
             throw std::invalid_argument(std::string("Invalid sCfg.") + cliIpKeys[i]);
     }
     const auto markets = instruments.getMarkets();
     if (markets.empty())
         throw std::invalid_argument("Configure at least one instrument");
     for (const auto market : markets) {
+        const auto &streams = instruments.getStreamTypes(market);
+        if (std::set<StreamType>(streams.begin(), streams.end()).size() != streams.size())
+            throw std::invalid_argument("Duplicate stream type");
         std::set<std::string> seen;
         auto &pairs = instruments.getPairs(market);
         if (pairs.size() > 1024)
@@ -153,6 +180,16 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
             throw std::invalid_argument(std::string("Invalid ") + key);
         value = static_cast<Value>(number);
     };
+    auto readNic = [&](const char *key, Nic &nic) {
+        simdjson::dom::element item = document[key];
+        readString(item, "pci", nic.pci);
+        readString(item, "mac", nic.mac);
+        readString(item, "address", nic.address);
+        readString(item, "gateway", nic.gateway);
+        readInt(item, "prefix", nic.prefix);
+    };
+    readNic("dpdk_nic", cfg.sCfg.dpdkNic);
+    readNic("non_dpdk_nic", cfg.sCfg.nonDpdkNic);
     auto readBool = [](simdjson::dom::element object, const char *key, bool &value) {
         auto item = object[key];
         if (item.error() != simdjson::NO_SUCH_FIELD)
@@ -203,7 +240,7 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     if (document["sCfg"].get(sCfg) == simdjson::NO_SUCH_FIELD)
         throw std::invalid_argument("Missing sCfg configuration");
     for (const auto key :
-         {"connTimeOutS", "uploadRetryIntervalS", "emergencyRetryIntervalS", "downstreamCpu", "ingressCpus"})
+         {"connTimeOutS", "uploadRetryIntervalS", "emergencyRetryIntervalS", "downstreamCpu", "dpdkCpu", "ingressCpus"})
         if (sCfg[key].error() == simdjson::NO_SUCH_FIELD)
             throw std::invalid_argument(std::string("Missing sCfg.") + key);
     for (const auto key : {"srbCapacityBytes", "slabCount", "slabBytes", "largeSlabCount", "batchSize", "drainBytes"})
@@ -218,6 +255,8 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
     readInt(sCfg, "uploadRetryIntervalS", r.uploadRetryIntervalS);
     readInt(sCfg, "emergencyRetryIntervalS", r.emergencyRetryIntervalS);
     readInt(sCfg, "downstreamCpu", r.downstreamCpu);
+    readInt(sCfg, "dpdkCpu", r.dpdkCpu);
+    readBool(sCfg, "immediateAck", r.immediateAck);
     readBool(sCfg, "snapshots", r.snapshots);
     readString(sCfg, "caFile", r.caFile);
     std::size_t i = 0;

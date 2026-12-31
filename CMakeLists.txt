@@ -32,40 +32,14 @@ target_compile_definitions(ubdp_options INTERFACE _CRT_SECURE_NO_WARNINGS NOMINM
 
 set(runtimeLibs Threads::Threads CURL::libcurl ZLIB::ZLIBSTATIC simdjson)
 
-if(WIN32)
-    set(FLAGS_INTEL
-        /W4
-        /EHsc
-        /fp:precise
-        /Qopt-streaming-stores:never
-    )
-    set(intelDebugFlags
-        /Od
-        /Zi
-    )
-    set(intelReleaseFlags
-        /O3
-        /QxHost
-    )
-    target_link_options(ubdp_options INTERFACE "$<$<CONFIG:Debug>:/DEBUG>")
-    list(APPEND runtimeLibs bcrypt ws2_32)
-else()
-    set(FLAGS_INTEL
-        -Wall
-        -Wextra
-        -fp-model=precise
-        -qopt-streaming-stores=never
-    )
-    set(intelDebugFlags
-        -O0
-        -g
-    )
-    set(intelReleaseFlags
-        -O3
-        -xHost
-    )
-    list(APPEND runtimeLibs OpenSSL::SSL OpenSSL::Crypto)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+    message(FATAL_ERROR "The ENA data plane requires Linux x86_64.")
 endif()
+
+set(FLAGS_INTEL -Wall -Wextra -fp-model=precise -qopt-streaming-stores=never)
+set(intelDebugFlags -O0 -g)
+set(intelReleaseFlags -O3 -xHost)
+list(APPEND runtimeLibs OpenSSL::SSL OpenSSL::Crypto)
 
 target_compile_options(ubdp_options INTERFACE
     ${FLAGS_INTEL}
@@ -73,10 +47,12 @@ target_compile_options(ubdp_options INTERFACE
     "$<$<CONFIG:Release>:${intelReleaseFlags}>"
 )
 
+add_library(ingress STATIC core/Client.cpp core/Dpdk.cpp core/Tcp.cpp core/Ws.cpp)
+target_link_libraries(ingress PUBLIC ubdp_options lwip ${runtimeLibs} PRIVATE PkgConfig::dpdk)
+
 add_executable(UnhumanBinanceDataProcessor
     bin/Main.cpp
     cloud_storage_clients/S3Client.cpp
-    core/Client.cpp
     core/DataCollector.cpp
     core/DataWriter.cpp
     core/DepthQueue.cpp
@@ -88,7 +64,6 @@ add_executable(UnhumanBinanceDataProcessor
     core/StreamSrv.cpp
     core/TradeQueue.cpp
     core/URLFactory.cpp
-    core/Ws.cpp
     core/ZipWriter.cpp
     data_sink/DataSinkFacade.cpp
     enums/BlobConnParams.cpp
@@ -96,7 +71,7 @@ add_executable(UnhumanBinanceDataProcessor
     utils/FileUtils.cpp
     utils/Runtime.cpp
 )
-target_link_libraries(UnhumanBinanceDataProcessor PRIVATE ubdp_options ${runtimeLibs})
+target_link_libraries(UnhumanBinanceDataProcessor PRIVATE ingress)
 function(addCompilerInfo target source)
     set_target_properties(${target} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
     set(compilerInfoDir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/${target}")

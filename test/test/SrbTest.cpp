@@ -349,26 +349,11 @@ void checkClientFailure() {
     cfg.cliCpus.fill(-1);
     SRB ring;
     Client client(AssetParams{Market::Spot, StreamType::TradeStream, {"btcusdt"}, {}}, false, ring, cfg);
-    client.rethrowIfFailed();
-    client.run();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    bool observed = false;
-    while (!observed && std::chrono::steady_clock::now() < deadline) {
-        try {
-            client.rethrowIfFailed();
-        } catch (const std::invalid_argument &) {
-            observed = true;
-        }
-        std::this_thread::yield();
-    }
-    assert(observed);
-    bool closeFailed = false;
-    try {
-        client.close();
-    } catch (const std::invalid_argument &) {
-        closeFailed = true;
-    }
-    assert(closeFailed && !client.isOpen() && ring.empty());
+    Dpdk device;
+    assert(client.status() == ClientStatus::Ok);
+    client.run(device);
+    assert(client.status() == ClientStatus::Configuration);
+    assert(client.close() == ClientStatus::Configuration && !client.isOpen() && ring.empty());
 }
 
 int main() {

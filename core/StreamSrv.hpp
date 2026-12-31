@@ -10,17 +10,12 @@
 
 class StreamSrv {
     public:
-        StreamSrv(
-            DataSinkCfg cfg,
-            QPool &qPool,
-            std::atomic<bool> &stopFlag,
-            SrbPool &srbPool,
-            FailureState &failure
-        );
+        StreamSrv(DataSinkCfg cfg, QPool &qPool, std::atomic<bool> &stopFlag, SrbPool &srbPool, FailureState &failure);
         void run();
 
     private:
-        template <class Queue> void streamLoop(const AssetParams &ap, Queue &q);
+        friend class RotationTest;
+        template <class Queue> void streamLoop(const AssetParams &ap, Queue &q, Dpdk &network);
         DataSinkCfg cfg;
         QPool &qPool;
         std::atomic<bool> &stopFlag;

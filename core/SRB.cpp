@@ -8,9 +8,9 @@ void SRB::copyIn(const std::size_t pos, const char *src, const std::size_t ln) c
         return;
     const auto offset = pos & mask;
     const auto first = std::min(ln, capacity - offset);
-    std::memcpy(data.get() + offset, src, first);
+    std::memcpy(storage.get().data.data() + offset, src, first);
     if (first < ln)
-        std::memcpy(data.get(), src + first, ln - first);
+        std::memcpy(storage.get().data.data(), src + first, ln - first);
 }
 
 void SRB::copyOut(const std::size_t pos, char *destination, const std::size_t ln) const noexcept {
@@ -20,10 +20,10 @@ void SRB::copyOut(const std::size_t pos, char *destination, const std::size_t ln
     const auto offset = pos & mask;
     const auto first = std::min(ln, capacity - offset);
 
-    std::memcpy(destination, data.get() + offset, first);
+    std::memcpy(destination, storage.get().data.data() + offset, first);
 
     if (first < ln)
-        std::memcpy(destination + first, data.get(), ln - first);
+        std::memcpy(destination + first, storage.get().data.data(), ln - first);
 }
 
 void SRB::putWrapped(const std::size_t pos, const std::string_view msg, const std::uint64_t ts) noexcept {
@@ -41,11 +41,11 @@ void SRB::copyPayload(const std::size_t pos, std::string &msg, const std::uint32
 }
 
 bool SRB::getNowait(std::string &msg, std::uint64_t &ts) {
-    const auto pos = read.load(std::memory_order_relaxed);
+    const auto pos = storage.get().read.load(std::memory_order_relaxed);
 
-    if (pos == cachedWrite) {
-        cachedWrite = write.load(std::memory_order_acquire);
-        if (pos == cachedWrite)
+    if (pos == storage.get().cachedWrite) {
+        storage.get().cachedWrite = storage.get().write.load(std::memory_order_acquire);
+        if (pos == storage.get().cachedWrite)
             return false;
     }
 
@@ -53,12 +53,12 @@ bool SRB::getNowait(std::string &msg, std::uint64_t &ts) {
     const auto remaining = capacity - offset;
     std::uint32_t ln;
     if (remaining >= metaSize) [[likely]] {
-        const auto *record = data.get() + offset;
+        const auto *record = storage.get().data.data() + offset;
         std::memcpy(&ts, record, sizeof(ts));
         std::memcpy(&ln, record + sizeof(ts), sizeof(ln));
         if (ln <= remaining - metaSize) [[likely]] {
             if (ln - 160u <= 16u) [[likely]] {
-                if (remaining > 2176 && cachedWrite - pos > 2176) {
+                if (remaining > 2176 && storage.get().cachedWrite - pos > 2176) {
                     __builtin_prefetch(record + 2048, 0, 3);
                     __builtin_prefetch(record + 2112, 0, 3);
                     __builtin_prefetch(record + 2176, 0, 3);
@@ -80,14 +80,14 @@ bool SRB::getNowait(std::string &msg, std::uint64_t &ts) {
         copyPayload(pos, msg, ln);
     }
 
-    read.store(pos + metaSize + ln, std::memory_order_release);
+    storage.get().read.store(pos + metaSize + ln, std::memory_order_release);
 
     return true;
 }
 
 bool SRB::peekTimestamp(std::uint64_t &ts) const noexcept {
-    const auto pos = read.load(std::memory_order_relaxed);
-    if (pos == write.load(std::memory_order_acquire))
+    const auto pos = storage.get().read.load(std::memory_order_relaxed);
+    if (pos == storage.get().write.load(std::memory_order_acquire))
         return false;
     copyOut(pos, reinterpret_cast<char *>(&ts), sizeof(ts));
     return true;

@@ -4,9 +4,10 @@
 #include <format>
 #include <iostream>
 #include <thread>
-#include <utility>
 #include <vector>
 
+
+using namespace std::chrono_literals;
 
 StreamSrv::StreamSrv(
     DataSinkCfg cfg,
@@ -23,124 +24,129 @@ StreamSrv::StreamSrv(
 }
 
 void StreamSrv::run() {
-    std::vector<std::thread> tasks;
-
-    try {
-        pinThread(cfg.sCfg.downstreamCpu);
-
+    Dpdk network;
+    if (!network.start(cfg.sCfg)) {
+        failure.fail("DPDK ENA initialization failed, hardware RX timestamps required");
+        stopFlag.store(true, std::memory_order_release);
+    } else {
+        std::atomic<unsigned> active{};
+        std::vector<std::jthread> tasks;
         for (auto &[key, queue] : qPool.qLookup) {
             AssetParams ap{key.first, key.second, cfg.instruments.getPairs(key.first), {}};
-            tasks.emplace_back([this, ap, &queue] {
+            ++active;
+            tasks.emplace_back([&, ap] {
                 std::visit(
                     [&](auto &q) {
-                        streamLoop(ap, q);
+                        streamLoop(ap, q, network);
                     },
                     queue
                 );
+                active.fetch_sub(1, std::memory_order_release);
             });
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
-    } catch (...) {
-        failure.capture();
-        stopFlag.store(true, std::memory_order_release);
+        bool healthy = true;
+        while (active.load(std::memory_order_acquire)) {
+            if (!healthy) {
+                network.sync();
+            } else if (!network.poll()) {
+                healthy = false;
+                failure.fail("ENA reset, RX timestamp failure or packet exhaustion, possible gap");
+                stopFlag.store(true, std::memory_order_release);
+            }
+        }
     }
-
-    for (auto &t : tasks)
-        if (t.joinable())
-            t.join();
-
     for (auto &[key, srb] : srbPool.srbPool)
         srb.close();
 }
 
-template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &q) {
+template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &q, Dpdk &network) {
+    using Clock = std::chrono::steady_clock;
+    pinThread(cfg.sCfg.downstreamCpu);
     std::unique_ptr<Client> oldC;
     std::unique_ptr<Client> newC;
     std::unique_lock overlap(overlapLock, std::defer_lock);
-
-    auto closeClient = [](Client *cli) {
-        if (cli) {
-            try {
-                cli->close();
-            } catch (...) {
-            }
-        }
+    auto create = [&](bool cid) {
+        auto client = std::make_unique<Client>(ap, cid, srbPool.getSrb(ap.market, ap.streamType, cid), cfg.sCfg);
+        client->run(network);
+        return client;
     };
-
-    const auto apStr = std::format("{:<15} {:<23}", toString(ap.market), toString(ap.streamType));
-
-    try {
-        bool cid = false;
-        pinThread(cfg.sCfg.downstreamCpu);
-
-        std::chrono::steady_clock::time_point deadline{};
-
-        while (!stopFlag.load(std::memory_order_acquire)) {
-            try {
-                if (!oldC) {
-                    oldC = std::make_unique<Client>(ap, cid, srbPool.getSrb(ap.market, ap.streamType, cid), cfg.sCfg);
-                    oldC->run();
-                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-                }
-
-                oldC->rethrowIfFailed();
-                if (newC)
-                    newC->rethrowIfFailed();
-
-                if (newC && q.didWsSwitch.exchange(false, std::memory_order_acq_rel)) {
-                    oldC->close();
-                    oldC = std::move(newC);
-                    cid = oldC->cid;
-                    overlap.unlock();
-                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
-                    std::cout << std::format("{} Switched | {} | cid={:d}\n", getUtcIsoTs(), apStr, cid);
-                }
-
-                if (!newC && oldC->isOpen() && std::chrono::steady_clock::now() >= deadline && overlap.try_lock()) {
-                    std::cout << std::format("{} Changing | {} | cid={:d}\n", getUtcIsoTs(), apStr, !oldC->cid);
-                    newC = std::make_unique<Client>(
-                        ap,
-                        !oldC->cid,
-                        srbPool.getSrb(ap.market, ap.streamType, !oldC->cid),
-                        cfg.sCfg
-                    );
-                    q.setSwitchingWsMode();
-                    newC->run();
-                }
-
-                std::this_thread::sleep_for(std::chrono::milliseconds(newC ? 10 : 10'000));
-
-            } catch (const BufferOverrun &) {
-                throw;
-            } catch (const WsTimestampError &) {
-                throw;
-            } catch (const std::invalid_argument &) {
-                throw;
-            } catch (const std::exception &) {
-                if (overlap.owns_lock())
-                    throw std::runtime_error("Connection failed during overlap; stopped without an unverified cutover");
-                closeClient(oldC.get());
-                oldC.reset();
-
-                sleepWithFlagCheck(stopFlag, std::chrono::seconds(1));
-            }
-        }
-
-    } catch (...) {
-        failure.capture();
+    auto fatal = [&](ClientStatus status) {
+        return status != ClientStatus::Ok && status != ClientStatus::Disconnected && status != ClientStatus::Timeout &&
+            status != ClientStatus::Tls;
+    };
+    auto stop = [&](ClientStatus status) {
+        failure.fail(
+            std::format(
+                "Client failure {} {} status={}, possible gap",
+                toString(ap.market),
+                toString(ap.streamType),
+                static_cast<int>(status)
+            )
+        );
         stopFlag.store(true, std::memory_order_release);
-    }
-
-    for (auto *cli : {oldC.get(), newC.get()}) {
-        closeClient(cli);
-        try {
-            if (cli)
-                cli->rethrowIfFailed();
-        } catch (...) {
-            failure.capture();
-            stopFlag.store(true, std::memory_order_release);
+    };
+    bool cid = false;
+    Clock::time_point deadline{};
+    while (!stopFlag.load(std::memory_order_acquire)) {
+        if (!oldC) {
+            oldC = create(cid);
+            deadline = Clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
         }
+        const auto oldStatus = oldC->status();
+        const auto newStatus = newC ? newC->status() : ClientStatus::Ok;
+        if (fatal(oldStatus) || fatal(newStatus)) {
+            stop(fatal(oldStatus) ? oldStatus : newStatus);
+            break;
+        }
+        if (newC && q.didWsSwitch.exchange(false, std::memory_order_acq_rel)) {
+            if (const auto error = oldC->close(); fatal(error)) {
+                stop(error);
+                break;
+            }
+            oldC = std::move(newC);
+            cid = oldC->cid;
+            overlap.unlock();
+            deadline = Clock::now() + std::chrono::seconds(cfg.time.wsLifetimeSeconds);
+            std::cout << std::format(
+                "{} Switched | {} {} cid={}\n",
+                getUtcIsoTs(),
+                toString(ap.market),
+                toString(ap.streamType),
+                cid
+            );
+            continue;
+        }
+        if (oldStatus != ClientStatus::Ok || newStatus != ClientStatus::Ok) {
+            if (oldStatus != ClientStatus::Ok)
+                oldC.reset();
+            if (newStatus != ClientStatus::Ok)
+                newC.reset();
+            std::cout << std::format(
+                "{} Reconnecting | {} {} cid={} | possible gap\n",
+                getUtcIsoTs(),
+                toString(ap.market),
+                toString(ap.streamType),
+                oldC ? !cid : cid
+            );
+            if (!sleepWithFlagCheck(stopFlag, 1s))
+                break;
+            if (overlap.owns_lock() && !newC)
+                newC = create(!cid);
+            continue;
+        }
+        if (!newC && oldC->isOpen() && Clock::now() >= deadline && overlap.try_lock()) {
+            q.setSwitchingWsMode();
+            newC = create(!cid);
+        }
+        std::this_thread::sleep_for(10ms);
     }
-    srbPool.getSrb(ap.market, ap.streamType, false).close();
-    srbPool.getSrb(ap.market, ap.streamType, true).close();
+    for (auto *client : {oldC.get(), newC.get()})
+        if (client)
+            if (const auto error = client->close(); fatal(error))
+                stop(error);
+    for (bool side : {false, true})
+        srbPool.getSrb(ap.market, ap.streamType, side).close();
 }
+
+template void StreamSrv::streamLoop(const AssetParams &, TradeQueue &, Dpdk &);
+template void StreamSrv::streamLoop(const AssetParams &, DepthQueue &, Dpdk &);

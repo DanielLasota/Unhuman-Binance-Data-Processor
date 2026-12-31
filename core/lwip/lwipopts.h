@@ -1,0 +1,37 @@
+#pragma once
+
+#define NO_SYS 1
+#define SYS_LIGHTWEIGHT_PROT 0
+#define LWIP_NETCONN 0
+#define LWIP_SOCKET 0
+#define LWIP_UDP 0
+#define LWIP_RAW 0
+#define LWIP_DHCP 0
+#define LWIP_DNS 0
+#define LWIP_ICMP 0
+#define IP_FORWARD 0
+#define IP_FRAG 0
+#define IP_REASSEMBLY 0
+#define LWIP_SINGLE_NETIF 1
+#define LWIP_NETIF_HOSTNAME 0
+#define LWIP_TCP_KEEPALIVE 1
+#define LWIP_TCP_SACK_OUT 1
+#define LWIP_WND_SCALE 1
+#define TCP_RCV_SCALE 5
+#define TCP_WND (1024U * 1024U)
+#define TCP_MSS 1460
+#define TCP_SND_BUF (32 * TCP_MSS)
+#define TCP_QUEUE_OOSEQ 1
+#define TCP_OOSEQ_MAX_PBUFS 1024
+#define TCP_OOSEQ_MAX_BYTES (TCP_WND / 2)
+#define TCP_WND_UPDATE_THRESHOLD (16 * TCP_MSS)
+#define MEM_ALIGNMENT 8
+#define MEM_SIZE (512 * 1024)
+#define MEMP_NUM_TCP_SEG 2048
+#define PBUF_POOL_SIZE 4096
+#define PBUF_POOL_BUFSIZE 1536
+#define LWIP_STATS 1
+#define LWIP_STATS_LARGE 1
+#define LWIP_HOOK_TCP_ISN(localIp, localPort, remoteIp, remotePort) LWIP_RAND()
+#define MIB2_STATS 1
+#define MEMP_NUM_TCP_PCB 24

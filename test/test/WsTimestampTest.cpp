@@ -1,214 +1,196 @@
-#include "core/SRB.hpp"
-#include "core/Ws.hpp"
-#include "enums/sCfg.hpp"
-#include "utils/Runtime.hpp"
-#include <openssl/ssl.h>
-#include <array>
-#include <cstdlib>
-#include <iostream>
-#include <memory>
-#include <thread>
+#include "test/test/IngressFixture.hpp"
 
 
-namespace {
-void require(bool condition, const char *message) {
-    if (!condition) {
-        std::cout << message << std::endl;
-        std::abort();
-    }
-}
-
-void writeTls(SSL *server, std::string_view bytes) {
-    std::size_t written = 0;
-    require(
-        SSL_write_ex(server, bytes.data(), bytes.size(), &written) == 1 && written == bytes.size(),
-        "TLS write failed"
-    );
-}
-
-void upgrade(SSL *server, BIO *listener) {
-    require(BIO_do_accept(listener) > 0, "TCP accept failed");
-    auto *socket = BIO_pop(listener);
-    SSL_set_bio(server, socket, socket);
-    require(SSL_accept(server) == 1, "TLS handshake failed");
-    std::string request;
-    while (!request.contains("\r\n\r\n")) {
-        std::array<char, 1024> bytes;
-        std::size_t count = 0;
-        require(SSL_read_ex(server, bytes.data(), bytes.size(), &count) == 1 && count, "TLS read failed");
-        request.append(bytes.data(), count);
-    }
-    constexpr std::string_view header = "\r\nSec-WebSocket-Key: ";
-    const auto position = request.find(header);
-    require(position != std::string::npos, "Missing WebSocket key");
-    const auto start = position + header.size();
-    const auto key = std::string_view(request).substr(start, request.find("\r\n", start) - start);
-    writeTls(
-        server,
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
-            websocketAccept(key) + "\r\n\r\n"
-    );
-}
-
-void checkRead(Ws &client, std::string_view expected, std::uint64_t beforeSend, std::uint64_t beforePoll) {
-    bool received = false;
-    while (!received) {
-        client.poll([&](std::string_view payload, std::uint64_t timestamp) {
-            require(!received && payload == expected, "Unexpected message");
-            require(timestamp >= beforeSend && timestamp <= epochNs(), "Timestamp outside receive interval");
-#ifdef __linux__
-            require(timestamp < beforePoll, "Expected kernel time before poll");
-#else
-            require(timestamp >= beforePoll, "Expected application time during poll");
-#endif
-            received = true;
-        });
-    }
-}
-}
-
-class WsTimestampTest {
+class WsTimestampTest : public IngressFixture {
     public:
-        static void checkResolve() {
-            sCfg cfg;
-            Ws automatic(
-                "wss://stream.binance.com:443/",
-                "",
-                10,
-                cfg.cliIps[apSrbIdx(Market::Spot, StreamType::TradeStream)]
-            );
-            require(!automatic.resolve, "Empty IP should keep normal resolution");
-            cfg.cliIps = {"192.0.2.1", "192.0.2.2", "2001:db8::3", "192.0.2.4", "192.0.2.5", "2001:db8::6"};
-            const auto check = [&](Market market, StreamType stream, std::string host, std::string expectedIp) {
-                const auto authority = market == Market::Spot ? host + ":443" : host;
-                Ws ws("wss://" + authority + "/", "", 10, cfg.cliIps[apSrbIdx(market, stream)]);
-                require(ws.resolve && ws.resolve->data == host + ":443:" + expectedIp, "Wrong stream IP");
-                require(ws.request.contains("\r\nHost: " + authority + "\r\n"), "Wrong WebSocket Host header");
+        static void parser() {
+            const std::string header = "HTTP/1.1 101 OK\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n"
+                                       "Sec-WebSocket-Accept: abc\r\n";
+            assert(Ws::validateUpgrade(header + "\r\n", "abc"));
+            assert(!Ws::validateUpgrade(header + "\r\n", "xyz"));
+            assert(!Ws::validateUpgrade(header + "Upgrade: websocket\r\n\r\n", "abc"));
+            assert(!Ws::validateUpgrade(header + "Sec-WebSocket-Extensions: x\r\n\r\n", "abc"));
+            using namespace std::string_view_literals;
+            const Ws::MessageHandler unexpected = [](auto, auto) {
+                std::abort();
+                return false;
             };
-            check(Market::Spot, StreamType::TradeStream, "stream.binance.com", "192.0.2.1");
-            check(Market::Spot, StreamType::DifferenceDepthStream, "stream.binance.com", "192.0.2.4");
-            check(Market::UsdMFutures, StreamType::TradeStream, "fstream.binance.com", "192.0.2.2");
-            check(Market::UsdMFutures, StreamType::DifferenceDepthStream, "fstream.binance.com", "192.0.2.5");
-            check(Market::CoinMFutures, StreamType::TradeStream, "dstream.binance.com", "2001:db8::3");
-            check(Market::CoinMFutures, StreamType::DifferenceDepthStream, "dstream.binance.com", "2001:db8::6");
-        }
-
-#ifdef __linux__
-        static void checkNicTimestamp() {
-            scm_timestamping64 timestamps{};
-            timestamps.ts[0] = {1800000001, 123};
-            require(!wsTimestampNs(&timestamps, false), "Accepted software time without NIC time");
-            timestamps.ts[2] = {1800000000, 999999999};
-            require(wsTimestampNs(&timestamps, false) == 1800000000999999999ULL, "Wrong NIC time");
-            timestamps.ts[2].tv_nsec = 1000000000;
-            require(!wsTimestampNs(&timestamps, false), "Accepted invalid NIC time");
-        }
-
-        static void checkTls(Ws &client) {
-            curl_tlssessioninfo *session = nullptr;
-            require(
-                curl_easy_getinfo(client.handle, CURLINFO_TLS_SSL_PTR, &session) == CURLE_OK && session &&
-                    session->backend == CURLSSLBACKEND_OPENSSL && session->internals,
-                "Missing OpenSSL session"
-            );
-            require(SSL_get_read_ahead(static_cast<SSL *>(session->internals)) == 0, "TLS read-ahead enabled");
-        }
-
-        static void checkMissingTimestamp(Ws &client, SSL *server) {
-            curl_socket_t socket = CURL_SOCKET_BAD;
-            require(
-                curl_easy_getinfo(client.handle, CURLINFO_ACTIVESOCKET, &socket) == CURLE_OK &&
-                    socket != CURL_SOCKET_BAD,
-                "Missing client socket"
-            );
-            int flags = 0;
-            socklen_t length = sizeof(flags);
-            require(
-                getsockopt(socket, SOL_SOCKET, SO_TIMESTAMPING_NEW, &flags, &length) == 0 &&
-                    flags == (SOF_TIMESTAMPING_RX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE),
-                "Wrong loopback timestamp flags"
-            );
-            client.receiveTimestamp.loopback = false;
-            require(
-                enableWsTimestamp(&client.receiveTimestamp, socket, CURLSOCKTYPE_IPCXN) == CURL_SOCKOPT_OK &&
-                    getsockopt(socket, SOL_SOCKET, SO_TIMESTAMPING_NEW, &flags, &length) == 0 &&
-                    flags == (SOF_TIMESTAMPING_RX_HARDWARE | SOF_TIMESTAMPING_RAW_HARDWARE),
-                "Wrong NIC timestamp flags"
-            );
-            writeTls(server, "\x81\x03xyz");
-            try {
-                for (;;) {
-                    client.poll([](std::string_view, std::uint64_t) {
-                        require(false, "Published a message without a NIC timestamp");
-                    });
-                }
-            } catch (const WsTimestampError &) {
+            for (const auto bytes :
+                 {"\x81\x80"sv,
+                  "\xc1\x00"sv,
+                  "\x09\x00"sv,
+                  "\x88\x01z"sv,
+                  "\x80\x00"sv,
+                  "\x83\x00"sv,
+                  "\x8b\x00"sv,
+                  "\x81\x7e\x00\x01x"sv,
+                  "\x81\x7f\x80\0\0\0\0\0\0\0"sv,
+                  "\x89\x7e"sv,
+                  "\x01\x00\x82\x00"sv,
+                  "\x88\x02\x03\xed"sv}) {
+                Ws ws;
+                assert(!ws.parseFrames(bytes, unexpected, 1) && ws.status() == ClientStatus::Protocol);
             }
+            Ws close;
+            assert(close.parseFrames("\x88\x03\x03\xe8\xff"sv, unexpected, 1));
+            for (std::size_t length : {0, 1, 125, 126, 65535, 65536, 1048564}) {
+                Ws ws;
+                const std::string payload(length, '\xff');
+                auto bytes = frame(payload);
+                unsigned messages{};
+                for (std::size_t i = 0; i < bytes.size(); i += 1031)
+                    assert(ws.parseFrames(
+                        std::string_view(bytes).substr(i, 1031),
+                        [&](auto text, auto ns) {
+                            ++messages;
+                            return text == payload && ns == i + 1;
+                        },
+                        i + 1
+                    ));
+                assert(messages == 1 && ws.input.empty());
+            }
+            Ws blocked;
+            const auto blockedFrame = "\x01\x02he\x80\x03llo\x81\x02ok"sv;
+            assert(blocked.parseFrames(
+                blockedFrame,
+                [](auto, auto) {
+                    return false;
+                },
+                123
+            ));
+            assert(blocked.pendingBytes() == 5 + SRB::metaSize && blocked.deferred);
+            unsigned resumed{};
+            assert(blocked.parseFrames(
+                {},
+                [&](auto text, auto ns) {
+                    return ns == 123 && text == (resumed++ ? "ok" : "hello");
+                },
+                blocked.deferredNs
+            ));
+            assert(resumed == 2 && !blocked.pendingBytes() && !blocked.deferred && blocked.fragments.empty());
+            Ws overflow;
+            assert(!overflow.parseFrames(frame(std::string(SRB::capacity, 'x')), unexpected, 1));
+            assert(overflow.status() == ClientStatus::RingFull);
         }
-#endif
+
+        void backpressure(bool recover) {
+            const std::string padding(950000, 'b');
+            check(ring.putNowait(padding, 11), "SRB padding");
+            start(Market::UsdMFutures, StreamType::DifferenceDepthStream, true);
+            const std::string message(8096, 'm');
+            const auto bytes = frame(message);
+            unsigned sent{};
+            until([&] {
+                if (sawZero)
+                    return true;
+                std::size_t count{};
+                if (complete(SSL_write_ex(tls.get(), bytes.data(), bytes.size(), &count))) {
+                    check(count == bytes.size(), "short write");
+                    ++sent;
+                }
+                return false;
+            });
+            check(sent > 100, "window too small");
+            if (recover) {
+                expect(padding, 11);
+                send(bytes);
+                ++sent;
+                for (unsigned i = 0; i < sent; ++i)
+                    expect(message, 0);
+                until([&] {
+                    return reopened;
+                });
+                check(ring.empty(), "duplicate after zero window");
+                disconnect();
+            } else {
+                const auto untilTime = Clock::now() + 6s;
+                while (client->status() == ClientStatus::Ok && Clock::now() < untilTime)
+                    pump();
+                check(client->status() == ClientStatus::RingFull, "expected explicit SRB pressure failure");
+                disconnect(ClientStatus::RingFull);
+                expect(padding, 11);
+                check(ring.empty(), "overwrote pending data");
+            }
+            std::cout << "Observed Zero Window after " << sent << " records, recovery=" << recover << std::endl;
+        }
+
+        void largeMessage() {
+            const std::string padding(600000, 'a');
+            check(ring.putNowait(padding, 42), "padding");
+            start(Market::UsdMFutures, StreamType::TradeStream, false);
+            const std::string message(750000, 'b');
+            send(frame(message));
+            send(frame("after"));
+            const auto end = Clock::now() + 100ms;
+            while (Clock::now() < end)
+                pump();
+            check(client->status() == ClientStatus::Ok, "premature pressure failure");
+            expect(padding, 42);
+            expect(message, 0);
+            expect("after", 0);
+            disconnect();
+            check(ring.empty(), "extra buffered record");
+        }
+
+        void run() {
+            using namespace std::string_view_literals;
+            start(Market::Spot, StreamType::TradeStream, false);
+            send("\x01\x02he\x89\x02pi"sv);
+            std::string pong;
+            until([&] {
+                pong += readTls();
+                return pong.size() == 8;
+            });
+            check(
+                static_cast<unsigned char>(pong[0]) == 0x8a && static_cast<unsigned char>(pong[1]) == 0x82 &&
+                    (pong[6] ^ pong[2]) == 'p' && (pong[7] ^ pong[3]) == 'i',
+                "masked pong"
+            );
+            check(ring.empty(), "unexpected fragment");
+            send("\x80\x03llo\x81\x02ok"sv);
+            const auto completion = lastStamp;
+            send(frame("third"));
+            const auto third = lastStamp;
+            check(completion < third, "distinct packets");
+            expect("hello", completion);
+            expect("ok", completion);
+            expect("third", third);
+            const std::string large(23000, 'd');
+            reorder = true;
+            send(frame(large));
+            expect(large, 0);
+            check(!reorder && !held, "out-of-order test did not run");
+            drop = true;
+            send(frame(large));
+            expect(large, 0);
+            check(!drop && retransmitted, "no retransmission");
+            check(client->channel.get().rxQueues[3] > 0, "RSS collision routing");
+            send(frame("pending"));
+            until([&] {
+                return !ring.empty();
+            });
+            disconnect();
+            expect("pending", 0);
+            check(ring.empty(), "lost/duplicate delivery");
+            auto *bad = rte_pktmbuf_alloc(device.pool);
+            check(bad, "mbuf");
+            device.receive(bad, 0);
+            check(device.badStamp == 1, "missing hardware timestamp accepted");
+            rte_pktmbuf_free(bad);
+            std::cout << "Synthetic timestamps, TCP loss, reordering, fragmentation and masked Pong passed\n";
+        }
 };
 
-int main() {
-    initializeNetwork();
-    WsTimestampTest::checkResolve();
-    std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
-    require(
-        context && SSL_CTX_use_certificate_file(context.get(), wsCert, SSL_FILETYPE_PEM) == 1,
-        "Invalid certificate"
-    );
-    require(SSL_CTX_use_PrivateKey_file(context.get(), wsKey, SSL_FILETYPE_PEM) == 1, "Invalid private key");
-    std::unique_ptr<SSL, decltype(&SSL_free)> server(SSL_new(context.get()), SSL_free);
-    std::unique_ptr<BIO, decltype(&BIO_free_all)> listener(BIO_new_accept("127.0.0.1:0"), BIO_free_all);
-    require(
-        server && listener && BIO_do_accept(listener.get()) > 0 && BIO_get_accept_port(listener.get()),
-        "Cannot listen on loopback"
-    );
-    Ws client(std::string("wss://127.0.0.1:") + BIO_get_accept_port(listener.get()), wsCert, 10);
-    std::string peerIp;
-    client.onOpen = [&](std::string_view ip) { peerIp = ip; };
-    std::jthread handshake(upgrade, server.get(), listener.get());
-    while (!client.isOpen())
-        client.poll([](std::string_view, std::uint64_t) {
-            require(false, "Unexpected message during upgrade");
-        });
-    handshake.join();
-    require(peerIp == "127.0.0.1", "Incorrect WebSocket peer IP");
-
-#ifdef __linux__
-    WsTimestampTest::checkNicTimestamp();
-    WsTimestampTest::checkTls(client);
-#endif
-    auto delayedRead = [&](std::string_view frames, std::string_view expected) {
-        const auto beforeSend = epochNs();
-        writeTls(server.get(), frames);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        checkRead(client, expected, beforeSend, epochNs());
-    };
-    delayedRead("\x81\x03one\x01\x02tw", "one");
-    delayedRead("\x80\x01o", "two");
-
-    constexpr std::array<std::string_view, 3> records{"\x81\x03red", "\x81\x05green", "\x81\x04pink"};
-    std::array<std::uint64_t, records.size()> sent;
-    for (std::size_t i = 0; i < records.size(); ++i) {
-        sent[i] = epochNs();
-        writeTls(server.get(), records[i]);
-        std::this_thread::sleep_for(std::chrono::milliseconds(60));
-    }
-    const auto beforePoll = epochNs();
-    std::size_t count = 0;
-    while (count < records.size()) {
-        client.poll([&](std::string_view payload, std::uint64_t timestamp) {
-            require(count < records.size() && payload == records[count].substr(2), "Wrong TLS record order");
-            require(timestamp >= sent[count] && timestamp <= epochNs(), "Stale timestamp in backlog");
-#ifdef __linux__
-            require(timestamp < beforePoll, "Missing kernel timestamp in backlog");
-#else
-            require(timestamp >= beforePoll, "Missing application timestamp in backlog");
-#endif
-            ++count;
-        });
-    }
-#ifdef __linux__
-    WsTimestampTest::checkMissingTimestamp(client, server.get());
-#endif
+int main(int argc, char **argv) {
+    if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
+        return Client::worker(argv);
+    WsTimestampTest::parser();
+    pinThread(0);
+    WsTimestampTest test;
+    if (argc == 2 && std::string_view(argv[1]) == "large")
+        test.largeMessage();
+    else if (argc == 2)
+        test.backpressure(std::string_view(argv[1]) == "recover");
+    else
+        test.run();
 }

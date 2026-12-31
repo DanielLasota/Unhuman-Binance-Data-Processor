@@ -86,15 +86,18 @@ void runWsParserBenchmark(const char *file) {
     for (std::size_t i = 0; i < messages / uniqueMessages; ++i)
         frames += batch;
 
-    Ws socket("ws://127.0.0.1/", "", 1);
+    Ws socket;
     socket.state = Ws::State::Open;
     constexpr std::uint64_t timestamp = 1;
     const auto replay = [&](const Ws::MessageHandler &handler) {
         std::string_view remaining(frames);
         while (!remaining.empty()) {
             const auto chunk = remaining.substr(0, chunkBytes);
-            socket.input.append(chunk);
-            socket.parseFrames(handler, timestamp);
+            if (!socket.parseFrames(chunk, handler, timestamp))
+                throw std::runtime_error("Rejected valid frame");
+            while (socket.deferred)
+                if (!socket.parseFrames({}, handler, timestamp))
+                    throw std::runtime_error("Rejected buffered frame");
             remaining.remove_prefix(chunk.size());
         }
     };
@@ -104,6 +107,7 @@ void runWsParserBenchmark(const char *file) {
         if (count >= messages || payload != payloads[count % uniqueMessages] || ts != timestamp)
             throw std::runtime_error("Payload or timestamp mismatch at message " + std::to_string(count));
         ++count;
+        return true;
     });
     const auto check = [&] {
         if (count != messages || !socket.input.empty() || socket.fragmentedOpcode != 0)
@@ -112,6 +116,7 @@ void runWsParserBenchmark(const char *file) {
     check();
     const Ws::MessageHandler onMessage = [&](std::string_view, std::uint64_t) {
         ++count;
+        return true;
     };
     for (int i = 0; i < warmups; ++i) {
         count = 0;

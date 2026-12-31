@@ -27,6 +27,7 @@ inline std::uint64_t roundEpochNsToUs(std::uint64_t ns) {
 class FailureState {
     public:
         void capture();
+        void fail(std::string message);
         void rethrow() const;
         bool failed() const noexcept {
             return hasError.load(std::memory_order_acquire);

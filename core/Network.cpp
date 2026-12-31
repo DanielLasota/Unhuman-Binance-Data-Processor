@@ -5,14 +5,8 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <bcrypt.h>
-#else
 #include <openssl/evp.h>
-#include <openssl/rand.h>
-#endif
+
 
 void initializeNetwork() {
     static std::once_flag flag;
@@ -20,17 +14,6 @@ void initializeNetwork() {
         if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
             throw std::runtime_error("Cannot initialize curl");
     });
-}
-
-void secureRandom(void *data, std::size_t size) {
-#ifdef _WIN32
-    if (BCryptGenRandom(nullptr, static_cast<PUCHAR>(data), static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) <
-        0)
-        throw std::runtime_error("Random generation failed");
-#else
-    if (RAND_bytes(static_cast<unsigned char *>(data), static_cast<int>(size)) != 1)
-        throw std::runtime_error("Random generation failed");
-#endif
 }
 
 std::string base64(std::string_view data) {
@@ -52,27 +35,10 @@ std::string websocketAccept(std::string_view key) {
     std::string input(key);
     input += "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     std::array<unsigned char, 20> digest{};
-#ifdef _WIN32
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA1_ALGORITHM, nullptr, 0) < 0)
-        throw std::runtime_error("Cannot initialize SHA1");
-    auto result = BCryptHash(
-        algorithm,
-        nullptr,
-        0,
-        reinterpret_cast<PUCHAR>(input.data()),
-        static_cast<ULONG>(input.size()),
-        digest.data(),
-        static_cast<ULONG>(digest.size())
-    );
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    if (result < 0)
-        throw std::runtime_error("SHA1 failed");
-#else
     unsigned int length = 0;
-    if (EVP_Digest(input.data(), input.size(), digest.data(), &length, EVP_sha1(), nullptr) != 1)
-        throw std::runtime_error("SHA1 failed");
-#endif
+    if (EVP_Digest(input.data(), input.size(), digest.data(), &length, EVP_sha1(), nullptr) != 1 ||
+        length != digest.size())
+        return {};
     return base64({reinterpret_cast<const char *>(digest.data()), digest.size()});
 }
 

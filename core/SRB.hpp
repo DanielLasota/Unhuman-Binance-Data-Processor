@@ -1,6 +1,8 @@
 #pragma once
 
+#include "core/SharedMemory.hpp"
 #include "enums/Market.hpp"
+#include <array>
 #include "enums/StreamType.hpp"
 #include <atomic>
 #include <cstdint>
@@ -23,25 +25,38 @@ class SRB {
         static constexpr std::size_t capacity = 1 << 20;
         static constexpr std::size_t metaSize = sizeof(std::uint64_t) + sizeof(std::uint32_t);
 
+        explicit SRB(int descriptor = -1):
+            storage(descriptor) {
+        }
+
+        int descriptor() const noexcept {
+            return storage.descriptor();
+        }
+
+        std::size_t usedByProducer() const noexcept {
+            auto &s = storage.get();
+            return s.write.load(std::memory_order_relaxed) - s.read.load(std::memory_order_acquire);
+        }
+
         [[gnu::always_inline]] bool putNowait(const std::string_view msg, const std::uint64_t ts) noexcept {
-            const auto pos = write.load(std::memory_order_relaxed);
+            const auto pos = storage.get().write.load(std::memory_order_relaxed);
 
             if (msg.size() > capacity - metaSize)
                 return false;
             const auto total = metaSize + msg.size();
-            const auto freeBytes = capacity - (pos - cachedRead);
+            const auto freeBytes = capacity - (pos - storage.get().cachedRead);
             if (total > freeBytes) [[unlikely]] {
-                const auto readPos = read.load(std::memory_order_acquire);
+                const auto readPos = storage.get().read.load(std::memory_order_acquire);
                 if (total > capacity - (pos - readPos))
                     return false;
-                cachedRead = readPos;
+                storage.get().cachedRead = readPos;
             }
 
             const auto offset = pos & mask;
             const auto remaining = capacity - offset;
             if (total <= remaining) [[likely]] {
                 const auto ln = static_cast<std::uint32_t>(msg.size());
-                auto *destination = data.get() + offset;
+                auto *destination = storage.get().data.data() + offset;
                 std::memcpy(destination, &ts, sizeof(ts));
                 std::memcpy(destination + sizeof(ts), &ln, sizeof(ln));
                 if (msg.size() - 160 <= 16) {
@@ -63,7 +78,7 @@ class SRB {
                 putWrapped(pos, msg, ts);
             }
 
-            write.store(pos + total, std::memory_order_release);
+            storage.get().write.store(pos + total, std::memory_order_release);
 
             return true;
         }
@@ -73,7 +88,8 @@ class SRB {
         bool peekTimestamp(std::uint64_t &ts) const noexcept;
 
         bool empty() const noexcept {
-            return read.load(std::memory_order_acquire) == write.load(std::memory_order_acquire);
+            return storage.get().read.load(std::memory_order_acquire) ==
+                storage.get().write.load(std::memory_order_acquire);
         }
 
         void close() noexcept {
@@ -113,12 +129,14 @@ class SRB {
         void copyOut(std::size_t pos, char *destination, std::size_t ln) const noexcept;
 
         static constexpr std::size_t mask = capacity - 1;
-        std::unique_ptr<char[]> data = std::make_unique<char[]>(capacity);
+        struct Storage {
+                alignas(64) std::atomic<std::size_t> write{0};
+                std::size_t cachedRead = 0;
+                alignas(64) std::atomic<std::size_t> read{0};
+                alignas(64) std::size_t cachedWrite = 0;
+                alignas(64) std::array<char, capacity> data{};
+        };
 
-        alignas(64) std::atomic<std::size_t> write{0};
-        std::size_t cachedRead = 0;
-        alignas(64) std::atomic<std::size_t> read{0};
-        alignas(64) std::size_t cachedWrite = 0;
-
+        SharedMemory<Storage> storage;
         static_assert(std::atomic<std::size_t>::is_always_lock_free);
 };

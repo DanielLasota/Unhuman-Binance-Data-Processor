@@ -21,8 +21,8 @@ foreach(kind IN ITEMS Concurrent Simple)
 endforeach()
 addCompilerInfo(SrbConcurrentBenchmark test/benchmark/SrbConcurrentBenchmark.cpp)
 
-add_executable(WsParserBenchmark test/benchmark/WsParserBenchmark.cpp core/Ws.cpp core/Network.cpp utils/Runtime.cpp)
-target_link_libraries(WsParserBenchmark PRIVATE ubdp_options ${runtimeLibs})
+add_executable(WsParserBenchmark test/benchmark/WsParserBenchmark.cpp core/Network.cpp utils/Runtime.cpp)
+target_link_libraries(WsParserBenchmark PRIVATE ingress)
 target_compile_definitions(WsParserBenchmark PRIVATE benchmarkDir="${PROJECT_SOURCE_DIR}/test/benchmark")
 add_test(NAME wsParserBenchmark COMMAND WsParserBenchmark)
 set_tests_properties(wsParserBenchmark PROPERTIES RUN_SERIAL TRUE)
@@ -38,32 +38,14 @@ add_executable(SrbManualTest test/test/srbManualTest.cpp core/SRB.cpp)
 target_link_libraries(SrbManualTest PRIVATE ubdp_test_options)
 add_test(NAME srbManualTest COMMAND SrbManualTest)
 
-if(EXISTS "${PROJECT_SOURCE_DIR}/test/benchmark/ClientBenchmark.cpp")
-    add_executable(ClientBenchmark
-        test/benchmark/ClientBenchmark.cpp
-        core/Client.cpp
-        core/SRB.cpp
-        core/Ws.cpp
-        core/Network.cpp
-        core/URLFactory.cpp
-        utils/Runtime.cpp
-    )
-    target_link_libraries(ClientBenchmark PRIVATE ubdp_options ${runtimeLibs})
-    addCompilerInfo(ClientBenchmark test/benchmark/ClientBenchmark.cpp)
-    add_test(NAME ClientBenchmark COMMAND ClientBenchmark)
-    set_tests_properties(ClientBenchmark PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
-endif()
-
 add_executable(SrbTest
     test/test/SrbTest.cpp
-    core/Client.cpp
     core/SRB.cpp
-    core/Ws.cpp
     core/Network.cpp
     core/URLFactory.cpp
     utils/Runtime.cpp
 )
-target_link_libraries(SrbTest PRIVATE ubdp_test_options ${runtimeLibs})
+target_link_libraries(SrbTest PRIVATE ubdp_test_options ingress)
 add_test(NAME SrbTest COMMAND SrbTest)
 set_tests_properties(SrbTest PROPERTIES TIMEOUT 60)
 
@@ -95,40 +77,33 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
     add_custom_command(
         OUTPUT "${wsCert}" "${wsKey}"
         COMMAND "${wsOpenSslCli}" req -x509 -newkey rsa:2048 -nodes -days 3650
-            -subj /CN=127.0.0.1 -addext "subjectAltName=IP:127.0.0.1"
+            -subj /CN=stream.binance.com -addext "subjectAltName=DNS:stream.binance.com,DNS:fstream.binance.com"
             -keyout "${wsKey}" -out "${wsCert}"
         VERBATIM
     )
     add_custom_target(WsBenchmarkCertificate DEPENDS "${wsCert}" "${wsKey}")
-    add_executable(WsTimestampTest test/test/WsTimestampTest.cpp core/Ws.cpp core/Network.cpp utils/Runtime.cpp)
-    add_dependencies(WsTimestampTest WsBenchmarkCertificate)
-    target_link_libraries(WsTimestampTest PRIVATE ubdp_test_options ${runtimeLibs} OpenSSL::SSL)
-    if(WIN32)
-        target_link_libraries(WsTimestampTest PRIVATE crypt32)
-    endif()
-    target_compile_definitions(WsTimestampTest PRIVATE wsCert="${wsCert}" wsKey="${wsKey}")
-    add_test(NAME WsTimestampTest COMMAND WsTimestampTest)
-    set_tests_properties(WsTimestampTest PROPERTIES TIMEOUT 30 ENVIRONMENT "no_proxy=127.0.0.1")
-
-    foreach(target IN ITEMS WsConcurrentBenchmark WsCurlEasyRecvBenchmark EndToEndBenchmark)
-        string(SUBSTRING "${target}" 0 1 initial)
-        string(TOLOWER "${initial}" initial)
-        string(SUBSTRING "${target}" 1 -1 suffix)
-        set(testName "${initial}${suffix}")
-        add_executable(${target} test/benchmark/${target}.cpp core/Network.cpp utils/Runtime.cpp)
+    find_library(ringPmd NAMES rte_net_ring HINTS ${dpdk_LIBRARY_DIRS} REQUIRED)
+    function(addIngressTest target source)
+        add_executable(${target} ${source} core/Network.cpp utils/Runtime.cpp core/SRB.cpp core/URLFactory.cpp)
         add_dependencies(${target} WsBenchmarkCertificate)
-        target_link_libraries(${target} PRIVATE ubdp_options ${runtimeLibs} OpenSSL::SSL)
-        if(WIN32)
-            target_link_libraries(${target} PRIVATE crypt32)
-        endif()
-        target_compile_definitions(${target} PRIVATE wsCert="${wsCert}" wsKey="${wsKey}"
-            benchmarkDir="${PROJECT_SOURCE_DIR}/test/benchmark")
-        addCompilerInfo(${target} test/benchmark/${target}.cpp)
-        add_test(NAME ${testName} COMMAND ${target})
-        set_tests_properties(${testName} PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
-    endforeach()
-    target_sources(WsConcurrentBenchmark PRIVATE core/Ws.cpp)
-    target_sources(EndToEndBenchmark PRIVATE core/Ws.cpp core/Client.cpp core/SRB.cpp core/URLFactory.cpp)
+        target_link_libraries(${target} PRIVATE ingress PkgConfig::dpdk "${ringPmd}")
+        target_compile_definitions(${target} PRIVATE wsCert="${wsCert}" wsKey="${wsKey}" benchmarkDir="${PROJECT_SOURCE_DIR}/test/benchmark")
+    endfunction()
+    addIngressTest(RotationTest test/test/RotationTest.cpp)
+    target_sources(RotationTest PRIVATE core/StreamSrv.cpp core/QFeeder.cpp core/TradeQueue.cpp core/DepthQueue.cpp)
+    target_link_libraries(RotationTest PRIVATE ubdp_test_options)
+    add_test(NAME RotationTest COMMAND RotationTest)
+    set_tests_properties(RotationTest PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+    addIngressTest(WsTimestampTest test/test/WsTimestampTest.cpp)
+    target_link_libraries(WsTimestampTest PRIVATE ubdp_test_options)
+    addIngressTest(EndToEndBenchmark test/benchmark/EndToEndBenchmark.cpp)
+    add_test(NAME endToEndBenchmark COMMAND EndToEndBenchmark)
+    set_tests_properties(endToEndBenchmark PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
+    add_test(NAME WsTimestampTest COMMAND WsTimestampTest)
+    add_test(NAME WindowLargeMessageTest COMMAND WsTimestampTest large)
+    add_test(NAME WindowRecoveryTest COMMAND WsTimestampTest recover)
+    add_test(NAME WindowExhaustionTest COMMAND WsTimestampTest exhaust)
+    set_tests_properties(WsTimestampTest WindowLargeMessageTest WindowRecoveryTest WindowExhaustionTest PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
 else()
-    message(STATUS "Skipping loopback TLS benchmarks (requires OpenSSL SSL development files and openssl CLI)")
+    message(FATAL_ERROR "Testing requires the openssl executable")
 endif()
