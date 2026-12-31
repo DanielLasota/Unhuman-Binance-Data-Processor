@@ -23,6 +23,7 @@ class BinanceDataSink {
         std::string error() const;
 
     private:
+        FailureState failure;
         DataSinkCfg cfg;
 
         QPool qPool;
@@ -43,7 +44,6 @@ class BinanceDataSink {
 
         std::atomic<bool> stopFlag{false};
         std::atomic<bool> collectorStopFlag{false};
-        FailureState failure;
         mutable std::mutex lifecycle;
         std::atomic<bool> started{false};
 };

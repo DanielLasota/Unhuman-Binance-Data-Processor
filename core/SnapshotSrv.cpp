@@ -1,14 +1,16 @@
 #include "core/SnapshotSrv.hpp"
 #include "core/Network.hpp"
 #include "core/URLFactory.hpp"
+#include "core/QPool.hpp"
 #include "utils/FileUtils.hpp"
 #include <iostream>
 #include <simdjson.h>
 
 
-SnapshotSrv::SnapshotSrv(const DataSinkCfg &cfg, const std::atomic<bool> &stopFlag):
+SnapshotSrv::SnapshotSrv(const DataSinkCfg &cfg, const std::atomic<bool> &stopFlag, QPool &qPool):
     cfg(cfg),
-    stopFlag(stopFlag) {
+    stopFlag(stopFlag),
+    qPool(qPool) {
 }
 
 std::uint64_t SnapshotSrv::calcNextSnapshotTime() const {
@@ -25,20 +27,19 @@ WorkerResult SnapshotSrv::run() {
         return {};
     auto nextSnapshotTime = calcNextSnapshotTime();
     while (!stopFlag.load(std::memory_order_acquire)) {
-        auto currentTimeS = (epochNs() + 500000000) / 1000000000;
-        if (currentTimeS < nextSnapshotTime) {
-            if (!sleepWithFlagCheck(stopFlag, std::chrono::seconds(1)))
-                break;
-            continue;
-        }
-        if (auto result = fetchAndSaveSnapshots(); !result)
+        const bool scheduled = (epochNs() + 500000000) / 1000000000 >= nextSnapshotTime;
+        if (auto result = fetchAndSaveSnapshots(scheduled); !result)
             return result;
-        nextSnapshotTime = calcNextSnapshotTime();
+        if (scheduled)
+            nextSnapshotTime = calcNextSnapshotTime();
+        if (!sleepWithFlagCheck(stopFlag, std::chrono::seconds(1)))
+            break;
     }
     return {};
 }
 
-std::expected<std::string, std::string> SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) const {
+std::expected<std::string, std::string>
+SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap, std::uint64_t &id) const {
     auto url = URLFactory::getDifferenceDepthSnapshotUrl(ap);
     auto requestTs = roundEpochNsToMs(epochNs());
     auto resp = httpRequest(cfg.sCfg.nonDpdkNic.address, url, "GET", {}, {}, cfg.sCfg.caFile, 10, {}, {}, &stopFlag);
@@ -47,8 +48,7 @@ std::expected<std::string, std::string> SnapshotSrv::requestSnapshotWithTimestam
         return std::unexpected(resp.error());
     simdjson::dom::parser parser;
     auto document = parser.parse(resp->body);
-    std::uint64_t lastUpdateId{};
-    if (document["lastUpdateId"].get_uint64().get(lastUpdateId))
+    if (document["lastUpdateId"].get_uint64().get(id))
         return std::unexpected("Snapshot has no valid lastUpdateId");
     auto end = resp->body.find_last_not_of(" \t\r\n");
     if (end == std::string::npos || resp->body[end] != '}')
@@ -57,28 +57,45 @@ std::expected<std::string, std::string> SnapshotSrv::requestSnapshotWithTimestam
     return std::move(resp->body);
 }
 
-WorkerResult SnapshotSrv::fetchAndSaveSnapshots() {
-    DataSinkCfg writerCfg = cfg;
-    if (writerCfg.saveTarget == SaveTargetEnum::Backblaze) {
-        writerCfg.sCfg.savePath = (std::filesystem::path(cfg.sCfg.savePath) / "spool").string();
-    }
-    DataWriter dataWriter(writerCfg);
+WorkerResult SnapshotSrv::fetchAndSaveSnapshots(bool scheduled) {
+    const auto dir = cfg.saveTarget == SaveTargetEnum::Backblaze
+        ? (std::filesystem::path(cfg.sCfg.savePath) / "spool").string()
+        : cfg.sCfg.savePath;
+    DataWriter writer(cfg);
     for (auto market : cfg.instruments.getMarkets()) {
         if (!std::ranges::contains(cfg.instruments.getStreamTypes(market), StreamType::DifferenceDepthStream))
             continue;
-        for (const auto &p : cfg.instruments.getPairs(market)) {
+        for (const auto &pair : cfg.instruments.getPairs(market)) {
             if (stopFlag.load(std::memory_order_acquire))
                 return {};
-            AssetParams ap{market, StreamType::DepthSnapshot, {p}, {}};
-            auto data = requestSnapshotWithTimestamps(ap);
+            auto &sequence = qPool.continuity.at(market).at(pair);
+            const bool repair = sequence.beginSnapshot();
+            if (!repair && !scheduled)
+                continue;
+            if (!scheduled) {
+                const auto now = std::chrono::steady_clock::now();
+                if (nextRepair > now &&
+                    !sleepWithFlagCheck(stopFlag, std::chrono::ceil<std::chrono::milliseconds>(nextRepair - now)))
+                    return {};
+                nextRepair = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            }
+            AssetParams ap{market, StreamType::DepthSnapshot, {pair}, {}};
+            std::uint64_t id{};
+            auto data = requestSnapshotWithTimestamps(ap, id);
             if (!data) {
+                if (repair)
+                    sequence.finishSnapshot(std::nullopt);
                 if (!stopFlag.load())
-                    std::cout << "Snapshot download failed (" << data.error() << ")\n";
+                    std::cout << "Snapshot download failed for " << pair << " (" << data.error() << ")\n";
                 continue;
             }
-            auto fName = getBaseOfBlobFileName(ap);
-            if (!dataWriter.saveData(*data, writerCfg.sCfg.savePath, fName))
-                return std::unexpected("Failed to save snapshot " + fName);
+            const auto name = getBaseOfBlobFileName(ap);
+            auto &last = lastFileNames[{market, pair}];
+            if (last == name || !writer.saveData(*data, dir, name))
+                return std::unexpected("Failed to publish unique snapshot " + name);
+            last = name;
+            if (repair)
+                sequence.finishSnapshot(id);
         }
     }
     return {};

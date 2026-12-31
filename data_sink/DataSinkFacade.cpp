@@ -11,13 +11,18 @@ std::unique_ptr<BinanceDataSink> launchDataSink(const DataSinkCfg &cfg) {
 }
 
 BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
-    cfg(cfg),
-    qPool(cfg),
-    srbPool(cfg) {
-    if (const auto valid = this->cfg.validate(); !valid) {
-        failure.fail(valid.error());
+    cfg([&] {
+        auto settings = cfg;
+        if (auto valid = settings.validate(); !valid) {
+            failure.fail(std::move(valid.error()));
+            return DataSinkCfg{};
+        }
+        return settings;
+    }()),
+    qPool(this->cfg),
+    srbPool(this->cfg) {
+    if (failure.failed())
         return;
-    }
     if (!initializeNetwork()) {
         failure.fail("Cannot initialize libcurl");
         return;
@@ -30,7 +35,7 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
     if (this->cfg.sCfg.snapshots && std::ranges::any_of(this->cfg.instruments.getMarkets(), [&](auto market) {
             return qPool.getQueue(market, StreamType::DifferenceDepthStream) != nullptr;
         }))
-        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag);
+        snapshotSrv = std::make_unique<SnapshotSrv>(this->cfg, stopFlag, qPool);
 
     if (this->cfg.saveTarget == SaveTargetEnum::Backblaze)
         emergencySender =

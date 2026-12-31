@@ -15,6 +15,10 @@ add_executable(ConfigurationTest test/test/ConfigurationTest.cpp enums/DataSinkC
 target_link_libraries(ConfigurationTest PRIVATE ubdp_test_options simdjson Threads::Threads)
 add_test(NAME ConfigurationTest COMMAND ConfigurationTest)
 
+add_executable(ContinuityTest test/test/ContinuityTest.cpp)
+target_link_libraries(ContinuityTest PRIVATE ubdp_test_options Threads::Threads)
+add_test(NAME ContinuityTest COMMAND ContinuityTest)
+
 foreach(kind IN ITEMS Concurrent Simple)
     set(target "Srb${kind}Benchmark")
     add_executable(${target} test/benchmark/${target}.cpp core/SRB.cpp utils/Runtime.cpp)
