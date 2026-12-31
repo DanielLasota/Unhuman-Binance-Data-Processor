@@ -14,7 +14,10 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
     cfg(cfg),
     qPool(cfg),
     srbPool(cfg) {
-        this->cfg.validate();
+        if (const auto valid = this->cfg.validate(); !valid) {
+            failure.fail(valid.error());
+            return;
+        }
         initializeNetwork();
 
         qFeeder = std::make_unique<QFeeder>(qPool, srbPool, this->cfg.sCfg.downstreamCpu);
@@ -48,6 +51,10 @@ void BinanceDataSink::run() {
     if (started)
         throw std::logic_error("BinanceDataSink can only be started once");
     started = true;
+    if (failure.failed()) {
+        requestStop();
+        return;
+    }
     if (!srbPool.ready()) {
         failure.fail("Unable to reserve ingress shared memory");
         stopFlag.store(true, std::memory_order_release);

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
-#include <stdexcept>
+#include <cstdlib>
 #include <string_view>
 
 
@@ -16,10 +16,10 @@ std::string_view trim(std::string_view value) {
 }
 
 
-void BlobConnParams::loadEnvFile(const std::filesystem::path &path) {
+std::expected<void, std::string> BlobConnParams::loadEnvFile(const std::filesystem::path &path) {
     std::ifstream file(path, std::ios::binary);
     if (!file)
-        throw std::runtime_error("Cannot open blobConnParamsEnv");
+        return std::unexpected("Cannot open blobConnParamsEnv");
     std::string line;
     std::size_t lineNumber = 0;
     while (std::getline(file, line)) {
@@ -34,24 +34,24 @@ void BlobConnParams::loadEnvFile(const std::filesystem::path &path) {
             text = trim(text.substr(6));
         const auto separator = text.find('=');
         auto invalidLine = [&] {
-            throw std::invalid_argument("Invalid blobConnParamsEnv assignment at line " + std::to_string(lineNumber));
+            return std::unexpected("Invalid blobConnParamsEnv assignment at line " + std::to_string(lineNumber));
         };
-        if (separator == std::string_view::npos)
-            invalidLine();
+        if (separator == std::string_view::npos || text.contains('\0'))
+            return invalidLine();
         const auto name = trim(text.substr(0, separator));
         if (name.empty() || !(std::isalpha(static_cast<unsigned char>(name.front())) || name.front() == '_') ||
             !std::ranges::all_of(name, [](unsigned char ch) {
                 return std::isalnum(ch) || ch == '_';
             }))
-            invalidLine();
+            return invalidLine();
         auto value = trim(text.substr(separator + 1));
         if (value.starts_with('\'') || value.starts_with('"')) {
             const auto closing = value.find(value.front(), 1);
             if (closing == std::string_view::npos)
-                invalidLine();
+                return invalidLine();
             const auto suffix = trim(value.substr(closing + 1));
             if (!suffix.empty() && !suffix.starts_with('#'))
-                invalidLine();
+                return invalidLine();
             value = value.substr(1, closing - 1);
         } else if (value.starts_with('#')) {
             value = {};
@@ -69,7 +69,8 @@ void BlobConnParams::loadEnvFile(const std::filesystem::path &path) {
             backblazeBucketName = value;
     }
     if (file.bad())
-        throw std::runtime_error("Cannot read blobConnParamsEnv");
+        return std::unexpected("Cannot read blobConnParamsEnv");
+    return {};
 }
 
 void BlobConnParams::loadEnvironment() {

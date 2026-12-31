@@ -49,7 +49,11 @@ int runApplication(const char *configPath) {
 
     try { // TODO: check whether we can do wo it
         const auto cfg = DataSinkCfg::fromFile(configPath);
-        BinanceDataSink ds(cfg);
+        if (!cfg) {
+            std::cout << cfg.error() << '\n';
+            return 1;
+        }
+        BinanceDataSink ds(*cfg);
         ds.run();
 
         while (ds.isRunning() && !stopRequested)

@@ -11,6 +11,10 @@ add_executable(URLFactoryTest test/test/URLFactoryTest.cpp core/URLFactory.cpp)
 target_link_libraries(URLFactoryTest PRIVATE ubdp_test_options)
 add_test(NAME URLFactoryTest COMMAND URLFactoryTest)
 
+add_executable(ConfigurationTest test/test/ConfigurationTest.cpp enums/DataSinkCfg.cpp enums/BlobConnParams.cpp utils/Runtime.cpp)
+target_link_libraries(ConfigurationTest PRIVATE ubdp_test_options simdjson Threads::Threads)
+add_test(NAME ConfigurationTest COMMAND ConfigurationTest)
+
 foreach(kind IN ITEMS Concurrent Simple)
     set(target "Srb${kind}Benchmark")
     add_executable(${target} test/benchmark/${target}.cpp core/SRB.cpp utils/Runtime.cpp)

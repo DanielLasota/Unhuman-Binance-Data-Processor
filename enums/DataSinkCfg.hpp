@@ -6,6 +6,7 @@
 #include "enums/TimeCfg.hpp"
 #include "enums/sCfg.hpp"
 
+#include <expected>
 #include <optional>
 #include <string>
 
@@ -18,7 +19,7 @@ struct DataSinkCfg {
         sCfg sCfg{};
         std::string sourcePath{};
 
-        void validate();
+        [[nodiscard]] std::expected<void, std::string> validate();
         [[nodiscard]] std::string prettyPrint() const;
-        static DataSinkCfg fromFile(const std::string &path);
+        static std::expected<DataSinkCfg, std::string> fromFile(const std::string &path);
 };

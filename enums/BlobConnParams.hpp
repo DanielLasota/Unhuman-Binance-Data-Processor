@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -11,6 +12,6 @@ struct BlobConnParams {
         std::optional<std::string> backblazeEndpointUrl{};
         std::optional<std::string> backblazeBucketName{};
 
-        void loadEnvFile(const std::filesystem::path &path);
+        [[nodiscard]] std::expected<void, std::string> loadEnvFile(const std::filesystem::path &path);
         void loadEnvironment();
 };
