@@ -1,0 +1,136 @@
+#include "test/test/IngressFixture.hpp"
+#include "core/DataCollector.hpp"
+#include "core/EmergencySender.hpp"
+#include "core/QPool.hpp"
+#include "core/SnapshotSrv.hpp"
+#include "core/ZipWriter.hpp"
+
+
+namespace {
+std::string destination;
+namespace fs = std::filesystem;
+}
+
+extern "C" CURLcode __real_curl_easy_perform(CURL *handle);
+
+extern "C" CURLcode __wrap_curl_easy_perform(CURL *handle) {
+    auto *rule = curl_slist_append(nullptr, destination.c_str());
+    check(rule && curl_easy_setopt(handle, CURLOPT_CONNECT_TO, rule) == CURLE_OK, "HTTPS redirect");
+    const auto result = __real_curl_easy_perform(handle);
+    check(curl_easy_setopt(handle, CURLOPT_CONNECT_TO, nullptr) == CURLE_OK, "redirect release");
+    curl_slist_free_all(rule);
+    return result;
+}
+
+class PersistenceTest : public IngressFixture {
+    private:
+        DataSinkCfg config;
+        std::atomic<bool> stop{};
+        std::atomic<unsigned> finished{};
+
+        void files() {
+            const auto &path = config.sCfg.savePath;
+            DataWriter writer(config);
+            assert(writer.saveData("[1,2,3]", path, "local"));
+            assert(!writer.saveData("[]", path, "local"));
+            assert(!writer.saveData("[]", path, "../outside"));
+            std::ofstream(fs::path(path) / "stale.json.part") << "keep";
+            assert(!writer.saveData("[]", path, "stale"));
+            assert(!writer.saveData("[]", (fs::path(path) / "local.json").string(), "nested"));
+            auto compressed = config;
+            compressed.saveTarget = SaveTargetEnum::Zip;
+            DataWriter zip(compressed);
+            assert(zip.saveData("[1,2,3]", path, "local"));
+            assert(!zip.saveData("[]", path, "local"));
+            ZipWriter failure("zip.json", [](auto) {
+                return false;
+            });
+            assert(!failure.write("[]") && !failure.finish());
+            ZipWriter oversized(std::string(65536, 'x'), [](auto) {
+                return true;
+            });
+            assert(!oversized.write("[]") && !oversized.finish());
+        }
+
+        void upload() {
+            assert(pinThread(2));
+            DataWriter primary(config);
+            const auto spool = fs::path(config.sCfg.savePath) / "spool";
+            assert(primary.saveData("[7]", spool, "success"));
+            assert(!fs::exists(spool));
+            assert(primary.saveData("[8]", spool, "retry"));
+            assert(fs::exists(spool / "retry.zip"));
+            EmergencySender recovery(config, stop, 1);
+            assert(recovery.flushZipDirOnce());
+            assert(fs::exists(spool / "retry.zip"));
+            assert(recovery.flushZipDirOnce());
+            assert(!fs::exists(spool / "retry.zip"));
+            S3Client client(*config.blobConnParams, config.sCfg);
+            const std::string bytes((8 << 20) + 76543, 'x');
+            assert(client.uploadPayload(bytes, "multi.zip"));
+            assert(!client.uploadPayload(bytes, "etag.zip"));
+            assert(!client.uploadPayload(bytes, "commit.zip"));
+            assert(!client.uploadExistingFile(spool / "not-found.zip"));
+            QPool queues(config);
+            auto *trade = queues.getQueue(Market::Spot, StreamType::TradeStream);
+            assert(trade);
+            std::get<TradeQueue>(*trade).put(R"({"stream":"btcusdt@trade","data":{"s":"BTCUSDT","t":123}})", 42, false);
+            std::atomic<bool> finalDrain{true};
+            DataCollector collector(config, queues, finalDrain);
+            assert(collector.run());
+            assert(std::get<TradeQueue>(*trade).empty());
+            finished.fetch_add(1, std::memory_order_release);
+        }
+
+        void snapshots() {
+            assert(pinThread(3));
+            auto local = config;
+            local.saveTarget = SaveTargetEnum::Json;
+            SnapshotSrv service(local, stop);
+            assert(service.fetchAndSaveSnapshots());
+            assert(!httpRequest("", "https://api.binance.com/", "GET"));
+            assert(!httpRequest("127.0.0.2", "https://wrong.example.invalid/", "GET", {}, {}, wsCert));
+            finished.fetch_add(1, std::memory_order_release);
+        }
+
+    public:
+        void run(const std::string &dir) {
+            config.sCfg = cfg;
+            config.sCfg.savePath = dir;
+            config.sCfg.nonDpdkNic.address = "127.0.0.2";
+            config.sCfg.downstreamCpu = 2;
+            config.instruments.spot.pairs = config.instruments.usdMFutures.pairs = {"btcusdt"};
+            files();
+            config.saveTarget = SaveTargetEnum::Backblaze;
+            config.blobConnParams =
+                BlobConnParams{"dummy", "fixture", "https://s3.us-west-001.backblazeb2.com", "test"};
+            assert(initializeNetwork());
+            start(Market::Spot, StreamType::TradeStream, false);
+            std::jthread primary([&] {
+                upload();
+            });
+            std::jthread rest([&] {
+                snapshots();
+            });
+            const auto end = Clock::now() + 30s;
+            unsigned sent{};
+            while (finished.load(std::memory_order_acquire) < 2) {
+                const std::string payload = std::to_string(++sent);
+                send(frame(payload));
+                expect(payload, lastStamp);
+                check(Clock::now() < end, "HTTPS test timeout");
+            }
+            check(sent > 0 && ring.empty(), "concurrent WSS records");
+            disconnect();
+            std::cout << "Validated " << sent << " concurrent WSS records with compression, REST and S3" << std::endl;
+        }
+};
+
+int main(int argc, char **argv) {
+    if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
+        return Client::worker(argv);
+    assert(argc == 3 && pinThread(0));
+    destination = std::string("::127.0.0.1:") + argv[1];
+    PersistenceTest test;
+    test.run(argv[2]);
+}

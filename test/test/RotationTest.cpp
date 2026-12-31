@@ -1,6 +1,7 @@
 #include "test/test/IngressFixture.hpp"
 #include "core/QFeeder.hpp"
 #include "core/StreamSrv.hpp"
+#include <openssl/pem.h>
 #include <charconv>
 #include <format>
 
@@ -164,6 +165,15 @@ class RotationTest : public IngressFixture {
 
     public:
         void run(int lifetime) {
+            char certificate[] = "rotation-cert-XXXXXX";
+            const int file = mkstemp(certificate);
+            check(file >= 0, "test trust file");
+            auto *output = fdopen(file, "w");
+            check(
+                output && PEM_write_X509(output, SSL_CTX_get0_certificate(context.get())) == 1 && !fclose(output),
+                "freeze test certificate"
+            );
+            cfg.caFile = certificate;
             tcp_arg(listener, this);
             tcp_accept(listener, [](void *arg, tcp_pcb *connection, err_t error) -> err_t {
                 auto &test = *static_cast<RotationTest *>(arg);
@@ -265,6 +275,7 @@ class RotationTest : public IngressFixture {
             }
             tasks.clear();
             consumer.join();
+            check(unlink(certificate) == 0, "release test certificate");
             drain(queues);
             check(!failure.failed() && maxConcurrent == 5 && done == 3 && sent == received, "rotation failed");
             for (auto &[key, queue] : queues.qLookup)
@@ -292,7 +303,7 @@ int main(int argc, char **argv) {
         auto [ptr, error] = std::from_chars(argv[1], end, lifetime);
         check(error == std::errc{} && ptr == end && lifetime >= 4 && lifetime <= 82800, "lifetime");
     }
-    pinThread(0);
+    assert(pinThread(0));
     RotationTest test;
     test.run(lifetime);
 }

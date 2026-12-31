@@ -76,12 +76,12 @@ endforeach()
 find_package(OpenSSL 1.1.1 QUIET COMPONENTS SSL)
 find_program(wsOpenSslCli openssl)
 if(TARGET OpenSSL::SSL AND wsOpenSslCli)
-    set(wsCert "${CMAKE_CURRENT_BINARY_DIR}/wsBenchmarkCert.pem")
-    set(wsKey "${CMAKE_CURRENT_BINARY_DIR}/wsBenchmarkKey.pem")
+    set(wsCert "${CMAKE_CURRENT_BINARY_DIR}/wsFixtureCert.pem")
+    set(wsKey "${CMAKE_CURRENT_BINARY_DIR}/wsFixtureKey.pem")
     add_custom_command(
         OUTPUT "${wsCert}" "${wsKey}"
         COMMAND "${wsOpenSslCli}" req -x509 -newkey rsa:2048 -nodes -days 3650
-            -subj /CN=stream.binance.com -addext "subjectAltName=DNS:stream.binance.com,DNS:fstream.binance.com"
+            -subj /CN=stream.binance.com -addext "subjectAltName=DNS:stream.binance.com,DNS:fstream.binance.com,DNS:api.binance.com,DNS:fapi.binance.com,DNS:s3.us-west-001.backblazeb2.com"
             -keyout "${wsKey}" -out "${wsCert}"
         VERBATIM
     )
@@ -98,6 +98,16 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
     target_link_libraries(RotationTest PRIVATE ubdp_test_options)
     add_test(NAME RotationTest COMMAND RotationTest)
     set_tests_properties(RotationTest PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    addIngressTest(PersistenceTest test/test/PersistenceTest.cpp)
+    target_sources(PersistenceTest PRIVATE cloud_storage_clients/S3Client.cpp core/DataWriter.cpp core/ZipWriter.cpp
+        core/SnapshotSrv.cpp core/EmergencySender.cpp core/DataCollector.cpp core/TradeQueue.cpp core/DepthQueue.cpp
+        enums/BlobConnParams.cpp utils/FileUtils.cpp)
+    target_link_libraries(PersistenceTest PRIVATE ubdp_test_options)
+    target_link_options(PersistenceTest PRIVATE -Wl,--wrap=curl_easy_perform)
+    add_test(NAME PersistenceTest COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/test/test/PersistenceTest.py"
+        "$<TARGET_FILE:PersistenceTest>" "${wsCert}" "${wsKey}")
+    set_tests_properties(PersistenceTest PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     addIngressTest(WsTimestampTest test/test/WsTimestampTest.cpp)
     target_link_libraries(WsTimestampTest PRIVATE ubdp_test_options)
     addIngressTest(EndToEndBenchmark test/benchmark/EndToEndBenchmark.cpp)
