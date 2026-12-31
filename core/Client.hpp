@@ -22,6 +22,10 @@ class Client {
             return channel.descriptor() >= 0 && channel.get().open.load(std::memory_order_acquire);
         }
 
+        bool rotationRequested() const {
+            return channel.descriptor() >= 0 && channel.get().shutdownNotice.load(std::memory_order_acquire);
+        }
+
         static int worker(char **argv);
         const bool cid;
 
@@ -41,4 +45,5 @@ class Client {
         pid_t pid{-1};
         ClientStatus result{};
         bool announced{};
+        bool receiving{};
 };

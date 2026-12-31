@@ -84,6 +84,8 @@ struct PacketLink {
         alignas(64) std::atomic<bool> stop{};
         std::atomic<ClientStatus> error{};
         alignas(64) std::atomic<bool> open{};
+        std::atomic<bool> received{};
+        std::atomic<bool> shutdownNotice{};
         alignas(64) std::array<std::uint64_t, 4> rxQueues{};
         std::uint64_t txPackets{};
         std::uint64_t txBusy{};

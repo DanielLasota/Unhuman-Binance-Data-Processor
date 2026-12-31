@@ -146,6 +146,7 @@ class WsTimestampTest : public IngressFixture {
             start(Market::Spot, StreamType::TradeStream, false);
             send(frame("before"));
             const auto before = lastStamp;
+            send(frame(R"({ "stream" : "!serverShutdown", "data":{"e":"serverShutdown"} })"));
             send(frame("between"));
             const auto between = lastStamp;
             send("\x89\x01p"sv);
@@ -160,6 +161,7 @@ class WsTimestampTest : public IngressFixture {
                     static_cast<unsigned char>(pong[1]) == 0x81 && (pong[2] ^ pong[6]) == 'p',
                 "Pong starved behind SRB watermark"
             );
+            check(client->rotationRequested(), "missed shutdown notice during pressure");
             send(frame("held"));
             const auto stamp = lastStamp;
             expect(padding, 1);

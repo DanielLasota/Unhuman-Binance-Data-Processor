@@ -163,7 +163,16 @@ template <class Queue> void StreamSrv::streamLoop(const AssetParams &ap, Queue &
                 newC = create(!cid);
             continue;
         }
-        if (!newC && oldC->isOpen() && Clock::now() >= deadline && overlap.try_lock()) {
+        if (!newC && oldC->isOpen() && (Clock::now() >= deadline || oldC->rotationRequested()) && overlap.try_lock()) {
+            if (oldC->rotationRequested())
+                std::cout << std::format(
+                                 "{} serverShutdown | {} {} cid={}\n",
+                                 getUtcIsoTs(),
+                                 toString(ap.market),
+                                 toString(ap.streamType),
+                                 cid
+                             )
+                          << std::flush;
             q.setSwitchingWsMode();
             newC = create(!cid);
         }

@@ -42,6 +42,21 @@ int number(std::string_view text) {
     const auto [ptr, error] = std::from_chars(text.data(), end, value);
     return error == std::errc{} && ptr == end ? value : -1;
 }
+
+bool shutdownNotice(std::string_view payload, PacketLink &link) {
+    if (payload.size() < 26 || (payload[11] != '!' && payload.starts_with("{\"stream\":\"")))
+        return false;
+    if (!payload.contains("!serverShutdown"))
+        return false;
+    for (const auto token : {"{", "\"stream\"", ":", "\"!serverShutdown\""}) {
+        const auto first = payload.find_first_not_of(" \r\n\t");
+        if (first == payload.npos || !payload.substr(first).starts_with(token))
+            return false;
+        payload.remove_prefix(first + std::strlen(token));
+    }
+    link.shutdownNotice.store(true, std::memory_order_release);
+    return true;
+}
 }
 
 Client::Client(const AssetParams &ap, const bool cid, SRB &srb, const sCfg &cfg):
@@ -152,6 +167,11 @@ ClientStatus Client::status() {
                      )
                   << std::flush;
     }
+    if (!receiving && announced && pid > 0 && link.received.load(std::memory_order_acquire)) {
+        receiving = true;
+        std::cout << std::format("{} Receiving | Client {} cid={} pid={}\n", getUtcIsoTs(), slot / 2, cid, pid)
+                  << std::flush;
+    }
     const auto error = link.error.load(std::memory_order_acquire);
     return error == ClientStatus::Ok ? result : error;
 }
@@ -246,15 +266,20 @@ int Client::worker(char **argv) {
         link.open.store(true, std::memory_order_release);
     };
     const Ws::MessageHandler publish = [&](std::string_view payload, std::uint64_t ns) {
+        if (shutdownNotice(payload, link)) [[unlikely]]
+            return true;
         if (!ring.putNowait(payload, ns))
             return false;
-        ++link.messages;
+        if (!link.messages++) [[unlikely]]
+            link.received.store(true, std::memory_order_release);
         return true;
     };
     std::string held;
     held.reserve(SRB::capacity);
     std::size_t begin{};
     const Ws::MessageHandler stage = [&](std::string_view payload, std::uint64_t ns) {
+        if (shutdownNotice(payload, link))
+            return true;
         if (payload.size() + SRB::metaSize > SRB::capacity - held.size())
             return false;
         const auto size = static_cast<std::uint32_t>(payload.size());

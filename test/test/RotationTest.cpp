@@ -58,7 +58,9 @@ class RotationTest : public IngressFixture {
         }
 
         void advance(Peer &peer, unsigned slot) {
-            if (peer.closing || peer.tcp.eof || !peer.tcp.ready() || !peer.tcp.readable())
+            if (peer.tcp.eof || !peer.tcp.ready())
+                peer.closing = true;
+            if (peer.closing || !peer.tcp.readable())
                 return;
             auto *ssl = peer.tls.get();
             ERR_clear_error();
@@ -222,6 +224,7 @@ class RotationTest : public IngressFixture {
             auto next = begin;
             auto progress = begin + 60s;
             bool reconnect{};
+            bool notice{}, early{};
             unsigned done{};
             while (active.load(std::memory_order_acquire)) {
                 step();
@@ -238,6 +241,12 @@ class RotationTest : public IngressFixture {
                 }
                 next = now + 50ms;
                 drain(queues);
+                if (lifetime == 4 && !notice && accepted[0] == 2 && peers[0] && peers[0]->pongs) {
+                    write(*peers[0], frame(R"({"stream":"!serverShutdown","data":{"e":"serverShutdown","T":1}})"));
+                    notice = true;
+                }
+                if (notice && accepted[1] && now < begin + 4s)
+                    early = true;
                 if (!reconnect && sent[0] >= 4 && received[0] == sent[0] && peers[0] && peers[0]->pongs) {
                     write(*peers[0], std::string_view("\x88\x02\x03\xe8", 4));
                     peers[0]->closing = true;
@@ -288,6 +297,7 @@ class RotationTest : public IngressFixture {
             for (unsigned i = 0; i < 8; ++i)
                 check(accepted[i] == (i < 2 ? 2 : 1), "missing or extra connection");
             check(pongs == pings, "missing pong");
+            check(lifetime != 4 || early, "serverShutdown did not trigger early rotation");
             std::cout << "Four WSS, reconnect and serialized rotations, synthetic RX timestamps, sent=received ["
                       << sent[0] << ',' << sent[1] << ',' << sent[2] << ',' << sent[3] << "] pings=" << pings
                       << " pongs=" << pongs << " RX=" << rxPackets << " ACK=" << ackPackets << std::endl;
