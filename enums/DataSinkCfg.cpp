@@ -21,6 +21,17 @@ constexpr std::array cliIpKeys{
     "usdMFuturesDepthIp",
     "coinMFuturesDepthIp"
 };
+
+bool uniqueKeys(simdjson::dom::element value) {
+    simdjson::dom::object object;
+    if (value.get_object().get(object))
+        return true;
+    std::set<std::string_view> keys;
+    for (const auto field : object)
+        if (!keys.insert(field.key).second || !uniqueKeys(field.value))
+            return false;
+    return true;
+}
 }
 
 std::string DataSinkCfg::prettyPrint() const {
@@ -180,6 +191,8 @@ std::expected<DataSinkCfg, std::string> DataSinkCfg::fromFile(const std::string 
     element document;
     if (const auto code = parser.load(cfg.sourcePath).get(document))
         return std::unexpected(std::string("Cannot load configuration (") + simdjson::error_message(code) + ")");
+    if (!uniqueKeys(document))
+        return std::unexpected("Duplicate configuration key");
 
     std::string invalid;
     const auto read = [&](element object, const char *key, auto &value) {

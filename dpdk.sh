@@ -139,6 +139,14 @@ initConfig() {
     echo "$cpus"
 }
 
+checkConfig() {
+    if [[ $EUID != 0 && -x $lab/release/ConfigurationTest ]]; then
+        LD_LIBRARY_PATH="/opt/intel/oneapi/compiler/2025.3/lib" "$lab/release/ConfigurationTest" "$cfg"
+    else
+        echo "Full application validation requires a Release build and the application account"
+    fi
+}
+
 checkSessions() {
     local sockets sshPeer sshLocal
     sockets=$(ss -Htn state established)
@@ -503,7 +511,7 @@ case ${1:-status} in
         buildDpdk
         bash "$project/scripts/BuildLinux.sh" "${2:-Release}"
         ;;
-    check) preflight ;;
+    check) checkConfig; preflight ;;
     bind) requireRoot; bindNic safe "${2:-}" ;;
     bind-trial)
         [[ ${3:-} == --temporary-unsafe-noiommu ]] || fail "Explicit temporary no-IOMMU authorization required"
@@ -528,6 +536,7 @@ case ${1:-status} in
         cfg=$(realpath -e "$cfg")
         binary="$lab/release/UnhumanBinanceDataProcessor"
         [[ -x "$binary" ]] || fail "Build Release first"
+        checkConfig
         cpu=$(jq -er '.sCfg.downstreamCpu' "$cfg")
         [[ $cpu =~ ^[0-9]+$ ]] || fail "Invalid CPU"
         options=(--property=Type=exec --property=Restart=on-failure --property=RestartSec=1s

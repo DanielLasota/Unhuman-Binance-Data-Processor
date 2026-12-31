@@ -3,9 +3,23 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 2) {
+        auto cfg = DataSinkCfg::fromFile(argv[1]);
+        if (!cfg) {
+            std::cout << cfg.error() << '\n';
+            return 1;
+        }
+        std::size_t lanes{};
+        for (const auto market : cfg->instruments.getMarkets())
+            lanes += cfg->instruments.getStreamTypes(market).size();
+        std::cout << "Validated sink configuration with " << lanes << " WebSocket lanes\n";
+        return 0;
+    }
+    assert(argc == 1);
     namespace fs = std::filesystem;
     constexpr std::string_view json = R"({
       "dpdk_nic":{"pci":"0000:28:00.0","mac":"02:00:00:00:00:02","address":"10.1.2.3","gateway":"10.1.2.1","prefix":24},
@@ -35,6 +49,9 @@ int main() {
     assert(cfg->sCfg.dpdkNic.gateway == "10.1.2.1" && cfg->sCfg.nonDpdkNic.pci == "0000:27:00.0");
     assert(cfg->prettyPrint().contains("sourcePath=") && DataSinkCfg{}.prettyPrint().contains("sourcePath=null"));
     assert(!load("\"dpdk_nic\"", "\"nic\""));
+    assert(!load("\"json\"", "\"json\",\"saveTarget\":\"backblaze\""));
+    assert(!load("\"prefix\":24", "\"prefix\":24,\"prefix\":25"));
+    assert(!load("\"downstreamCpu\":0", "\"downstreamCpu\":0,\"downstreamCpu\":1"));
     assert(!load("0000:28:00.0", "0000:27:00.0"));
     assert(!load("00:02\"", "00:01\""));
     assert(!load("10.1.2.3", "10.1.2.4"));
