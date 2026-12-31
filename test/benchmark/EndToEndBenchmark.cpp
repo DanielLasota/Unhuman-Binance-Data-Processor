@@ -7,6 +7,7 @@
 #include <latch>
 #include <iomanip>
 #include <numeric>
+#include <utility>
 
 
 namespace {
@@ -26,9 +27,14 @@ void percentiles(const char *label, std::vector<std::uint64_t> &samples) {
     const auto at = [&](std::uint64_t quantile) {
         return samples[(samples.size() * quantile + 9999) / 10000 - 1];
     };
-    std::cout << label << " n=" << samples.size() << " p50=" << at(5000) << " p90=" << at(9000) << " p99=" << at(9900)
-              << " p999=" << at(9990) << " p9999=" << at(9999) << " max=" << samples.back()
-              << " p99-p50=" << at(9900) - at(5000) << '\n';
+    std::cout << label << " n=" << samples.size() << " p50=" << at(5000);
+    for (const auto &[rank, name] : {std::pair{9000, "p90"}, {9900, "p99"}, {9990, "p999"}, {9999, "p9999"}})
+        if (samples.size() * (10000 - rank) >= 50000)
+            std::cout << ' ' << name << '=' << at(rank);
+    std::cout << " max=" << samples.back();
+    if (samples.size() >= 500)
+        std::cout << " p99-p50=" << at(9900) - at(5000);
+    std::cout << '\n';
 }
 
 struct Record {
@@ -161,6 +167,7 @@ class Replay : public IngressFixture {
             const std::size_t total = payloads.size() * repeats;
             std::vector<std::uint64_t> latencies(total);
             std::vector<std::uint64_t> late(records.size() * repeats);
+            std::vector<std::uint64_t> completion(rate ? total : 0);
             std::string payload;
             payload.reserve(SRB::capacity);
             const int cycles = counter(clientPid());
@@ -172,6 +179,7 @@ class Replay : public IngressFixture {
                 const auto retransmissions = lwip_stats.mib2.tcpretranssegs;
                 if (timed && cycles >= 0)
                     ioctl(cycles, PERF_EVENT_IOC_ENABLE, 0);
+                const auto epoch = epochNs();
                 const auto start = Clock::now();
                 auto schedule = start;
                 std::size_t loops{};
@@ -193,8 +201,13 @@ class Replay : public IngressFixture {
                     }
                     pump();
                     while (ring.getNowait(payload, ns)) {
-                        if (timed && received < target)
-                            latencies[received] = epochNs() - ns;
+                        if (timed && received < target) {
+                            const auto now = epochNs();
+                            check(now >= ns, "virtual receive clock regression");
+                            latencies[received] = now - ns;
+                            if (rate)
+                                completion[received] = now;
+                        }
                         check(received < sent && payload == payloads[received % payloads.size()], "payload mismatch");
                         ++received;
                     }
@@ -224,8 +237,21 @@ class Replay : public IngressFixture {
                           << " cycles/msg=" << (ticks ? static_cast<double>(ticks) / received : -1)
                           << " cycles/packet=" << (ticks ? static_cast<double>(ticks) / rxPackets : -1) << '\n';
                 percentiles("virtual_rx_to_consume_ns", latencies);
-                if (rate)
+                check(sent == target && index == late.size(), "incomplete replay");
+                if (rate) {
                     percentiles("sender_lag_ns", late);
+                    std::size_t message = 0;
+                    for (std::size_t i = 0; i < index; ++i) {
+                        const auto due = epoch + message * 1000000000ULL / rate;
+                        const auto size = records[i % records.size()].messages;
+                        for (std::size_t j = 0; j < size; ++j) {
+                            check(completion[message] >= due, "arrival schedule clock regression");
+                            completion[message++] -= due;
+                        }
+                    }
+                    check(message == target, "arrival count");
+                    percentiles("scheduled_record_to_consume_ns", completion);
+                }
             };
             run(1, false);
             run(repeats, true);
