@@ -57,6 +57,10 @@ template <std::size_t count> class PacketRing {
             return &packets[pos & (count - 1)];
         }
 
+        bool empty() const noexcept {
+            return read.load(std::memory_order_acquire) == write.load(std::memory_order_acquire);
+        }
+
         void pop() noexcept {
             read.store(read.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         }
@@ -90,6 +94,7 @@ struct PacketLink {
         bool blocked{};
         alignas(64) std::uint64_t messages{};
         std::uint64_t highWater{};
+        std::size_t heldMax{};
         std::uint32_t minWindow{0xffffffff};
         std::uint32_t peakPbufs{};
         std::uint32_t retransmissions{};

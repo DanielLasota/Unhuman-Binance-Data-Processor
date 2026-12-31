@@ -12,9 +12,6 @@
 
 namespace {
 constexpr std::size_t maxMessage = SRB::capacity - SRB::metaSize;
-const Ws::MessageHandler holdData = [](std::string_view, std::uint64_t) {
-    return false;
-};
 
 std::string lower(std::string_view value) {
     std::string result(value);
@@ -181,9 +178,8 @@ bool Ws::poll(const MessageHandler &handler, bool pause) {
         return fail(ClientStatus::Disconnected);
     if (pause && pending)
         return packets;
-    const auto &deliver = pause ? holdData : handler;
     if (deferred)
-        return parseFrames({}, deliver, deferredNs) && flushOutput();
+        return parseFrames({}, handler, deferredNs) && flushOutput();
     if (!tcp->readable() && !wantWrite && !SSL_pending(tls.get()))
         return packets;
     std::size_t size{};
@@ -209,7 +205,7 @@ bool Ws::poll(const MessageHandler &handler, bool pause) {
         if (onOpen)
             onOpen();
     }
-    if (!parseFrames(bytes, deliver, ts))
+    if (!parseFrames(bytes, handler, ts))
         return false;
     return flushOutput();
 }

@@ -144,6 +144,10 @@ class WsTimestampTest : public IngressFixture {
             const std::string padding(950000, 'q');
             check(ring.putNowait(padding, 1), "SRB padding");
             start(Market::Spot, StreamType::TradeStream, false);
+            send(frame("before"));
+            const auto before = lastStamp;
+            send(frame("between"));
+            const auto between = lastStamp;
             send("\x89\x01p"sv);
             std::string pong;
             const auto deadline = Clock::now() + 1s;
@@ -159,6 +163,8 @@ class WsTimestampTest : public IngressFixture {
             send(frame("held"));
             const auto stamp = lastStamp;
             expect(padding, 1);
+            expect("before", before);
+            expect("between", between);
             expect("held", stamp);
             disconnect();
             check(ring.empty(), "duplicate after pressure");
@@ -238,9 +244,13 @@ class WsTimestampTest : public IngressFixture {
             const std::string padding(950000, 'b');
             check(ring.putNowait(padding, 11), "SRB padding");
             start(Market::UsdMFutures, StreamType::DifferenceDepthStream, true);
-            const std::string message(8096, 'm');
-            const auto bytes = frame(message);
+            const auto message = [](unsigned id) {
+                std::string payload(8096, 'm');
+                std::memcpy(payload.data(), &id, sizeof(id));
+                return payload;
+            };
             unsigned sent{};
+            auto bytes = frame(message(sent));
             until([&] {
                 if (sawZero)
                     return true;
@@ -248,21 +258,31 @@ class WsTimestampTest : public IngressFixture {
                 if (complete(SSL_write_ex(tls.get(), bytes.data(), bytes.size(), &count))) {
                     check(count == bytes.size(), "short write");
                     ++sent;
+                    bytes = frame(message(sent));
                 }
                 return false;
             });
-            check(sent > 100, "window too small");
+            check(sent > 200, "missing plaintext headroom or TCP window");
+            const auto atZero = sent;
             check(channel().minAdvertised == 0 && channel().zeroWindow, "zero window telemetry");
             if (recover) {
                 expect(padding, 11);
-                send(bytes);
-                ++sent;
-                for (unsigned i = 0; i < sent; ++i)
-                    expect(message, 0);
+                unsigned consumed{};
                 until([&] {
+                    std::string payload;
+                    std::uint64_t ns{};
+                    while (ring.getNowait(payload, ns)) {
+                        check(consumed < sent && payload == message(consumed) && ns, "invalid record during reopen");
+                        ++consumed;
+                    }
                     return reopened;
                 });
+                send(bytes);
+                ++sent;
+                for (; consumed < sent; ++consumed)
+                    expect(message(consumed), 0);
                 check(ring.empty(), "duplicate after zero window");
+                check(client->close() == ClientStatus::Ok && channel().heldMax > 1000000, "missing staged data");
                 disconnect();
             } else {
                 const auto untilTime = Clock::now() + 6s;
@@ -273,7 +293,7 @@ class WsTimestampTest : public IngressFixture {
                 expect(padding, 11);
                 check(ring.empty(), "overwrote pending data");
             }
-            std::cout << "Observed Zero Window after " << sent << " records, recovery=" << recover << std::endl;
+            std::cout << "Observed Zero Window after " << atZero << " records, recovery=" << recover << std::endl;
         }
 
         void largeMessage() {

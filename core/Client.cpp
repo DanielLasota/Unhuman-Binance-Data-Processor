@@ -174,38 +174,45 @@ ClientStatus Client::close() {
         }
     }
     if (network) {
+        const auto deadline = std::chrono::steady_clock::now() + 120ms;
+        while (!link.tx.empty() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(1ms);
+        if (!link.tx.empty() && result == ClientStatus::Ok)
+            result = ClientStatus::Device;
         network->attach(slot, nullptr);
         network = nullptr;
         const auto &rx = link.rxQueues;
-        std::cout << std::format(
-                         "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} messages={} "
-                         "SRBmax={} minCredit={} zero={} timerMaxNs={} ACK={} minRwnd={} pbufMax={} retransmit={} "
-                         "tcpDrops={} pongs={} timerChecks={}\n",
-                         getUtcIsoTs(),
-                         slot / 2,
-                         cid,
-                         link.port,
-                         static_cast<int>(status()),
-                         rx[0],
-                         rx[1],
-                         rx[2],
-                         rx[3],
-                         link.txPackets,
-                         link.txBusy,
-                         link.messages,
-                         link.highWater,
-                         link.minWindow,
-                         link.zeroWindow,
-                         link.maxTimerGapNs,
-                         link.acks,
-                         link.acks ? link.minAdvertised << link.receiveScale : 0,
-                         link.peakPbufs,
-                         link.retransmissions,
-                         link.tcpDrops,
-                         link.pongs,
-                         link.timerChecks
-                     )
-                  << std::flush;
+        std::cout
+            << std::format(
+                   "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} messages={} "
+                   "SRBmax={} heldMax={} minCredit={} zero={} timerMaxNs={} ACK={} minRwnd={} pbufMax={} retransmit={} "
+                   "tcpDrops={} pongs={} timerChecks={}\n",
+                   getUtcIsoTs(),
+                   slot / 2,
+                   cid,
+                   link.port,
+                   static_cast<int>(status()),
+                   rx[0],
+                   rx[1],
+                   rx[2],
+                   rx[3],
+                   link.txPackets,
+                   link.txBusy,
+                   link.messages,
+                   link.highWater,
+                   link.heldMax,
+                   link.minWindow,
+                   link.zeroWindow,
+                   link.maxTimerGapNs,
+                   link.acks,
+                   link.acks ? link.minAdvertised << link.receiveScale : 0,
+                   link.peakPbufs,
+                   link.retransmissions,
+                   link.tcpDrops,
+                   link.pongs,
+                   link.timerChecks
+               )
+            << std::flush;
     }
     return status();
 }
@@ -244,29 +251,87 @@ int Client::worker(char **argv) {
         ++link.messages;
         return true;
     };
+    std::string held;
+    held.reserve(SRB::capacity);
+    std::size_t begin{};
+    const Ws::MessageHandler stage = [&](std::string_view payload, std::uint64_t ns) {
+        if (payload.size() + SRB::metaSize > SRB::capacity - held.size())
+            return false;
+        const auto size = static_cast<std::uint32_t>(payload.size());
+        held.append(reinterpret_cast<const char *>(&ns), sizeof(ns));
+        held.append(reinterpret_cast<const char *>(&size), sizeof(size));
+        held.append(payload);
+        link.heldMax = std::max(link.heldMax, held.size() - begin);
+        return true;
+    };
     using Clock = std::chrono::steady_clock;
-    Clock::time_point stalled{};
-    while (!link.stop.load(std::memory_order_acquire) && !ws.isClosed()) {
-        if (const auto error = link.error.load(std::memory_order_acquire); error != ClientStatus::Ok)
-            return static_cast<int>(error);
-        const auto used = ring.usedByProducer();
+    Clock::time_point stalled{}, closing{};
+    ClientStatus status{};
+    for (;;) {
+        const bool done = link.stop.load(std::memory_order_acquire) || ws.isClosed();
+        if (done) {
+            if (held.empty() && (!ws.deferred || ws.isClosed()))
+                break;
+            if (closing == Clock::time_point{})
+                closing = Clock::now() + 100ms;
+            if (Clock::now() >= closing) {
+                status = ClientStatus::RingFull;
+                break;
+            }
+        }
+        if (const auto error = link.error.load(std::memory_order_acquire); error != ClientStatus::Ok) {
+            status = error;
+            break;
+        }
+        auto used = ring.usedByProducer();
         link.highWater = std::max(link.highWater, used);
-        const bool pause = used >= SRB::capacity * 7 / 8 || ws.pendingBytes() > SRB::capacity - used;
-        if (pause) {
+        constexpr auto high = SRB::capacity * 7 / 8;
+        if (!held.empty() && used < high) [[unlikely]] {
+            const auto start = begin;
+            for (int i = 0; i < 128 && begin < held.size() && begin - start < 65536; ++i) {
+                const auto *record = held.data() + begin;
+                std::uint64_t stamp;
+                std::uint32_t size;
+                std::memcpy(&stamp, record, sizeof(stamp));
+                std::memcpy(&size, record + sizeof(stamp), sizeof(size));
+                if (!publish({record + SRB::metaSize, size}, stamp))
+                    break;
+                begin += size + SRB::metaSize;
+            }
+            if (begin != start) {
+                stalled = {};
+                used = ring.usedByProducer();
+                link.highWater = std::max(link.highWater, used);
+            }
+            if (begin == held.size()) {
+                held.clear();
+                begin = 0;
+            }
+        }
+        const bool pressure = !held.empty() || used >= high || ws.pendingBytes() > SRB::capacity - used;
+        if (pressure) [[unlikely]] {
             if (stalled == Clock::time_point{})
                 stalled = Clock::now();
-            else if (Clock::now() - stalled >= 5s)
-                return static_cast<int>(ClientStatus::RingFull);
+            else if (Clock::now() - stalled >= 5s) {
+                status = ClientStatus::RingFull;
+                break;
+            }
         } else {
             stalled = {};
         }
-        ws.poll(publish, pause);
+        if (done && (ws.isClosed() || !ws.deferred)) {
+            tcp.poll();
+            continue;
+        }
+        ws.poll(pressure ? stage : publish, pressure && ws.pendingBytes() > SRB::capacity - held.size());
     }
     link.open.store(false, std::memory_order_release);
     link.pongs = ws.pongs;
     ws.close();
     tcp.finish();
+    if (status != ClientStatus::Ok)
+        return static_cast<int>(status);
     if (tcp.status() != ClientStatus::Ok && tcp.status() != ClientStatus::Disconnected)
         return static_cast<int>(tcp.status());
-    return static_cast<int>(ws.pendingBytes() ? ClientStatus::RingFull : ws.status());
+    return static_cast<int>(ws.pendingBytes() || !held.empty() ? ClientStatus::RingFull : ws.status());
 }
