@@ -109,7 +109,7 @@ class WsTimestampTest : public IngressFixture {
                 return consumed == messages && pongs == bursts;
             });
             check(responses.empty() && ring.empty() && ackPackets - initialAcks > bursts, "control starvation");
-            check(client->close() == ClientStatus::Ok && channel().timerChecks > 5, "no periodic timers");
+            check(stopClient() == ClientStatus::Ok && channel().timerChecks > 5, "no periodic timers");
             check(
                 channel().pongs == bursts && channel().peakPbufs && channel().sack &&
                     channel().receiveScale == TCP_RCV_SCALE && channel().acks >= bursts,
@@ -284,7 +284,7 @@ class WsTimestampTest : public IngressFixture {
                 for (; consumed < sent; ++consumed)
                     expect(message(consumed), 0);
                 check(ring.empty(), "duplicate after zero window");
-                check(client->close() == ClientStatus::Ok && channel().heldMax > 1000000, "missing staged data");
+                check(stopClient() == ClientStatus::Ok && channel().heldMax > 1000000, "missing staged data");
                 disconnect();
             } else {
                 const auto untilTime = Clock::now() + 6s;
@@ -314,6 +314,16 @@ class WsTimestampTest : public IngressFixture {
             expect("after", 0);
             disconnect();
             check(ring.empty(), "extra buffered record");
+        }
+
+        void silentPeer() {
+            start(Market::Spot, StreamType::TradeStream, false);
+            const auto startTime = Clock::now();
+            client->channel.get().stop.store(true, std::memory_order_release);
+            while (client->status() == ClientStatus::Ok && Clock::now() - startTime < 4s)
+                pump();
+            check(Clock::now() - startTime >= 2s && client->status() == ClientStatus::Timeout, "silent Close");
+            disconnect(ClientStatus::Timeout);
         }
 
         void run() {
@@ -361,8 +371,10 @@ class WsTimestampTest : public IngressFixture {
             until([&] {
                 return !ring.empty();
             });
+            check(stopClient(true) == ClientStatus::Ok, "failed to process in-flight message on Close");
             disconnect();
             expect("pending", 0);
+            expect("in flight", 0);
             check(ring.empty(), "lost/duplicate delivery");
             auto *bad = rte_pktmbuf_alloc(device.pool);
             check(bad, "mbuf");
@@ -390,6 +402,8 @@ int main(int argc, char **argv) {
         test.pingDuringPressure();
     else if (mode == "large")
         test.largeMessage();
+    else if (mode == "silent")
+        test.silentPeer();
     else if (argc == 2)
         test.backpressure(std::string_view(argv[1]) == "recover");
     else

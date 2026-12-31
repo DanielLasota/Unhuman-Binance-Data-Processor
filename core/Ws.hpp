@@ -45,6 +45,7 @@ class Ws {
             Handshake,
             Open,
             Closing,
+            Shutdown,
             Closed
         };
         using Clock = std::chrono::steady_clock;

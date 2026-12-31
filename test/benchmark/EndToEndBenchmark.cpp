@@ -117,8 +117,10 @@ class Replay : public IngressFixture {
             while (completed.load(std::memory_order_acquire) != repeats + 1)
                 step();
             receiver.join();
+            check(BIO_up_ref(socket) == 1, "restore TLS output");
+            SSL_set0_wbio(tls.get(), socket);
             check(
-                client->close() == ClientStatus::Ok && channel().messages == total + payloads.size() && ring.empty(),
+                stopClient() == ClientStatus::Ok && channel().messages == total + payloads.size() && ring.empty(),
                 "accounting"
             );
             const auto seconds = std::chrono::duration<double>(finish - start).count();
@@ -227,7 +229,7 @@ class Replay : public IngressFixture {
             };
             run(1, false);
             run(repeats, true);
-            check(client->close() == ClientStatus::Ok, "client stop");
+            check(stopClient() == ClientStatus::Ok, "client stop");
             const auto &stats = channel();
             std::cout << "messagesWithWarmup=" << stats.messages << " peakSrb=" << stats.highWater
                       << " txBusy=" << stats.txBusy << " maxTimerGapNs=" << stats.maxTimerGapNs << std::endl;

@@ -293,14 +293,16 @@ int Client::worker(char **argv) {
     Clock::time_point stalled{}, closing{};
     ClientStatus status{};
     for (;;) {
-        const bool done = link.stop.load(std::memory_order_acquire) || ws.isClosed();
-        if (done) {
-            if (held.empty() && (!ws.deferred || ws.isClosed()))
+        const bool stopping = link.stop.load(std::memory_order_acquire);
+        if (stopping || ws.isClosed()) [[unlikely]] {
+            if (stopping)
+                ws.close();
+            if (held.empty() && ws.isClosed())
                 break;
             if (closing == Clock::time_point{})
-                closing = Clock::now() + 100ms;
+                closing = Clock::now() + (ws.isClosed() ? 100ms : 2200ms);
             if (Clock::now() >= closing) {
-                status = ClientStatus::RingFull;
+                status = ws.pendingBytes() || !held.empty() ? ClientStatus::RingFull : ClientStatus::Timeout;
                 break;
             }
         }
@@ -344,7 +346,7 @@ int Client::worker(char **argv) {
         } else {
             stalled = {};
         }
-        if (done && (ws.isClosed() || !ws.deferred)) {
+        if (ws.isClosed()) {
             tcp.poll();
             continue;
         }
@@ -352,7 +354,6 @@ int Client::worker(char **argv) {
     }
     link.open.store(false, std::memory_order_release);
     link.pongs = ws.pongs;
-    ws.close();
     tcp.finish();
     if (status != ClientStatus::Ok)
         return static_cast<int>(status);

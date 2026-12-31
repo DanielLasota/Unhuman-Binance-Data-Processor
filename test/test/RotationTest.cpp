@@ -24,6 +24,7 @@ class RotationTest : public IngressFixture {
                 bool established{};
                 bool open{};
                 bool closing{};
+                bool answered{};
                 unsigned pongs{};
         };
 
@@ -35,6 +36,7 @@ class RotationTest : public IngressFixture {
         unsigned maxConcurrent{};
         unsigned pings{};
         unsigned pongs{};
+        unsigned closes{};
 
         static std::string event(unsigned lane, unsigned id) {
             const auto key = lane % 2 ? "depth@100ms" : "trade";
@@ -60,7 +62,7 @@ class RotationTest : public IngressFixture {
         void advance(Peer &peer, unsigned slot) {
             if (peer.tcp.eof || !peer.tcp.ready())
                 peer.closing = true;
-            if (peer.closing || !peer.tcp.readable())
+            if (peer.answered || !peer.tcp.readable() || !peer.tcp.ready() || peer.tcp.eof)
                 return;
             auto *ssl = peer.tls.get();
             ERR_clear_error();
@@ -116,7 +118,15 @@ class RotationTest : public IngressFixture {
                 if (request.size() < 6 + size)
                     return;
                 if (data[0] == 0x88) {
+                    check(size == 2 && (data[2] ^ data[6]) == 3 && (data[3] ^ data[7]) == 232, "Close status");
+                    if (!peer.closing)
+                        write(peer, std::string_view("\x88\x02\x03\xe8", 4));
+                    ERR_clear_error();
+                    const auto result = SSL_shutdown(ssl);
+                    check(result >= 0 || SSL_get_error(ssl, result) == SSL_ERROR_WANT_READ, "server close_notify");
                     peer.closing = true;
+                    peer.answered = true;
+                    ++closes;
                     return;
                 }
                 check(data[0] == 0x8a && size == 1 && (data[2] ^ data[6]) == 'X', "masked Pong");
@@ -297,6 +307,7 @@ class RotationTest : public IngressFixture {
             for (unsigned i = 0; i < 8; ++i)
                 check(accepted[i] == (i < 2 ? 2 : 1), "missing or extra connection");
             check(pongs == pings, "missing pong");
+            check(closes == 10, "missing Close");
             check(lifetime != 4 || early, "serverShutdown did not trigger early rotation");
             std::cout << "Four WSS, reconnect and serialized rotations, synthetic RX timestamps, sent=received ["
                       << sent[0] << ',' << sent[1] << ',' << sent[2] << ',' << sent[3] << "] pings=" << pings

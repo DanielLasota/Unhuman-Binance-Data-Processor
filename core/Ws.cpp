@@ -174,8 +174,15 @@ bool Ws::poll(const MessageHandler &handler, bool pause) {
     }
     if (!flushOutput())
         return packets;
-    if (state == State::Closing)
-        return fail(ClientStatus::Disconnected);
+    if (state == State::Shutdown) {
+        ERR_clear_error();
+        const int rc = SSL_shutdown(tls.get());
+        if (rc == 1)
+            state = State::Closed;
+        else if (rc < 0)
+            return retry(SSL_get_error(tls.get(), rc));
+        return packets;
+    }
     if (pause && pending)
         return packets;
     if (deferred)
@@ -185,8 +192,15 @@ bool Ws::poll(const MessageHandler &handler, bool pause) {
     std::size_t size{};
     ERR_clear_error();
     const int rc = SSL_read_ex(tls.get(), plaintext.data(), plaintext.size(), &size);
-    if (!rc)
-        return retry(SSL_get_error(tls.get(), rc));
+    if (!rc) {
+        const auto error = SSL_get_error(tls.get(), rc);
+        if (error != SSL_ERROR_ZERO_RETURN)
+            return retry(error);
+        result = ClientStatus::Disconnected;
+        state = State::Shutdown;
+        deadline = Clock::now() + std::chrono::seconds(2);
+        return packets;
+    }
     wantWrite = false;
     const auto ts = tcp->timestamp();
     if (!ts)
@@ -225,6 +239,8 @@ bool Ws::sendFrame(std::uint8_t opcode, std::string_view payload) {
 }
 
 void Ws::close() {
+    if (state == State::Connecting || state == State::Handshake)
+        state = State::Closed;
     if (state != State::Open || !flushOutput() || !sendFrame(8, std::string_view("\x03\xe8", 2)))
         return;
     state = State::Closing;
@@ -244,10 +260,13 @@ bool Ws::handleClose(std::string_view payload) {
     }
     if (onClose)
         onClose(code, payload.empty() ? payload : payload.substr(2));
-    if (!sendFrame(8, payload))
-        return false;
-    state = State::Closing;
-    deadline = Clock::now() + std::chrono::seconds(2);
+    if (state != State::Closing) {
+        if (!sendFrame(8, payload))
+            return false;
+        result = ClientStatus::Disconnected;
+        deadline = Clock::now() + std::chrono::seconds(2);
+    }
+    state = State::Shutdown;
     return true;
 }
 

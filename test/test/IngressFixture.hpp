@@ -192,10 +192,36 @@ class IngressFixture {
             return client->channel.get();
         }
 
+        ClientStatus stopClient(bool inFlight = false) {
+            client->channel.get().stop.store(true, std::memory_order_release);
+            std::string close;
+            until([&] {
+                close += readTls();
+                return close.size() >= 8;
+            });
+            const auto *data = reinterpret_cast<const unsigned char *>(close.data());
+            check(
+                close.size() == 8 && data[0] == 0x88 && data[1] == 0x82 && (data[2] ^ data[6]) == 3 &&
+                    (data[3] ^ data[7]) == 232,
+                "masked normal Close"
+            );
+            if (inFlight)
+                send(frame("in flight"));
+            send(std::string_view("\x88\x02\x03\xe8", 4));
+            until([&] {
+                ERR_clear_error();
+                const auto rc = SSL_shutdown(tls.get());
+                return rc && complete(rc);
+            });
+            check(SSL_get_shutdown(tls.get()) == (SSL_SENT_SHUTDOWN | SSL_RECEIVED_SHUTDOWN), "TLS close_notify");
+            return client->close();
+        }
+
         void disconnect(ClientStatus expected = ClientStatus::Ok) {
             if (!client)
                 return;
-            check(client->close() == expected, "client stop");
+            const auto status = expected == ClientStatus::Ok && clientPid() > 0 ? stopClient() : client->close();
+            check(status == expected, "client stop");
             check(client->channel.get().timerChecks > 0, "timers");
             for (int i = 0; i < 5; ++i)
                 pump();
