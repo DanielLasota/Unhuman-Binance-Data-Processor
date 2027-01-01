@@ -96,8 +96,10 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
         target_link_libraries(${target} PRIVATE ingress PkgConfig::dpdk "${ringPmd}")
         target_compile_definitions(${target} PRIVATE wsCert="${wsCert}" wsKey="${wsKey}" benchmarkDir="${PROJECT_SOURCE_DIR}/test/benchmark")
     endfunction()
+    set(collectorSources cloud_storage_clients/S3Client.cpp core/DataWriter.cpp core/ZipWriter.cpp
+        core/DataCollector.cpp core/TradeQueue.cpp core/DepthQueue.cpp enums/BlobConnParams.cpp utils/FileUtils.cpp)
     addIngressTest(RotationTest test/test/RotationTest.cpp)
-    target_sources(RotationTest PRIVATE core/StreamSrv.cpp core/QFeeder.cpp core/TradeQueue.cpp core/DepthQueue.cpp)
+    target_sources(RotationTest PRIVATE core/StreamSrv.cpp core/QFeeder.cpp ${collectorSources})
     target_link_libraries(RotationTest PRIVATE ubdp_test_options)
     add_test(NAME RotationTest COMMAND RotationTest)
     add_test(NAME SessionAgeTest COMMAND RotationTest reuse 6)
@@ -108,10 +110,11 @@ if(TARGET OpenSSL::SSL AND wsOpenSslCli)
         PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME ArchiveAuditTest COMMAND Python3::Interpreter -B "${PROJECT_SOURCE_DIR}/test/test/ArchiveAuditTest.py")
+    add_test(NAME ZipPipelineTest COMMAND Python3::Interpreter -B "${PROJECT_SOURCE_DIR}/test/test/ZipPipelineTest.py"
+        "$<TARGET_FILE:RotationTest>")
+    set_tests_properties(ZipPipelineTest PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     addIngressTest(PersistenceTest test/test/PersistenceTest.cpp)
-    target_sources(PersistenceTest PRIVATE cloud_storage_clients/S3Client.cpp core/DataWriter.cpp core/ZipWriter.cpp
-        core/SnapshotSrv.cpp core/EmergencySender.cpp core/DataCollector.cpp core/TradeQueue.cpp core/DepthQueue.cpp
-        enums/BlobConnParams.cpp utils/FileUtils.cpp)
+    target_sources(PersistenceTest PRIVATE ${collectorSources} core/SnapshotSrv.cpp core/EmergencySender.cpp)
     target_link_libraries(PersistenceTest PRIVATE ubdp_test_options)
     target_link_options(PersistenceTest PRIVATE -Wl,--wrap=curl_easy_perform)
     add_test(NAME PersistenceTest COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/test/test/PersistenceTest.py"

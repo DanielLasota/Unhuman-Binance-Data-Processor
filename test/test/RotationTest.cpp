@@ -1,4 +1,5 @@
 #include "test/test/IngressFixture.hpp"
+#include "core/DataCollector.hpp"
 #include "core/QFeeder.hpp"
 #include "core/StreamSrv.hpp"
 #include <openssl/pem.h>
@@ -183,7 +184,7 @@ class RotationTest : public IngressFixture {
             queues.released.fetch_add(charge, std::memory_order_release);
         }
 
-        bool burst() {
+        bool burst(bool archive) {
             for (unsigned lane = 0; lane < 4; ++lane) {
                 const auto &peer = peers[2 * lane];
                 if (!peer || !peer->open || peer->closing)
@@ -196,7 +197,7 @@ class RotationTest : public IngressFixture {
             for (unsigned lane = 0; lane < 4; ++lane) {
                 auto &peer = *peers[2 * lane];
                 const auto batch = batches[lane];
-                if (sent[lane] == 768 * batch || sent[lane] - received[lane] >= 2048 ||
+                if (sent[lane] == 768 * batch || (!archive && sent[lane] - received[lane] >= 2048) ||
                     tcp_sndbuf(peer.tcp.pcb) < 16384)
                     continue;
                 const auto due = origin + interval * (sent[lane] / batch);
@@ -211,7 +212,7 @@ class RotationTest : public IngressFixture {
                 write(peer, frames);
                 ++pings;
             }
-            return pings == 4 * 768 && pongs == pings && received == sent;
+            return pings == 4 * 768 && pongs == pings && (archive || received == sent);
         }
 
         void reuse(QPool &queues) {
@@ -306,7 +307,7 @@ class RotationTest : public IngressFixture {
                 batches[i] = number(args[1 + i], 1, 64);
         }
 
-        void run(int lifetime, bool pressure, unsigned switches, bool shutdown) {
+        void run(int lifetime, bool pressure, unsigned switches, bool shutdown, bool archive) {
             rotations = switches;
             char certificate[] = "rotation-cert-XXXXXX";
             const int file = mkstemp(certificate);
@@ -342,6 +343,13 @@ class RotationTest : public IngressFixture {
             config.sCfg.cliCpus = {1, 3, 1, 3, 1, 3};
             config.sCfg.downstreamCpu = 2;
             config.time.wsLifetimeSeconds = pressure || shutdown ? 82800 : lifetime;
+            if (archive) {
+                config.saveTarget = SaveTargetEnum::Zip;
+                config.sCfg.savePath = ".";
+                config.time.fileDurationSeconds = 1;
+                interval = 3ms;
+                batches = {2, 48, 4, 24};
+            }
             QPool queues(config);
             SrbPool rings(config);
             std::atomic<bool> stop{};
@@ -353,6 +361,13 @@ class RotationTest : public IngressFixture {
             std::jthread consumer([&] {
                 check(feeder.run().has_value(), "queue admission");
             });
+            std::atomic<bool> collectorStop{};
+            std::jthread collector;
+            if (archive)
+                collector = std::jthread([&] {
+                    DataCollector sink(config, queues, collectorStop);
+                    check(sink.run().has_value(), "archival failure");
+                });
             std::vector<std::jthread> tasks;
             std::atomic<unsigned> active{};
             const auto begin = Clock::now();
@@ -388,8 +403,9 @@ class RotationTest : public IngressFixture {
                 if (pressure) {
                     if ((++iterations & 15) == 0) {
                         check(Clock::now() < begin + 40s, "concurrent burst timeout");
-                        drain(queues);
-                        if (!stop.load() && burst())
+                        if (!archive)
+                            drain(queues);
+                        if (!stop.load() && burst(archive))
                             stop.store(true, std::memory_order_release);
                     }
                     continue;
@@ -451,7 +467,18 @@ class RotationTest : public IngressFixture {
             tasks.clear();
             consumer.join();
             check(unlink(certificate) == 0, "release test certificate");
-            drain(queues);
+            if (archive) {
+                collectorStop.store(true, std::memory_order_release);
+                collector.join();
+                for (auto &[key, queue] : queues.qLookup)
+                    std::visit(
+                        [](auto &q) {
+                            check(q.empty(), "pending messages after final save");
+                        },
+                        queue
+                    );
+            } else
+                drain(queues);
             if (shutdown) {
                 std::cout << "Shutdown under pressure sent=" << sent[0] << " received=" << received[0]
                           << " status=" << failure.message() << std::endl;
@@ -466,14 +493,17 @@ class RotationTest : public IngressFixture {
                 return;
             }
             if (pressure) {
-                check(!failure.failed() && maxConcurrent == 4 && sent == received, "burst delivery failed");
+                check(
+                    !failure.failed() && maxConcurrent == 4 && (archive || sent == received),
+                    "burst delivery failed"
+                );
                 check(closes == 4 && pongs == 3072 && pongs == pings && ackPackets > pongs, "control starvation");
                 for (unsigned i = 0; i < 8; ++i)
                     check(accepted[i] == 1 - i % 2, "unexpected reconnect");
                 std::cout << "scheduled=" << originNs << " maxLate=" << maxLate.count() << std::endl;
-                std::cout << "Four concurrent WSS, sent=received [" << sent[0] << ',' << sent[1] << ',' << sent[2]
-                          << ',' << sent[3] << "] pongs=" << pongs << " RX=" << rxPackets << " ACK=" << ackPackets
-                          << std::endl;
+                std::cout << "Four concurrent WSS, " << (archive ? "sent [" : "sent=received [") << sent[0] << ','
+                          << sent[1] << ',' << sent[2] << ',' << sent[3] << "] pongs=" << pongs << " RX=" << rxPackets
+                          << " ACK=" << ackPackets << std::endl;
                 return;
             }
             check(!failure.failed() && maxConcurrent == 5 && done == 3 && sent == received, "rotation failed");
@@ -501,7 +531,8 @@ int main(int argc, char **argv) {
     if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
         return Client::worker(argv);
     int lifetime = 4;
-    const bool pressure = (argc == 2 || argc == 7) && std::string_view(argv[1]) == "burst";
+    const bool archive = argc == 2 && std::string_view(argv[1]) == "archive";
+    const bool pressure = archive || ((argc == 2 || argc == 7) && std::string_view(argv[1]) == "burst");
     const bool shutdown = argc == 2 && std::string_view(argv[1]) == "shutdown";
     unsigned rotations{};
     if (argc == 3 && std::string_view(argv[1]) == "reuse") {
@@ -519,5 +550,5 @@ int main(int argc, char **argv) {
     RotationTest test;
     if (pressure && argc == 7)
         test.schedule(argv + 2);
-    test.run(lifetime, pressure, rotations, shutdown);
+    test.run(lifetime, pressure, rotations, shutdown, archive);
 }
