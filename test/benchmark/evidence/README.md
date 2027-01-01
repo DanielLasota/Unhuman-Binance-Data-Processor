@@ -28,6 +28,8 @@ At 23:25 **final-shared** on 414df51 repeated this paired experiment. All 5,506 
 
 At 23:26 **final-stock** used the stock driver, stage probes on 414df51, no reference traffic and an 18 s rotation. Each of 8 flows landed on its predicted queue, with 2,960 matched TCP packets and 8 ARP. After rotation 5,992 of 5,999 were archived. All 7 extra publications matched overlap IDs and 2 rounded timestamps were ambiguous. All 4 Pongs reached the PMD within 41–73 µs of hardware RX. RX→SRB p50/p99 were 17.8 µs/2.29 ms. RX→QFeeder p50/p99 were 25.9 µs/14.69 ms. Peak PMD maintenance interval was 13.42 ms. Both runs had four HTTP 200 snapshots, a verified 10,152,982-byte B2 ZIP on the primary ENA and zero reported NIC errors, missing stamps or unexplained records. Both restored driver, routes, rules, hugepages and VFIO. Read the signed timing samples with the PHC bounds in Clock.tsv. Hardware RX does not establish sub-microsecond accuracy.
 
+Two more 35 s trials tested a separate QFeeder on the current two-core host, with all four clients on one logical CPU. PMD 1 and downstream 0 were unchanged. At 23:32 **split-2** (clients 2, QFeeder 3) published 7,872 and saved 7,868. At 23:33 **split-3** (clients 3, QFeeder 2) published 8,940 and saved 8,907. All 4 and 33 surplus publications matched overlap IDs. Each trial completed eight WSS sessions, four HTTP 200 snapshots and a 10,152,984-byte multipart ZIP verified by GET. Each passed both snapshot bridges and full network rollback. No NIC errors or missing stamps. In the two runs RX→SRB p50/p99 were 21.8 µs/0.935 ms and 15.5 µs/7.01 ms. RX→QFeeder p50/p99 were 25.8 µs/3.70 ms and 19.1 µs/7.01 ms. CPU times were 104.06 and 104.58 s. The instrumented service used 272/271 MB in cgroup samples during upload. The first trial's maximum maintenance gap was 21 ms. There is no controlled winner for four vCPUs. Keep the two receiver CPU default for that size.
+
 All four lanes used TLS 1.3, AES-128-GCM, SNI, hostname and certificate checks, scale 5 and SACK on trial6. During deliberate shutdown Binance could return Close 1000 and TCP FIN without TLS close_notify. OpenSSL recorded unexpected EOF (0xa000126, status 3). This is an unclean TLS close even when the stream was complete. Worker descriptors were inspected while connected. An offline `strace -ff -e trace=%network,execve,capset,prctl,sched_setaffinity` of RotationTest covered ten worker execs, with no worker network syscalls.
 
 **Resources.** Trial6 consumed 71.045 CPU seconds in 35.480 s. A systemd sample showed 70,160,384 bytes in memory.current, parent 39,692 KiB RSS at 95.8% CPU, workers 20,424–23,472 KiB each at 24.3–27.3%. Shared mappings overlap in RSS. The separate reservation was 128 × 2 MiB. Peak SRB was 165,506 bytes, minimum advertised window 1,009,504, peak pbuf count 34. Maximum worker timer and PMD maintenance gaps reached 60.14 and 51.00 ms during concurrent local testing. The 100 µs and 1 ms service targets are not wall-clock guarantees.
@@ -102,6 +104,8 @@ The busy median regressed. CPU time and context switches include startup and shu
 
 No custom AVX-512 code, PGO, hand-tuned TLS cipher order, TLS early data, session cache, fixed busy waits to fill bursts or kernel fallback was adopted. Hardware AES and VAES are CPU capabilities. OpenSSL provider dispatch, allocation cost and resumption benefit remain unquantified.
 
+A separate `EndToEndBenchmark adaptive depth 1000` streamed 10,000,000 measured payloads over one connection. All byte comparisons passed over multiple TCP sequence wraps. The peer sent 16,701,121 virtual packets (23,953,816,534 bytes including headers). Elapsed time was 13.405 s in the measurement window. No reported retransmissions or Zero Window, minimum advertised window 5,472 bytes, peak SRB 65,847 bytes, longest timer gap 414 µs and process maximum RSS 213,816 KiB. p99.99 was 558 µs despite p99 of 19.2 µs. See the wrap row in Replay.tsv.
+
 ### Compression and network contention
 
 [Upload.tsv](Upload.tsv) covers five groups of four identical 120,000-message depth runs at 400k/s. CPU 1 ran the worker. CPU 0 shared the virtual PMD, sender and SRB consumer with the compression and upload process. DataWriter compressed a synthetic 17 MiB hex payload at level 9 and S3Client uploaded a multipart ZIP. Each download matched a recompressed archive. Millisecond brackets verified that each replay fit entirely in its intended phase. All 2.4 million messages arrived in order.
@@ -113,7 +117,17 @@ No custom AVX-512 code, PGO, hand-tuned TLS cipher order, TLS early data, sessio
 | First 8 MiB PUT (curl2) | 400 | 18.49 µs | 4.79 ms |
 | After verification | 400 | 18.35 µs | 0.158 ms |
 
-This is a contention stress case. CPU 0 also generates traffic, so delays before packet arrival include missed sender slots. Actual production placement separates PMD and compression but shares QFeeder and compression. Sustained safety during uploads remains unproven.
+This is a contention stress case. CPU 0 also generates traffic, so delays before packet arrival include missed sender slots. The original four-CPU placement separates PMD and compression but shares QFeeder and compression. Sustained safety during uploads remains unproven.
+
+[Placement.tsv](Placement.tsv) compares 133 interleaved, successful four-stream replays on the same VM. The local PMD and TLS sender ran on CPU 0, QFeeder on 2 and receivers on 1 alone or 1 and 3. Compression ran continuously on the specified CPU. A separate process drove ZipWriter at level 9 on the first depth TSV messages through 1 MiB, assembled as a JSON array (1,049,177 input bytes, 230,859 ZIP bytes, member sample.json). CPU −1 denotes no compression. The timing windows use the same 768 batches and 3,072 verified Pongs as the scheduler test. The wait column starts just before publication. The q column measures virtual RX through QFeeder. MB/s includes completing the last ZIP after the test. It measures input bytes.
+
+| Four clients all on CPU 1 | Repeats | Median q p99 with ZIP on QFeeder CPU 2 → CPU 3 | Median peak SRB bytes | Median ZIP MB/s |
+| --- | ---: | ---: | ---: | ---: |
+| 2/48/4/24 every 500 µs | 9 | 4.11 → 0.217 ms | 56,640 → 11,712 | 3.10 → 5.21 |
+| 27/10/25/12 every 317 µs | 7 | 9.39 → 0.827 ms | 82,080 → 6,417 | 3.48 → 5.22 |
+| 64 each unpaced | 7 | 8.97 → 0.390 ms | 255,712 → 38,380 | 3.62 → 5.24 |
+
+Unpaced throughput improved from 0.989 to 1.124 Mmsg/s. Moving ZIP to a CPU already running two clients harmed RX (500 µs workload, 9.76 ms p99). Concentrating all clients on one CPU also increased maximum timer gaps. The new optional QFeeder pin separates it where a spare logical CPU exists. None of these measurements demonstrates throughput on eight vCPUs.
 
 ## Pressure and restart evidence
 

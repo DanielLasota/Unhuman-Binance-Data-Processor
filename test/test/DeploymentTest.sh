@@ -14,11 +14,13 @@ topology() {
     done
 }
 
-topology 1 2 2 | mapCpus | jq -e '.dpdkCpu==1 and .downstreamCpu==0 and .ingressCpus==[2,2,2,3,3,3]'
-topology 1 4 2 | mapCpus | jq -e '.dpdkCpu==4 and .downstreamCpu==5 and .ingressCpus==[0,2,0,1,3,0]'
+topology 1 2 2 | mapCpus | jq -e '.dpdkCpu==1 and .downstreamCpu==0 and .qFeederCpu==0 and .ingressCpus==[2,2,2,3,3,3]'
+topology 1 5 1 | mapCpus | jq -e '.qFeederCpu==4'
+topology 1 6 1 | mapCpus | jq -e '.qFeederCpu==5'
+topology 1 4 2 | mapCpus | jq -e '.dpdkCpu==4 and .downstreamCpu==5 and .qFeederCpu==6 and .ingressCpus==[0,2,0,1,3,0]'
 topology 2 4 1 | mapCpus | jq -e '.dpdkCpu==4 and .downstreamCpu==5 and .ingressCpus==[0,2,0,1,3,0]'
 topology 2 4 2 | awk -F, '{print $0 "," $3}' | mapCpus 1 |
-    jq -e '.dpdkCpu==12 and .downstreamCpu==13 and .ingressCpus==[4,6,4,5,7,4]'
+    jq -e '.dpdkCpu==12 and .downstreamCpu==13 and .qFeederCpu==14 and .ingressCpus==[4,6,4,5,7,4]'
 if topology 1 1 2 | mapCpus 2>/dev/null; then exit 1; fi
 
 memoryType() {

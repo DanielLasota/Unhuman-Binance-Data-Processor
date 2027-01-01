@@ -63,6 +63,14 @@ int main(int argc, char **argv) {
     assert(!load("\"prefix\":24", "\"prefix\":4294967297"));
     assert(!load("82800", "86399"));
     assert(!load("\"dpdkCpu\":1", "\"dpdkCpu\":0"));
+    auto shared = load("\"downstreamCpu\":0", "\"downstreamCpu\":5");
+    assert(shared && shared->sCfg.getQFeederCpu() == 5 && shared->prettyPrint().contains("qFeederCpu=5"));
+    auto separate = load("true", "true,\"qFeederCpu\":6");
+    assert(separate && separate->sCfg.getQFeederCpu() == 6 && separate->prettyPrint().contains("qFeederCpu=6"));
+    assert(!load("true", "true,\"qFeederCpu\":1"));
+    assert(!load("true", "true,\"qFeederCpu\":-1"));
+    assert(!load("true", "true,\"qFeederCpu\":99999"));
+    assert(!load("true", "true,\"qFeederCpu\":null"));
     assert(!load("downstreamCpu", "wrong"));
     assert(!load("[2,2,2,3,3,3]", "[2,3]"));
     assert(!load("[2,2,2,3,3,3]", "[2,2,2,3,3,null]"));

@@ -28,7 +28,7 @@ BinanceDataSink::BinanceDataSink(const DataSinkCfg &cfg):
         return;
     }
 
-    qFeeder = std::make_unique<QFeeder>(qPool, srbPool, this->cfg.sCfg.downstreamCpu, stopFlag);
+    qFeeder = std::make_unique<QFeeder>(qPool, srbPool, this->cfg.sCfg.getQFeederCpu(), stopFlag);
     streamSrv = std::make_unique<StreamSrv>(this->cfg, qPool, stopFlag, srbPool, failure);
     dataCollector = std::make_unique<DataCollector>(this->cfg, qPool, collectorStopFlag);
 

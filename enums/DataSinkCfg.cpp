@@ -72,7 +72,7 @@ std::string DataSinkCfg::prettyPrint() const {
            << "        snapshots=" << sCfg.snapshots << ",\n"
            << "        dpdk_nic=" << sCfg.dpdkNic.pci << ", non_dpdk_nic=" << sCfg.nonDpdkNic.pci << ",\n"
            << "        dpdkCpu=" << sCfg.dpdkCpu << ", immediateAck=" << sCfg.immediateAck << ",\n"
-           << "        downstreamCpu=" << sCfg.downstreamCpu << ",\n"
+           << "        downstreamCpu=" << sCfg.downstreamCpu << ", qFeederCpu=" << sCfg.getQFeederCpu() << ",\n"
            << "        ingressCpus=[";
     for (std::size_t i = 0; i < sCfg.cliCpus.size(); ++i)
         output << (i ? ", " : "") << sCfg.cliCpus[i];
@@ -107,6 +107,9 @@ std::expected<void, std::string> DataSinkCfg::validate() {
     if (sCfg.downstreamCpu < 0 || sCfg.downstreamCpu >= CPU_SETSIZE || sCfg.dpdkCpu < 0 ||
         sCfg.dpdkCpu >= CPU_SETSIZE || sCfg.downstreamCpu == sCfg.dpdkCpu || !instruments.coinMFutures.pairs.empty())
         return std::unexpected("Use separate PMD and downstream CPUs and only Spot / USD-M");
+    const auto feeder = sCfg.getQFeederCpu();
+    if (feeder < 0 || feeder >= CPU_SETSIZE || feeder == sCfg.dpdkCpu)
+        return std::unexpected("Use a valid QFeeder CPU separate from the PMD");
     for (std::size_t i = 0; i < cliIpKeys.size(); ++i) {
         if (sCfg.cliCpus[i] < 0 || sCfg.cliCpus[i] >= CPU_SETSIZE)
             return std::unexpected("Invalid Client CPU");
@@ -297,6 +300,8 @@ std::expected<DataSinkCfg, std::string> DataSinkCfg::fromFile(const std::string 
     read(settings, "uploadRetryIntervalS", r.uploadRetryIntervalS);
     read(settings, "emergencyRetryIntervalS", r.emergencyRetryIntervalS);
     read(settings, "downstreamCpu", r.downstreamCpu);
+    if (!settings["qFeederCpu"].error())
+        read(settings, "qFeederCpu", r.qFeederCpu.emplace());
     read(settings, "dpdkCpu", r.dpdkCpu);
     read(settings, "immediateAck", r.immediateAck);
     read(settings, "snapshots", r.snapshots);

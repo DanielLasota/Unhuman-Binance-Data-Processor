@@ -108,9 +108,9 @@ mapCpus() {
     awk -F, -v node="${1:-0}" '!/^#/ && $4+0==node { if (!seen[$2,$3]++) print $1; else siblings[++n]=$1 }
             END { for(i=1;i<=n;i++) print siblings[i] }' |
         jq -es 'if length >= 6 then
-            {downstreamCpu:.[5], dpdkCpu:.[4], ingressCpus:[.[0],.[2],.[0],.[1],.[3],.[0]]}
+            {downstreamCpu:.[5], qFeederCpu:(.[6] // .[5]), dpdkCpu:.[4], ingressCpus:[.[0],.[2],.[0],.[1],.[3],.[0]]}
         elif length >= 4 then
-            {downstreamCpu:.[0], dpdkCpu:.[1], ingressCpus:[.[2],.[2],.[2],.[3],.[3],.[3]]}
+            {downstreamCpu:.[0], qFeederCpu:(.[4] // .[0]), dpdkCpu:.[1], ingressCpus:[.[2],.[2],.[2],.[3],.[3],.[3]]}
         else error("At least four online CPUs are required") end'
 }
 
@@ -182,8 +182,9 @@ preflight() {
     checkSessions
     local cpus cpu node
     node=$(nicNode "$bdf")
-    cpus=$(jq -er '.sCfg | select((.ingressCpus|length)==6 and .dpdkCpu!=.downstreamCpu) |
-        [.dpdkCpu,.downstreamCpu,.ingressCpus[]] | unique[]' "$cfg") || fail "Invalid CPU mapping"
+    cpus=$(jq -er '.sCfg | (if has("qFeederCpu") then .qFeederCpu else .downstreamCpu end) as $feeder |
+        select((.ingressCpus|length)==6 and .dpdkCpu!=.downstreamCpu and .dpdkCpu!=$feeder) |
+        [.dpdkCpu,.downstreamCpu,$feeder,.ingressCpus[]] | unique[]' "$cfg") || fail "Invalid CPU mapping"
     while read -r cpu; do
         [[ "$cpu" =~ ^[0-9]+$ && -d /sys/devices/system/cpu/cpu$cpu &&
             (! -f /sys/devices/system/cpu/cpu$cpu/online || $(cat "/sys/devices/system/cpu/cpu$cpu/online") == 1) ]] ||

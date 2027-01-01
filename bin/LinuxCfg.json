@@ -86,6 +86,7 @@
     "uploadRetryIntervalS": 5,
     "emergencyRetryIntervalS": 3600,
     "downstreamCpu": 5,
+    "qFeederCpu": 6,
     "ingressCpus": [
       0,
       2,
