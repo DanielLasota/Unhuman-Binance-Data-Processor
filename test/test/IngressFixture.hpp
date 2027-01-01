@@ -135,6 +135,7 @@ class IngressFixture {
             auto &link = client->channel.get();
             link.peer = device.gateway;
             link.immediateAck = cfg.immediateAck;
+            link.cpu = cfg.cliCpus[client->lane];
             device.configure(link, client->slot);
             device.slots[client->slot].requested.store(&link);
             device.sync();

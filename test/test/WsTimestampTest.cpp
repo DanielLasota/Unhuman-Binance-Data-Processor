@@ -612,8 +612,23 @@ class WsTimestampTest : public IngressFixture {
                 ++descriptors;
             }
             check(!error && descriptors >= 2, "missing worker descriptors");
+            auto peer = std::make_unique<PacketLink>();
+            auto independent = std::make_unique<PacketLink>();
+            peer->cpu = channel().cpu;
+            independent->cpu = channel().cpu + 1;
+            device.slots[2].requested.store(independent.get());
+            device.sync();
+            check(!channel().sharedCpu && !independent->sharedCpu, "distinct CPUs");
+            device.slots[1].requested.store(peer.get());
+            device.sync();
+            check(channel().sharedCpu && peer->sharedCpu && !independent->sharedCpu, "overlapping client CPUs");
             send(frame("isolated"));
             expect("isolated", lastStamp);
+            check(peer->peerRx && !independent->peerRx && !channel().peerRx, "peer RX notification");
+            device.slots[1].requested.store(nullptr);
+            device.slots[2].requested.store(nullptr);
+            device.sync();
+            check(!channel().sharedCpu, "detached CPU still shared");
             disconnect();
         }
 

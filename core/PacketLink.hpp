@@ -83,8 +83,11 @@ struct PacketLink {
         std::uint32_t peer{};
         std::uint16_t port{};
         bool immediateAck{};
+        int cpu{-1};
         alignas(64) std::atomic<bool> stop{};
         std::atomic<ClientStatus> error{};
+        std::atomic<bool> sharedCpu{};
+        std::atomic<std::uint64_t> peerRx{};
         alignas(64) std::atomic<bool> open{};
         std::atomic<bool> received{};
         std::atomic<bool> shutdownNotice{};

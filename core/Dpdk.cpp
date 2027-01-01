@@ -204,8 +204,16 @@ void Dpdk::attach(unsigned slot, PacketLink *link) {
 void Dpdk::sync() {
     for (std::size_t i = 0; i < slots.size(); ++i) {
         auto *link = slots[i].requested.load(std::memory_order_acquire);
-        if (links[i] != link) {
+        if (links[i] != link) [[unlikely]] {
             links[i] = link;
+            for (auto *worker : links) {
+                if (!worker || worker->cpu < 0)
+                    continue;
+                const bool shared = std::ranges::any_of(links, [&](const auto *other) {
+                    return other && other != worker && other->cpu == worker->cpu;
+                });
+                worker->sharedCpu.store(shared, std::memory_order_relaxed);
+            }
             slots[i].active.store(link, std::memory_order_release);
         }
     }
@@ -263,6 +271,11 @@ void Dpdk::receive(rte_mbuf *packet, unsigned queue) {
             tcpVerified += (packet->ol_flags & RTE_MBUF_F_RX_L4_CKSUM_MASK) == RTE_MBUF_F_RX_L4_CKSUM_GOOD;
             rssPackets += (packet->ol_flags & RTE_MBUF_F_RX_RSS_HASH) != 0;
             deliver(*link, data, size, ns, queue);
+            if (link->sharedCpu.load(std::memory_order_relaxed)) {
+                for (auto *other : links)
+                    if (other && other != link && other->cpu == link->cpu)
+                        other->peerRx.store(tcpRx, std::memory_order_relaxed);
+            }
             return;
         }
     }

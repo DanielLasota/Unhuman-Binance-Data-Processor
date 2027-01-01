@@ -5,6 +5,7 @@
 #include "utils/TimeUtils.hpp"
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <sched.h>
 #include <spawn.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -88,6 +89,7 @@ void Client::run(Dpdk &device) {
         return;
     }
     link.immediateAck = cfg.immediateAck;
+    link.cpu = cfg.cliCpus[lane];
     device.configure(link, slot);
     device.attach(slot, &link);
     network = &device;
@@ -321,6 +323,8 @@ int Client::worker(char **argv) {
     using Clock = std::chrono::steady_clock;
     Clock::time_point stalled{}, closing{};
     ClientStatus status{};
+    unsigned idle{};
+    std::uint64_t served{};
     for (;;) {
         const bool stopping = link.stop.load(std::memory_order_acquire);
         const auto error = link.error.load(std::memory_order_acquire);
@@ -383,7 +387,16 @@ int Client::worker(char **argv) {
             tcp.poll();
             continue;
         }
-        ws.poll(pressure ? stage : publish, pressure && ws.pendingBytes() > freeHeld());
+        if (ws.poll(pressure ? stage : publish, pressure && ws.pendingBytes() > freeHeld()))
+            idle = 0;
+        else if ((++idle & 7) == 0 && link.sharedCpu.load(std::memory_order_relaxed)) {
+            const auto peer = link.peerRx.load(std::memory_order_relaxed);
+            if ((peer != served || idle >= 2048) && link.rx.empty()) {
+                served = peer;
+                idle = 0;
+                sched_yield();
+            }
+        }
     }
     link.open.store(false, std::memory_order_release);
     link.pongs = ws.pongs;

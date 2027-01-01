@@ -38,6 +38,11 @@ class RotationTest : public IngressFixture {
         unsigned pongs{};
         unsigned closes{};
         unsigned rotations{};
+        std::array<unsigned, 4> batches{64, 64, 64, 64};
+        std::chrono::microseconds interval{};
+        Clock::time_point origin{};
+        std::uint64_t originNs{};
+        std::chrono::nanoseconds maxLate{};
 
         static std::string event(unsigned lane, unsigned id) {
             const auto key = lane % 2 ? "depth@100ms" : "trade";
@@ -179,25 +184,34 @@ class RotationTest : public IngressFixture {
         }
 
         bool burst() {
-            constexpr unsigned batch = 64;
-            constexpr unsigned count = batch * 768;
             for (unsigned lane = 0; lane < 4; ++lane) {
                 const auto &peer = peers[2 * lane];
                 if (!peer || !peer->open || peer->closing)
                     return false;
             }
+            if (origin == Clock::time_point{}) {
+                originNs = epochNs();
+                origin = Clock::now();
+            }
             for (unsigned lane = 0; lane < 4; ++lane) {
                 auto &peer = *peers[2 * lane];
-                if (sent[lane] == count || sent[lane] - received[lane] >= 2048 || tcp_sndbuf(peer.tcp.pcb) < 16384)
+                const auto batch = batches[lane];
+                if (sent[lane] == 768 * batch || sent[lane] - received[lane] >= 2048 ||
+                    tcp_sndbuf(peer.tcp.pcb) < 16384)
+                    continue;
+                const auto due = origin + interval * (sent[lane] / batch);
+                if (interval != 0us && Clock::now() < due)
                     continue;
                 std::string frames;
                 for (unsigned i = 0; i < batch; ++i)
                     frames += frame(event(lane, ++sent[lane]));
                 frames += "\x89\x01X";
+                if (interval != 0us)
+                    maxLate = std::max(maxLate, Clock::now() - due);
                 write(peer, frames);
                 ++pings;
             }
-            return pings == 4 * count / batch && pongs == pings && received == sent;
+            return pings == 4 * 768 && pongs == pings && received == sent;
         }
 
         void reuse(QPool &queues) {
@@ -279,6 +293,19 @@ class RotationTest : public IngressFixture {
         }
 
     public:
+        void schedule(char **args) {
+            auto number = [](const char *text, unsigned minimum, unsigned maximum) {
+                unsigned value{};
+                const auto end = text + std::strlen(text);
+                auto [ptr, error] = std::from_chars(text, end, value);
+                check(error == std::errc{} && ptr == end && value >= minimum && value <= maximum, "burst schedule");
+                return value;
+            };
+            interval = std::chrono::microseconds(number(args[0], 0, 10000));
+            for (unsigned i = 0; i < 4; ++i)
+                batches[i] = number(args[1 + i], 1, 64);
+        }
+
         void run(int lifetime, bool pressure, unsigned switches, bool shutdown) {
             rotations = switches;
             char certificate[] = "rotation-cert-XXXXXX";
@@ -443,6 +470,7 @@ class RotationTest : public IngressFixture {
                 check(closes == 4 && pongs == 3072 && pongs == pings && ackPackets > pongs, "control starvation");
                 for (unsigned i = 0; i < 8; ++i)
                     check(accepted[i] == 1 - i % 2, "unexpected reconnect");
+                std::cout << "scheduled=" << originNs << " maxLate=" << maxLate.count() << std::endl;
                 std::cout << "Four concurrent WSS, sent=received [" << sent[0] << ',' << sent[1] << ',' << sent[2]
                           << ',' << sent[3] << "] pongs=" << pongs << " RX=" << rxPackets << " ACK=" << ackPackets
                           << std::endl;
@@ -473,7 +501,7 @@ int main(int argc, char **argv) {
     if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
         return Client::worker(argv);
     int lifetime = 4;
-    const bool pressure = argc == 2 && std::string_view(argv[1]) == "burst";
+    const bool pressure = (argc == 2 || argc == 7) && std::string_view(argv[1]) == "burst";
     const bool shutdown = argc == 2 && std::string_view(argv[1]) == "shutdown";
     unsigned rotations{};
     if (argc == 3 && std::string_view(argv[1]) == "reuse") {
@@ -485,8 +513,11 @@ int main(int argc, char **argv) {
         const auto end = argv[1] + std::strlen(argv[1]);
         auto [ptr, error] = std::from_chars(argv[1], end, lifetime);
         check(error == std::errc{} && ptr == end && lifetime >= 4 && lifetime <= 82800, "lifetime");
-    }
+    } else
+        check(argc == 1 || pressure || shutdown, "invalid arguments");
     assert(pinThread(0));
     RotationTest test;
+    if (pressure && argc == 7)
+        test.schedule(argv + 2);
     test.run(lifetime, pressure, rotations, shutdown);
 }

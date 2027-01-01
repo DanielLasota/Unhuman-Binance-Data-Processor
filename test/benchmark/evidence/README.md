@@ -84,6 +84,18 @@ A separate probe replay of 100k records per stream and 98,304 control-burst payl
 
 [SharedCpus.tsv](SharedCpus.tsv) covers six alternating passes of four simultaneous streams with 49,152 messages per lane. Clients 0/3 shared CPU 1 and 1/2 shared CPU 3, the PMD peer ran on 0 and QFeeder on 2. The measured window spans first virtual RX through final QFeeder read. A requested scheduler slice of 100 or 500 µs under SCHED_OTHER left the median p99 near 10 ms. Yielding after 64 idle polls changed p99 from 9.98 to 1.84 ms and median throughput from 1.052 to 1.158 Mmsg/s. Median message delay increased from 27.6 to 39.5 µs. These experimental binaries predate the last pressure fixes.
 
+Three subsequent tests on the a12dc00 pressure path used 768 TLS writes per lane and one Ping per write. All 384 runs verified the full input counts, IDs in order, 3,072 Pongs and successful close on four lanes. [Idle.tsv](Idle.tsv) sweeps yields after 8–1,024 empty polls against uninterrupted polling. [Notify.tsv](Notify.tsv) compares yielding periodically with a PMD counter hint checked every 1, 8 or 32 idle polls. In sparse 1 ms batches, the 8/2,048 hint policy needed 21,276 median involuntary switches per test versus 441,285 at fixed 64. System CPU time fell from 356 to 153 ms. An 8/8,192 variant needed 8,586 switches but offered less frequent service to silent peers.
+
+[HeldOut.tsv](HeldOut.tsv) changed the sizes and interval on fresh runs. Median per-run virtual RX→QFeeder times from ten interleaved passes are shown below. A shared CPU now yields on a peer hint every eight idle polls or after 2,048 quiet polls, provided the local RX ring is empty. Its 257 µs asymmetric p99 was 358 µs versus 612 µs at 8/8,192, with 9,285 versus 6,096 switches. These are scheduling hints on this 4-vCPU guest. Dedicated clients do not yield on empty reads.
+
+| Messages per batch and interval | Continuous polling p50 / p99 | 8/2,048 hint p50 / p99 | Baseline → hint Mmsg/s |
+| --- | ---: | ---: | ---: |
+| 24 each, unpaced | 12.2 µs / 9.81 ms | 18.9 µs / 0.87 ms | 0.920 → 1.044 |
+| 3 each, 257 µs | 170 µs / 11.05 ms | 7.61 µs / 0.58 ms | 0.0461 → 0.0467 |
+| 2/48/4/24, 257 µs | 16.0 µs / 9.78 ms | 17.2 µs / 0.36 ms | 0.298 → 0.304 |
+
+The busy median regressed. CPU time and context switches include startup and shutdown of all child processes. The throughput window starts at first virtual RX and ends at last QFeeder read. The due columns include sender backlog from the scheduled TLS write. The first two sweeps used 64 each unpaced, one each every millisecond, and 64/1/1/1 every millisecond. Replay with `RotationTest burst intervalUs n0 n1 n2 n3` in a probe build. Each lane sends 768 batches and retains the original due times on stalls. Timer gaps still reach milliseconds under contention.
+
 No custom AVX-512 code, PGO, hand-tuned TLS cipher order, TLS early data, session cache, fixed busy waits to fill bursts or kernel fallback was adopted. Hardware AES and VAES are CPU capabilities. OpenSSL provider dispatch, allocation cost and resumption benefit remain unquantified.
 
 ### Compression and network contention
@@ -136,6 +148,7 @@ out="$PWD/build/dpdk/release"
 "$out/EndToEndBenchmark" adaptive trade 45 5500000
 "$out/EndToEndBenchmark" immediate depth 50 450000
 "$out/RotationTest" burst
+"$out/RotationTest" burst 257 2 48 4 24
 "$out/RotationTest" 82800
 python3 -B test/benchmark/StageProbe.py instrument build/dpdk/probe
 ```
