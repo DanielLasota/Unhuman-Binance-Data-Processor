@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "benchmark"))
@@ -35,6 +36,54 @@ def generate(path, offset):
 
 
 class ArchiveAuditTest(unittest.TestCase):
+    def testZippedSnapshotBridges(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as output:
+            path = pathlib.Path(directory) / "snapshots"
+            generate(path, 0)
+            with self.assertRaisesRegex(SystemExit, "Missing snapshot bridge on 4"):
+                inspect(path, path, True)
+            for market in ["spot", "usd_m_futures"]:
+                for symbol in ["btcusdt", "ethusdt"]:
+                    name = f"binance_depth_snapshot_{market}_{symbol}_01-01-2026T01-01-00Z.json"
+                    (path / name).write_text(json.dumps(dict(lastUpdateId=3, _rq=1, _rc=2)))
+            with self.assertRaisesRegex(SystemExit, "Missing snapshot bridge on 2"):
+                inspect(path, path, True)
+            for item in path.glob("*snapshot_spot*.json"):
+                item.write_text(json.dumps(dict(lastUpdateId=2, _rq=1, _rc=2)))
+            for item in path.glob("*.json"):
+                with zipfile.ZipFile(item.with_suffix(".zip"), "x", zipfile.ZIP_DEFLATED) as archive:
+                    archive.write(item, item.name)
+                item.unlink()
+            self.assertEqual(len(inspect(path, path, True)), 8)
+            self.assertIn("bridge 1 btcusdt S 2 U 3 u 3", output.getvalue())
+            self.assertIn("bridge 3 ethusdt S 3 U 3 u 3", output.getvalue())
+            item = next(path.glob("*trade*.zip"))
+            raw = item.with_suffix(".json")
+            raw.write_text("[]")
+            with self.assertRaisesRegex(SystemExit, "Duplicate archive"):
+                inspect(path, None)
+            raw.unlink()
+            with zipfile.ZipFile(item, "a") as archive:
+                archive.writestr("another.json", "[]")
+            with self.assertRaisesRegex(SystemExit, "one matching JSON"):
+                inspect(path, None)
+            with zipfile.ZipFile(item, "w") as archive:
+                archive.writestr(raw.name, "[]")
+            with self.assertRaisesRegex(SystemExit, "nonempty message"):
+                inspect(path, None)
+
+    def testGapsRemainFailures(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as output:
+            path = pathlib.Path(directory) / "gap"
+            generate(path, 0)
+            item = next(path.glob("*trade*.json"))
+            rows = json.loads(item.read_text())
+            item.write_text(json.dumps(rows[::2]))
+            with self.assertRaisesRegex(SystemExit, "Discontinuities"):
+                inspect(path, None)
+            self.assertIn("missing_trade_ids 1", output.getvalue())
+            self.assertIn("rx_delta_ns 20000000", output.getvalue())
+
     def testMatchedEvents(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as output:
             left = pathlib.Path(directory) / "left"

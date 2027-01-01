@@ -95,8 +95,10 @@ jq --arg path "$dir/archives" '
 ' "$cfg" > "$dir/trial.json"
 bash dpdk.sh check "$dir/trial.json"
 bash dpdk.sh trial "$dir/trial.json" --temporary-unsafe-noiommu
-python3 -B test/benchmark/ArchiveAudit.py "$dir/archives"
+python3 -B test/benchmark/ArchiveAudit.py "$dir/archives" --require-bridges
 ```
+
+The audit reads ordinary JSON and single-member ZIPs in place. Use `--require-bridges` when checking snapshot recovery. Each continuous depth interval needs at least one saved snapshot covered by a diff. A new bridge never excuses a gap in the archives. Inspect a combined directory across restarts and check the pre- and post-restart directories individually.
 
 A trial runs for 35 s, retains the independent rollback timer and rolls back on exit. Verify four distinct receiving lanes, CID changes, port/queue counts and archive sequence checks. A quiet symbol can prevent cutover during a short trial. The marked no-IOMMU switch is never inferred from missing hardware.
 

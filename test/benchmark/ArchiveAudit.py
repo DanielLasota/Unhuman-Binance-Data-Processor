@@ -6,10 +6,11 @@ import pathlib
 import re
 import struct
 import sys
+import zipfile
 from StageProbe import rows, show
 
 
-pattern = re.compile(r"binance_(trade_stream|difference_depth_stream)_(spot|usd_m_futures)_(.+)_(.{20})\.json")
+pattern = re.compile(r"binance_(trade_stream|difference_depth_stream|depth_snapshot)_(spot|usd_m_futures)_(.+)_(.{20})\.(?:json|zip)")
 timestamp = "%d-%m-%YT%H-%M-%SZ"
 Times = collections.namedtuple("Times", "rx before published consumed", defaults=(None,) * 3)
 
@@ -30,23 +31,41 @@ def timings(trace):
         sys.exit("Published messages missing from consumer trace")
 
 
-def inspect(directory, trace):
+def load(path):
+    if path.suffix == ".json":
+        return json.loads(path.read_bytes())
+    with zipfile.ZipFile(path) as archive:
+        if archive.namelist() != [path.with_suffix(".json").name]:
+            sys.exit(f"Expected one matching JSON member in {path.name}")
+        return json.loads(archive.read(archive.infolist()[0]))
+
+
+def inspect(directory, trace, requireBridges=False):
     samples = collections.defaultdict(collections.deque)
     sources = collections.defaultdict(set)
     inputs = collections.defaultdict(list)
-    for path in directory.glob("binance_*.json"):
-        if path.name.startswith("binance_depth_snapshot"):
-            data = json.loads(path.read_text())
-            if not data["lastUpdateId"] or not 0 < data["_rq"] <= data["_rc"]:
-                sys.exit("Invalid snapshot timestamps or update ID")
-            print(path.name, "snapshot request ms", data["_rc"] - data["_rq"])
+    snapshots = collections.defaultdict(list)
+    seen = set()
+    for path in sorted(directory.glob("binance_*")):
+        if path.suffix not in (".json", ".zip"):
             continue
         match = pattern.fullmatch(path.name)
         if not match:
             sys.exit(f"Unexpected archive name {path.name}")
+        if path.stem in seen:
+            sys.exit(f"Duplicate archive {path.stem}")
+        seen.add(path.stem)
         kind, market, symbol, date = match.groups()
         lane = 2 * (market != "spot") + (kind != "trade_stream")
-        inputs[lane, symbol].append((datetime.datetime.strptime(date, timestamp), path))
+        at = datetime.datetime.strptime(date, timestamp)
+        if kind == "depth_snapshot":
+            data = load(path)
+            if data["lastUpdateId"] <= 0 or not 0 < data["_rq"] <= data["_rc"]:
+                sys.exit("Invalid snapshot timestamps or update ID")
+            print(path.name, "snapshot request ms", data["_rc"] - data["_rq"])
+            snapshots[lane, symbol].append(data["lastUpdateId"])
+        else:
+            inputs[lane, symbol].append((at, path))
     if set(lane for lane, _ in inputs) != set(range(4)):
         sys.exit("Expected all four WSS lanes")
     if trace:
@@ -65,7 +84,7 @@ def inspect(directory, trace):
         if not samples:
             sys.exit("Missing consumer trace")
     streams = {}
-    errors = ambiguous = 0
+    errors = ambiguous = unbridged = 0
     for (lane, symbol), files in sorted(inputs.items()):
         unit = 1000 if lane < 2 else 1000000
         trade = lane % 2 == 0
@@ -73,10 +92,15 @@ def inspect(directory, trace):
         last = None
         previous = 0
         messages = {}
-        broken = backwards = 0
+        broken = backwards = missing = 0
+        targets = collections.deque(sorted((s + int(lane == 1), s) for s in snapshots[lane, symbol]))
+        bridged = False
         offsets = []
         for _, path in sorted(files):
-            for message in json.loads(path.read_text()):
+            contents = load(path)
+            if not isinstance(contents, list) or not contents:
+                sys.exit(f"Expected nonempty message array in {path.name}")
+            for message in contents:
                 raw = message["data"]
                 if message["stream"] != name or raw["s"].lower() != symbol:
                     sys.exit(f"Misrouted record in {path.name}")
@@ -88,9 +112,19 @@ def inspect(directory, trace):
                         raw["U"] <= last + 1 <= key if lane == 1 else raw["pu"] == last and key > last
                     )
                     if not continuous:
+                        if not trade and not bridged:
+                            unbridged += 1
+                        bridged = False
                         broken += 1
+                        if trade:
+                            missing += max(0, key - last - 1)
                         if broken <= 3:
-                            print("gap", lane, symbol, last, key)
+                            print("gap", lane, symbol, last, key, "rx_delta_ns", (message["_E"] - previous) * unit)
+                while not trade and targets and targets[0][0] <= key:
+                    target, snapshot = targets.popleft()
+                    if raw["U"] <= target and not bridged:
+                        print("bridge", lane, symbol, "S", snapshot, "U", raw["U"], "u", key)
+                        bridged = True
                 last = key
                 event = raw.pop("E")
                 stamp = message["_E"]
@@ -110,7 +144,11 @@ def inspect(directory, trace):
                 offsets.append(times.rx - event * unit)
         errors += broken + (len(offsets) != len(messages))
         streams[lane, symbol] = messages
-        print(lane, name, "records", len(offsets), "breaks", broken, "time_regressions", backwards)
+        if not trade and not bridged:
+            unbridged += 1
+            print("missing snapshot bridge", lane, symbol)
+        summary = ("missing_trade_ids", missing) if trade else ()
+        print(lane, name, "records", len(offsets), "breaks", broken, "time_regressions", backwards, *summary)
         show("RX-E_ns", offsets)
     if trace:
         saved = {(lane, symbol, key) for (lane, symbol), messages in streams.items() for key in messages}
@@ -119,6 +157,8 @@ def inspect(directory, trace):
         print("unarchived ingress records including overlap", sum(len(v) for v in samples.values()),
               "ambiguous rounded timestamps", ambiguous, "unexplained", unexplained)
         errors += unexplained
+    if requireBridges and unbridged:
+        sys.exit(f"Missing snapshot bridge on {unbridged} depth intervals")
     if errors:
         sys.exit("Discontinuities in the archive")
     return streams
@@ -164,7 +204,8 @@ if __name__ == "__main__":
     parser.add_argument("--trace", type=pathlib.Path)
     parser.add_argument("--reference", type=pathlib.Path)
     parser.add_argument("--reference-trace", type=pathlib.Path)
+    parser.add_argument("--require-bridges", action="store_true")
     args = parser.parse_args()
-    current = inspect(args.archive, args.trace)
+    current = inspect(args.archive, args.trace, args.require_bridges)
     if args.reference:
         compare(current, inspect(args.reference, args.reference_trace))
