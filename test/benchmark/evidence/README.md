@@ -22,6 +22,8 @@ The [ENA PMD](https://doc.dpdk.org/guides/nics/ena.html) reported four queues pe
 | trial6, 16:56 | da68026, stock PMD, 18 Spot and 19 USD-M pairs | 26,446 / 26,446 | 74 files, 4,754 / 3,471 / 12,737 / 5,484 messages. RX 15,237, TX 8,865, no missed packets, descriptor errors, invalid stamps, pbuf failures, gaps or Zero Window. |
 | pair-check, 18:03 | 7ffeeeb with probes and isolated e5e39f9 reference, BTCUSDT, snapshots and B2 | 4,212 / 4,212 | 3,580 reference records matched payload and ID. 1,656 of 1,665 matched Spot trades differed in exchange E. Zero unexplained records. |
 
+On 2027-01-01 at 23:12 UTC, **final-live** on a12dc00 with probes ran alongside the same historical reference after both soaks ended. The live DPDK lanes saved 3,912/343/2,467/337 records, all 7,059 published. All 6,110 reference events matched by payload and ID. Only 7 of 3,336 Spot trades and none of 299 Spot depth events had equal E. All 2,475 matched USD-M events had equal E. There were 3,105 TCP packets, 5 ARP, 2,050 TX completions, no missed frames, invalid stamps or unexplained publications. The primary carried four HTTP 200 snapshots, one verified 10,152,984-byte multipart upload, reference traffic and management. Linux counters increased by 14,464,991/11,062,700 RX/TX bytes with zero drops. All four DPDK workers had zero socket descriptors. Both routes and rules matched exactly after rollback.
+
 All four lanes used TLS 1.3, AES-128-GCM, SNI, hostname and certificate checks, scale 5 and SACK on trial6. During deliberate shutdown Binance could return Close 1000 and TCP FIN without TLS close_notify. OpenSSL recorded unexpected EOF (0xa000126, status 3). This is an unclean TLS close even when the stream was complete. Worker descriptors were inspected while connected. An offline `strace -ff -e trace=%network,execve,capset,prctl,sched_setaffinity` of RotationTest covered ten worker execs, with no worker network syscalls.
 
 **Resources.** Trial6 consumed 71.045 CPU seconds in 35.480 s. A systemd sample showed 70,160,384 bytes in memory.current, parent 39,692 KiB RSS at 95.8% CPU, workers 20,424–23,472 KiB each at 24.3–27.3%. Shared mappings overlap in RSS. The separate reservation was 128 × 2 MiB. Peak SRB was 165,506 bytes, minimum advertised window 1,009,504, peak pbuf count 34. Maximum worker timer and PMD maintenance gaps reached 60.14 and 51.00 ms during concurrent local testing. The 100 µs and 1 ms service targets are not wall-clock guarantees.
@@ -38,6 +40,8 @@ ENA advertised RX hardware timestamps, dynamic offset 96, flag 8388608. All acce
 
 Trial5 RX→SRB p50/p99/max were 16.740/55.298/68.878 ms. RX→QFeeder was 20.432/61.615/77.901 ms. TCP→plaintext p50 was 26.4 µs, plaintext→frame 627 ns and frame→SRB 71 ns. First TCP callback→ACK generation p50/p99 was 11.3/68.2 µs, but first callback→PMD acceptance was 7.68/40.00 ms. Four Ping→PMD intervals spanned 11.9–31.6 ms. Concurrent soaks and process sharing dominated these trials. This is evidence of a scheduler bottleneck and a production risk.
 
+In final-live, the DPDK RX→SRB p50/p99 was 11.42/41.87 ms and RX→QFeeder 12.32/48.57 ms. The reference software RX→SRB was 2.69/27.17 ms and RX→QFeeder 12.68/41.59 ms. These whole-session summaries include different sample counts. Per-event results are in Pipeline.tsv. NIC→dispatch had a −3,545 ns median. Across 480 concurrent PHC reads the median midpoint difference was −8,374 ns with an 11,371.5 ns read bracket and maximum reported bound of 30,817 ns. No offset was subtracted. Maximum PMD maintenance gap was 24.91 ms and worker timer gap 60.10 ms with eight competing subscriptions.
+
 The historical comparison used the same pinned remote IPv4 per market with separate connections and NICs. The old code recorded Linux software RX timestamps in an isolated diagnostic export. [ArchiveAudit](../ArchiveAudit.py) pairs by market, stream, symbol and ID, checks content excluding E, and splits equal and unequal E. RX−E includes exchange timing, network conditions and clock uncertainty. RX→SRB and RX→QFeeder measure local delay from different hardware and software capture points. The paired results cannot establish a causal NIC latency advantage.
 
 ## Replay and tuning
@@ -48,6 +52,8 @@ The pre-migration e5e39f9 kernel loopback TLS→WS callback medians over 15 × 1
 | --- | --- | --- |
 | Linux TCP loopback | 8.998 (8.336–9.920) | 1.166 (1.120–1.213) |
 | DPDK net_ring with lwIP | 7.596 (7.370–8.124) | 0.950 (0.908–0.966) |
+
+After both long tests ended, seven new interleaved pairs on a12dc00 gave Linux medians 8.519/1.120 and DPDK 8.235/0.973. The DPDK ranges were 6.899–8.737 and 0.969–0.980 versus 8.321–9.821 and 1.103–1.212 for Linux. Both delivered every measured message. No local speed advantage was demonstrated.
 
 [Replay.tsv](Replay.tsv) uses a second harness. CPU 0 drives TLS, the virtual NIC and SRB drain. CPU 1 runs the worker. Each run warms 10,000 records, checks all bytes and order, counts accepted and consumed messages, and requires an empty SRB. The timestamps are synthetic packet enqueue times. p999 and p9999 denote p99.9 and p99.99, all in ns. Hardware cycles count the worker in user mode including polling. Bytes in MiB/s are payload. The bytes column covers virtual RX. An offered rate of zero means saturation. Saturation includes sender and receiver. These short runs do not establish long-term ENA capacity.
 
@@ -61,6 +67,10 @@ The pre-migration e5e39f9 kernel loopback TLS→WS callback medians over 15 × 1
 
 With a fixed record schedule, 7.0/0.65 Mmsg/s achieved 6.999/0.650. At 7.5/0.75 the rates were 7.271/0.731, with p99 sender lag of 1.88/16.54 ms. The initial service-time percentiles omit that backlog. Current paced runs also report scheduled record→consumption, keeping original due times for late records. Do not add separate percentiles.
 
+The fresh 3 × 450k sweep on a12dc00 saturated at 7.209/0.735 Mmsg/s, 537/5,284 worker cycles per message, 4,247/3,164 per packet. [Scheduled.tsv](Scheduled.tsv) includes queueing since the start of the TLS record's scheduled arrival. At 5.5M trades/s the median run p99 was 39.5 µs. At 7.0M it was 363 µs. At 7.5M it reached 1.66 ms and completed 7.30M/s. At 500k, 650k and 750k depth/s the corresponding p99s were 179 µs, 2.41 ms and 7.38 ms. At 750k throughput was 740k/s. The worst 750k run had p99 above 35 ms. These are short-run saturation observations.
+
+A separate probe replay of 100k records per stream and 98,304 control-burst payloads is included in Pipeline.tsv. The 1,024 burst Pongs had RX→driver p50/p99/max of 409/441/469 µs. All instrumented outputs matched PMD accepts. Probe overhead is substantial. The control test has no consumer trace. The adaptive tests time SRB reads in the local driver thread.
+
 | Decision and recorded experiment | Evidence |
 | --- | --- |
 | Adaptive delayed ACK with 50 µs flush target | Five held-out runs of 500k at 5M/450k. Adaptive versus immediate gave 36,903/477,829 versus 68,505/917,799 ACKs. p99 was 18.76/18.28 versus 20.14/19.53 µs. |
@@ -68,9 +78,26 @@ With a fixed record schedule, 7.0/0.65 Mmsg/s achieved 6.999/0.650. At 7.5/0.75 
 | Poll at most 16 packets, process immediately | Five 300k runs each at 4/8/16/32/64. Adaptive at 4 had 63/54 µs p99 against 19/19 at 16. At 64, trade throughput rose to 7.64 from 7.29, depth fell to 0.689 from 0.705. A shorter bound limits time between control checks. |
 | Keep pooled receive copies | Nine paired 500k runs. Custom pbuf ownership with 8,192 slots lowered 7.505/0.744 to 7.141/0.713 Mmsg/s and raised trade p99 from 18.21 to 20.26 µs. |
 | Keep ordinary copies and WS parser | Seven 300k runs each. Prefetch distances 1/2/4/8, bulk mbuf release, alternate copy, direct read and special-casing common frame headers had mixed throughput and tail results. No repeatable joint improvement established. |
-| Compare full depth windows before extracting stream names | A 19-symbol mismatch then cutover fixture made 6,038 calls, admitted 3,019 and reduced stream-name parses from 228,038 to 19. Equality and uniqueness retained. |
+| Compare full depth windows before extracting stream names | A 19-symbol mismatch then cutover fixture made 6,038 calls, admitted 3,019 and reduced stream-name parses from 228,038 to 19. In [12 interleaved runs](DepthCutover.tsv) the full 6,038 calls took 313.78 ms (311.07–329.64) before and 17.76 ms (17.40–18.39) after. Interleaving equality and uniqueness took 18.02 ms. CPU 1, 14,565,912 bytes, 3,000 mismatches per CID then 19 matches, exact FIFO and cutover checks. Only the queue operation was timed. |
+
+[Checksums.tsv](Checksums.tsv) compares synthetic mbufs marked GOOD for both IP and TCP against full lwIP rechecking in an isolated variant. Seven 300k pairs at saturation improved throughput from 7.277 to 7.482 M trades/s and 0.684 to 0.710 M depth/s. At 5.5M trades/s the p99 moved from 18.07 to 18.72 µs. At 500k depth/s scheduled p99 rose from 245 to 267 µs. The paced tail did not establish an advantage.
+
+[SharedCpus.tsv](SharedCpus.tsv) covers six alternating passes of four simultaneous streams with 49,152 messages per lane. Clients 0/3 shared CPU 1 and 1/2 shared CPU 3, the PMD peer ran on 0 and QFeeder on 2. The measured window spans first virtual RX through final QFeeder read. A requested scheduler slice of 100 or 500 µs under SCHED_OTHER left the median p99 near 10 ms. Yielding after 64 idle polls changed p99 from 9.98 to 1.84 ms and median throughput from 1.052 to 1.158 Mmsg/s. Median message delay increased from 27.6 to 39.5 µs. These experimental binaries predate the last pressure fixes.
 
 No custom AVX-512 code, PGO, hand-tuned TLS cipher order, TLS early data, session cache, fixed busy waits to fill bursts or kernel fallback was adopted. Hardware AES and VAES are CPU capabilities. OpenSSL provider dispatch, allocation cost and resumption benefit remain unquantified.
+
+### Compression and network contention
+
+[Upload.tsv](Upload.tsv) covers five groups of four identical 120,000-message depth runs at 400k/s. CPU 1 ran the worker. CPU 0 shared the virtual PMD, sender and SRB consumer with the compression and upload process. DataWriter compressed a synthetic 17 MiB hex payload at level 9 and S3Client uploaded a multipart ZIP. Each download matched a recompressed archive. Millisecond brackets verified that each replay fit entirely in its intended phase. All 2.4 million messages arrived in order.
+
+| Phase | Median completed k/s | Median virtual RX→consumer p99 | Median scheduled p99 |
+| --- | ---: | ---: | ---: |
+| Before | 400 | 17.97 µs | 0.157 ms |
+| Compression (deflate) | 319 | 19.76 µs | 78.12 ms |
+| First 8 MiB PUT (curl2) | 400 | 18.49 µs | 4.79 ms |
+| After verification | 400 | 18.35 µs | 0.158 ms |
+
+This is a contention stress case. CPU 0 also generates traffic, so delays before packet arrival include missed sender slots. Actual production placement separates PMD and compression but shares QFeeder and compression. Sustained safety during uploads remains unproven.
 
 ## Pressure and restart evidence
 
