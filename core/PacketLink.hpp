@@ -104,6 +104,7 @@ struct PacketLink {
         std::size_t heldMax{};
         std::uint32_t minWindow{0xffffffff};
         std::uint32_t peakPbufs{};
+        std::uint32_t peakBuffered{};
         std::uint32_t retransmissions{};
         std::uint32_t tcpDrops{};
         std::uint64_t maxTimerGapNs{};

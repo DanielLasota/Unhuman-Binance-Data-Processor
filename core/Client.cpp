@@ -220,7 +220,8 @@ ClientStatus Client::close() {
             << std::format(
                    "{} Closed | Client {} cid={} port={} status={} RX=[{},{},{},{}] TX={} busy={} unsent={} messages={} "
                    "SRBmax={} heldMax={} minCredit={} zero={} timerMaxNs={} ACK={} minRwnd={} pbufMax={} retransmit={} "
-                   "tcpDrops={} pongs={} timerChecks={} peerClose={} tlsShutdown={} tlsError=0x{:x} rxMissed={}\n",
+                   "tcpDrops={} pongs={} timerChecks={} peerClose={} tlsShutdown={} tlsError=0x{:x} rxMissed={} "
+                   "tcpBufferedMax={}\n",
                    getUtcIsoTs(),
                    slot / 2,
                    cid,
@@ -249,7 +250,8 @@ ClientStatus Client::close() {
                    link.peerClose,
                    link.tlsShutdown,
                    link.tlsError,
-                   link.rxMissed.load(std::memory_order_relaxed)
+                   link.rxMissed.load(std::memory_order_relaxed),
+                   link.peakBuffered
                )
             << std::flush;
     }
@@ -294,13 +296,21 @@ int Client::worker(char **argv) {
         return true;
     };
     std::string held;
-    held.reserve(SRB::capacity);
+    held.reserve(2 * SRB::capacity);
     std::size_t begin{};
+    const auto freeHeld = [&] {
+        return SRB::capacity - (held.size() - begin);
+    };
     const Ws::MessageHandler stage = [&](std::string_view payload, std::uint64_t ns) {
         if (shutdownNotice(payload, link))
             return true;
-        if (payload.size() + SRB::metaSize > SRB::capacity - held.size())
+        const auto total = payload.size() + SRB::metaSize;
+        if (total > freeHeld())
             return false;
+        if (held.size() + total > 2 * SRB::capacity) {
+            held.erase(0, begin);
+            begin = 0;
+        }
         const auto size = static_cast<std::uint32_t>(payload.size());
         held.append(reinterpret_cast<const char *>(&ns), sizeof(ns));
         held.append(reinterpret_cast<const char *>(&size), sizeof(size));
@@ -373,7 +383,7 @@ int Client::worker(char **argv) {
             tcp.poll();
             continue;
         }
-        ws.poll(pressure ? stage : publish, pressure && ws.pendingBytes() > SRB::capacity - held.size());
+        ws.poll(pressure ? stage : publish, pressure && ws.pendingBytes() > freeHeld());
     }
     link.open.store(false, std::memory_order_release);
     link.pongs = ws.pongs;

@@ -36,7 +36,9 @@ def instrument(destination):
     change("core/Tcp.cpp",
            ("tcp.link.tx.publish();",
             "StageProbe::outgoing(packet->bytes.data(), packet->size, packet->ns);", True),
-           ("tcp.segments[tcp.tail++", "StageProbe::receive(tcp.tail, pcb->rcv_nxt);", True),
+           ("if (tcp.buffered || lwip_stats.memp", "StageProbe::receive(tcp.tail, pcb->rcv_nxt);", True),
+           ("lastRead = backlog->stamps[(start + bytes - 1) % TCP_WND];",
+            "StageProbe::tcpNs = 0; StageProbe::lastStamp = lastRead;", False),
            ("tcp.lastRead = ns;",
             "StageProbe::tcpNs = StageProbe::arrivals[tcp.head % PBUF_POOL_SIZE]; StageProbe::lastStamp = ns;", False))
     change("core/Ws.cpp",

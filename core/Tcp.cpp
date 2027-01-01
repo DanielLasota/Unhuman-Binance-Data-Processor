@@ -7,6 +7,7 @@
 #include <netif/ethernet.h>
 #include <algorithm>
 #include <memory>
+#include <new>
 
 
 using namespace std::chrono_literals;
@@ -19,7 +20,10 @@ extern "C" u32_t sys_now() {
 }
 
 Tcp::Tcp(PacketLink &link):
-    link(link) {
+    link(link),
+    backlog(new (std::nothrow) Backlog) {
+    if (!backlog)
+        result = ClientStatus::TcpMemory;
 }
 
 void Tcp::initialize() {
@@ -131,6 +135,36 @@ err_t Tcp::transmit(netif *device, pbuf *data) {
     return ERR_OK;
 }
 
+bool Tcp::buffer(pbuf *data) {
+    if (!backlog || data->tot_len > TCP_WND - buffered)
+        return false;
+    unsigned offset = 0;
+    while (offset < data->tot_len) {
+        const auto pos = (start + buffered + offset) % TCP_WND;
+        const auto bytes = static_cast<u16_t>(std::min<unsigned>(data->tot_len - offset, TCP_WND - pos));
+        if (pbuf_copy_partial(data, backlog->bytes.data() + pos, bytes, offset) != bytes)
+            return false;
+        std::fill_n(backlog->stamps.data() + pos, bytes, incoming);
+        offset += bytes;
+    }
+    buffered += data->tot_len;
+    link.peakBuffered = std::max(link.peakBuffered, buffered);
+    pbuf_free(data);
+    return true;
+}
+
+int Tcp::drain(char *destination, int count) {
+    const auto bytes = std::min<unsigned>(count, buffered);
+    const auto first = std::min(bytes, TCP_WND - start);
+    std::memcpy(destination, backlog->bytes.data() + start, first);
+    if (first != bytes)
+        std::memcpy(destination + first, backlog->bytes.data(), bytes - first);
+    lastRead = backlog->stamps[(start + bytes - 1) % TCP_WND];
+    start = (start + bytes) % TCP_WND;
+    buffered -= bytes;
+    return bytes;
+}
+
 err_t Tcp::receive(void *arg, tcp_pcb *pcb, pbuf *data, err_t error) {
     auto &tcp = *static_cast<Tcp *>(arg);
     if (!data) {
@@ -141,7 +175,15 @@ err_t Tcp::receive(void *arg, tcp_pcb *pcb, pbuf *data, err_t error) {
         tcp.result = tcp.incoming ? ClientStatus::TcpMemory : ClientStatus::Timestamp;
         return ERR_MEM;
     }
-    tcp.segments[tcp.tail++ % tcp.segments.size()] = {data, tcp.incoming};
+    static_assert(PBUF_POOL_SIZE / 2 > TCP_OOSEQ_MAX_PBUFS);
+    if (tcp.buffered || lwip_stats.memp[MEMP_PBUF_POOL]->used >= PBUF_POOL_SIZE / 2) [[unlikely]] {
+        if (!tcp.buffer(data)) {
+            tcp.result = ClientStatus::TcpMemory;
+            return ERR_MEM;
+        }
+    } else {
+        tcp.segments[tcp.tail++ % tcp.segments.size()] = {data, tcp.incoming};
+    }
     if (tcp.link.immediateAck)
         tcp_ack_now(pcb);
     else if (pcb->flags & TF_ACK_DELAY)
@@ -155,7 +197,7 @@ int Tcp::read(BIO *bio, char *destination, int count) {
     auto &tcp = *static_cast<Tcp *>(BIO_get_data(bio));
     if (count <= 0)
         return 0;
-    if (tcp.head == tcp.tail) {
+    if (tcp.head == tcp.tail && !tcp.buffered) {
         if (tcp.eof || !tcp.pcb)
             return 0;
         BIO_set_retry_read(bio);
@@ -179,6 +221,8 @@ int Tcp::read(BIO *bio, char *destination, int count) {
             ++tcp.head;
         }
     }
+    if (copied < limit && tcp.buffered) [[unlikely]]
+        copied += tcp.drain(destination + copied, limit - copied);
     auto *pcb = tcp.pcb;
     if (!pcb) [[unlikely]]
         return copied;
@@ -219,7 +263,7 @@ BIO *Tcp::makeBio() {
                 BIO_meth_set_ctrl(type, [](BIO *bio, int cmd, long, void *) -> long {
                     if (cmd == BIO_CTRL_EOF) {
                         const auto &tcp = *static_cast<Tcp *>(BIO_get_data(bio));
-                        return tcp.eof && tcp.head == tcp.tail;
+                        return tcp.eof && tcp.head == tcp.tail && !tcp.buffered;
                     }
                     return cmd == BIO_CTRL_FLUSH;
                 }))

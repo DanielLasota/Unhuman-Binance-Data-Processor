@@ -317,17 +317,8 @@ class WsTimestampTest : public IngressFixture {
             disconnect(ClientStatus::Tls);
         }
 
-        void pingDuringPressure() {
-            using namespace std::string_view_literals;
-            const std::string padding(950000, 'q');
-            check(ring.putNowait(padding, 1), "SRB padding");
-            start(Market::Spot, StreamType::TradeStream, false);
-            send(frame("before"));
-            const auto before = lastStamp;
-            send(frame(R"({ "stream" : "!serverShutdown", "data":{"e":"serverShutdown"} })"));
-            send(frame("between"));
-            const auto between = lastStamp;
-            send("\x89\x01p"sv);
+        void requirePong() {
+            send("\x89\x01p");
             std::string pong;
             const auto deadline = Clock::now() + 1s;
             while (pong.size() < 7 && Clock::now() < deadline) {
@@ -339,6 +330,55 @@ class WsTimestampTest : public IngressFixture {
                     static_cast<unsigned char>(pong[1]) == 0x81 && (pong[2] ^ pong[6]) == 'p',
                 "Pong starved behind SRB watermark"
             );
+        }
+
+        void partialDrain() {
+            const auto payload = [](unsigned id) {
+                return std::string(SRB::capacity / 4 - SRB::metaSize, static_cast<char>('a' + id));
+            };
+            std::array<std::uint64_t, 20> stamps{};
+            for (unsigned i = 0; i < 4; ++i) {
+                stamps[i] = i + 1;
+                check(ring.putNowait(payload(i), stamps[i]), "SRB padding");
+            }
+            start(Market::Spot, StreamType::TradeStream, false);
+            unsigned consumed = 0;
+            for (unsigned i = 4; i < stamps.size(); ++i) {
+                if (i >= 8) {
+                    expect(payload(consumed), stamps[consumed]);
+                    ++consumed;
+                    until([&] {
+                        return ring.usedByProducer() == SRB::capacity;
+                    });
+                }
+                send(frame(payload(i)));
+                until([&] {
+                    return server->pcb && !server->pcb->unacked && !server->pcb->unsent;
+                });
+                stamps[i] = lastStamp;
+                if (i >= 7)
+                    requirePong();
+            }
+            for (; consumed < stamps.size(); ++consumed)
+                expect(payload(consumed), stamps[consumed]);
+            check(stopClient() == ClientStatus::Ok, "partial-drain close");
+            check(
+                channel().messages == 16 && channel().heldMax == SRB::capacity && channel().pongs == 13 && ring.empty(),
+                "partial-drain accounting"
+            );
+            disconnect();
+        }
+
+        void pingDuringPressure() {
+            const std::string padding(950000, 'q');
+            check(ring.putNowait(padding, 1), "SRB padding");
+            start(Market::Spot, StreamType::TradeStream, false);
+            send(frame("before"));
+            const auto before = lastStamp;
+            send(frame(R"({ "stream" : "!serverShutdown", "data":{"e":"serverShutdown"} })"));
+            send(frame("between"));
+            const auto between = lastStamp;
+            requirePong();
             check(client->rotationRequested(), "missed shutdown notice during pressure");
             send(frame("held"));
             const auto stamp = lastStamp;
@@ -418,6 +458,65 @@ class WsTimestampTest : public IngressFixture {
             Ws overflow;
             assert(!overflow.parseFrames(frame(std::string(SRB::capacity, 'x')), unexpected, 1));
             assert(overflow.status() == ClientStatus::RingFull);
+        }
+
+        void smallSegments() {
+            start(Market::Spot, StreamType::TradeStream, false);
+            const std::string padding(SRB::capacity - SRB::metaSize, 'p');
+            const auto message = [](unsigned id) {
+                std::string text(96, 'z');
+                std::memcpy(text.data(), &id, sizeof(id));
+                return text;
+            };
+            const auto waitForAck = [&] {
+                until([&] {
+                    return server->pcb && !server->pcb->unacked && !server->pcb->unsent;
+                });
+                return lastStamp;
+            };
+            constexpr unsigned count = 8000;
+            std::vector<std::uint64_t> stamps(count);
+            for (unsigned round = 0; round < 2; ++round) {
+                send(frame(padding));
+                const auto first = waitForAck();
+                send(frame(padding));
+                const auto second = waitForAck();
+                for (unsigned i = 0; i < count; ++i) {
+                    const auto before = rxPackets;
+                    const bool outOfOrder = i == 4200;
+                    if (outOfOrder) {
+                        reorder = true;
+                        send(frame(message(round * count + i)));
+                        check(held && reorder, "expected withheld packet");
+                        ++i;
+                    }
+                    send(frame(message(round * count + i)));
+                    until([&] {
+                        return server->pcb && !server->pcb->unsent && ((i & 127) != 127 || !server->pcb->unacked);
+                    });
+                    pump();
+                    check(rxPackets == before + 1 + outOfOrder, "expected one TLS record per packet");
+                    stamps[i] = lastStamp;
+                    if (outOfOrder)
+                        stamps[i - 1] = lastStamp;
+                }
+                waitForAck();
+                expect(padding, first);
+                expect(padding, second);
+                for (unsigned i = 0; i < count; ++i)
+                    expect(message(round * count + i), stamps[i]);
+                check(ring.empty(), "duplicate after small-segment recovery");
+            }
+            check(stopClient() == ClientStatus::Ok, "small-segment close");
+            check(
+                channel().messages == 2 * (count + 2) && channel().heldMax == SRB::capacity &&
+                    channel().peakBuffered > TCP_WND / 2 && channel().peakPbufs < PBUF_POOL_SIZE && !channel().rxMissed,
+                "small-segment accounting"
+            );
+            std::cout << "Recovery with " << 2 * count << " small packets, peak pbufs=" << channel().peakPbufs
+                      << " buffered=" << channel().peakBuffered
+                      << " min advertised bytes=" << (minimumWindow << TCP_RCV_SCALE) << '\n';
+            disconnect();
         }
 
         void backpressure(bool recover) {
@@ -700,6 +799,10 @@ int main(int argc, char **argv) {
         test.rejectCertificate(mode == "hostname");
     else if (mode == "ping")
         test.pingDuringPressure();
+    else if (mode == "partial")
+        test.partialDrain();
+    else if (mode == "small")
+        test.smallSegments();
     else if (mode == "large")
         test.largeMessage();
     else if (mode == "silent")
