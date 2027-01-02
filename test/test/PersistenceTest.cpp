@@ -1,4 +1,4 @@
-#include "test/test/IngressFixture.hpp"
+#include "test/test/LoopbackHttps.hpp"
 #include "core/DataCollector.hpp"
 #include "core/EmergencySender.hpp"
 #include "core/QPool.hpp"
@@ -6,21 +6,7 @@
 #include "core/ZipWriter.hpp"
 
 
-namespace {
-std::string destination;
 namespace fs = std::filesystem;
-}
-
-extern "C" CURLcode __real_curl_easy_perform(CURL *handle);
-
-extern "C" CURLcode __wrap_curl_easy_perform(CURL *handle) {
-    auto *rule = curl_slist_append(nullptr, destination.c_str());
-    check(rule && curl_easy_setopt(handle, CURLOPT_CONNECT_TO, rule) == CURLE_OK, "HTTPS redirect");
-    const auto result = __real_curl_easy_perform(handle);
-    check(curl_easy_setopt(handle, CURLOPT_CONNECT_TO, nullptr) == CURLE_OK, "redirect release");
-    curl_slist_free_all(rule);
-    return result;
-}
 
 class PersistenceTest : public IngressFixture {
     private:
@@ -160,7 +146,6 @@ class PersistenceTest : public IngressFixture {
             config.saveTarget = SaveTargetEnum::Backblaze;
             config.blobConnParams =
                 BlobConnParams{"dummy", "fixture", "https://s3.us-west-001.backblazeb2.com", "test"};
-            assert(initializeNetwork());
             start(Market::Spot, StreamType::TradeStream, false);
             std::jthread primary([&] {
                 upload();
@@ -186,7 +171,7 @@ int main(int argc, char **argv) {
     if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
         return Client::worker(argv);
     assert(argc == 3 && pinThread(0));
-    destination = std::string("::127.0.0.1:") + argv[1];
+    useLoopbackHttps(argv[1]);
     PersistenceTest test;
     test.run(argv[2]);
 }

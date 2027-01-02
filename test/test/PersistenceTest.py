@@ -13,12 +13,18 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+if not __debug__:
+    sys.exit("Run this test with Python assertions enabled")
+
+
 requests = collections.Counter()
 uploads = {}
 cancelled = set()
 completed = set()
 snapshots = set()
 errors = []
+checkpoints = []
+retry = {}
 
 
 class Loopback(ThreadingHTTPServer):
@@ -66,8 +72,11 @@ class Server(BaseHTTPRequestHandler):
                 ("fapi.binance.com", "/fapi/v1/depth?symbol=BTCUSDT&limit=1000"),
             }
             snapshots.add(host)
+            if cloud:
+                checkpoints.append(time.time_ns())
             time.sleep(0.05)
-            return self.respond(200, b'{"lastUpdateId":123,"bids":[],"asks":[]}')
+            update = 16000 if cloud else 123
+            return self.respond(200, json.dumps(dict(lastUpdateId=update, bids=[], asks=[])).encode())
         assert host == "s3.us-west-001.backblazeb2.com"
         assert self.headers["Authorization"].startswith("AWS4-HMAC-SHA256 Credential=dummy/")
         assert "/us-west-001/s3/aws4_request" in self.headers["Authorization"]
@@ -78,6 +87,19 @@ class Server(BaseHTTPRequestHandler):
         if not parsed.query:
             assert self.command == "PUT"
             requests[name] += 1
+            if cloud:
+                assert name.startswith("binance_") and "/" not in name and name not in uploads
+                if not retry and not name.startswith("binance_depth_snapshot_"):
+                    retry[name] = body
+                    checkpoints.append(time.time_ns())
+                    return self.respond(503)
+                if name in retry:
+                    assert body == retry[name]
+                uploads[name] = body
+                self.respond(200)
+                if name in retry or name.startswith("binance_depth_snapshot_"):
+                    checkpoints.append(time.time_ns())
+                return
             if name == "retry" and requests[name] <= 10:
                 return self.respond(503)
             if name == "success":
@@ -112,7 +134,26 @@ class Server(BaseHTTPRequestHandler):
         pass
 
 
-binary, cert, key = sys.argv[1:]
+def verifyCloud(directory, start, end, log):
+    from ZipPipelineTest import verify
+    assert not list(directory.iterdir())
+    assert len(snapshots) == 2 and len(checkpoints) == 6 and len(retry) == 1
+    assert len(requests) == len(uploads) and requests[next(iter(retry))] == 2
+    assert sum(requests.values()) == len(uploads) + 1
+    for name, body in uploads.items():
+        (directory / (name + ".zip")).write_bytes(body)
+    assert len(list(directory.glob("binance_depth_snapshot_*.zip"))) == 2
+    for market, first in (("SPOT", 16001), ("USD_M_FUTURES", 16000)):
+        assert f"Snapshot bridge {market} btcusdt U={first} u={first}" in log
+    streams = verify(directory, start, end, True)
+    for records in streams.values():
+        assert records[1][2].rx < min(checkpoints) <= max(checkpoints) < records[len(records)][2].rx
+    print("Both REST bridges and the byte-identical retry completed during all four WSS streams")
+
+
+binary, cert, key, *mode = sys.argv[1:]
+assert mode in ([], ["cloud"])
+cloud = mode == ["cloud"]
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain(cert, key)
 tls.sni_callback = lambda connection, host, context: setattr(connection, "serverName", host)
@@ -120,11 +161,22 @@ with Loopback(("127.0.0.1", 0), Server) as server, tempfile.TemporaryDirectory()
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
-    subprocess.run([binary, str(server.server_port), folder], check=True, timeout=45)
+    if cloud:
+        start = time.time_ns()
+        result = subprocess.run([binary, "cloud", str(server.server_port)], cwd=folder, timeout=45,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        end = time.time_ns()
+        print(result.stdout)
+        result.check_returncode()
+    else:
+        subprocess.run([binary, str(server.server_port), folder], check=True, timeout=45)
     server.shutdown()
     worker.join()
     assert not errors
     directory = pathlib.Path(folder)
+    if cloud:
+        verifyCloud(directory, start, end, result.stdout)
+        sys.exit(0)
     assert (directory / "local.json").read_bytes() == b"[1,2,3]"
     assert (directory / "stale.json.part").read_bytes() == b"keep"
     assert readArchive((directory / "local.zip").read_bytes(), "local") == [1, 2, 3]

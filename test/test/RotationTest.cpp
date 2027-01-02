@@ -1,6 +1,7 @@
-#include "test/test/IngressFixture.hpp"
+#include "test/test/LoopbackHttps.hpp"
 #include "core/DataCollector.hpp"
 #include "core/QFeeder.hpp"
+#include "core/SnapshotSrv.hpp"
 #include "core/StreamSrv.hpp"
 #include <openssl/pem.h>
 #include <charconv>
@@ -350,6 +351,17 @@ class RotationTest : public IngressFixture {
                 interval = 3ms;
                 batches = {2, 48, 4, 24};
             }
+            if (!httpsDestination.empty()) {
+                config.saveTarget = SaveTargetEnum::Backblaze;
+                config.sCfg.nonDpdkNic.address = "127.0.0.2";
+                config.blobConnParams =
+                    BlobConnParams{"dummy", "fixture", "https://s3.us-west-001.backblazeb2.com", "test"};
+                config.sCfg.snapshots = true;
+                config.sCfg.uploadRetryIntervalS = 1;
+                config.time.snapshotIntervalSeconds = 3600;
+                config.time.fileDurationSeconds = 2;
+                interval = 12ms;
+            }
             QPool queues(config);
             SrbPool rings(config);
             std::atomic<bool> stop{};
@@ -362,6 +374,12 @@ class RotationTest : public IngressFixture {
                 check(feeder.run().has_value(), "queue admission");
             });
             std::atomic<bool> collectorStop{};
+            std::jthread snapshots;
+            if (!httpsDestination.empty())
+                snapshots = std::jthread([&] {
+                    SnapshotSrv service(config, stop, queues);
+                    check(service.run().has_value(), "snapshot failure");
+                });
             std::jthread collector;
             if (archive)
                 collector = std::jthread([&] {
@@ -466,7 +484,8 @@ class RotationTest : public IngressFixture {
             }
             tasks.clear();
             consumer.join();
-            check(unlink(certificate) == 0, "release test certificate");
+            if (snapshots.joinable())
+                snapshots.join();
             if (archive) {
                 collectorStop.store(true, std::memory_order_release);
                 collector.join();
@@ -479,6 +498,7 @@ class RotationTest : public IngressFixture {
                     );
             } else
                 drain(queues);
+            check(unlink(certificate) == 0, "release test certificate");
             if (shutdown) {
                 std::cout << "Shutdown under pressure sent=" << sent[0] << " received=" << received[0]
                           << " status=" << failure.message() << std::endl;
@@ -531,7 +551,9 @@ int main(int argc, char **argv) {
     if (argc == 6 && std::string_view(argv[0]) == "UnhumanClient")
         return Client::worker(argv);
     int lifetime = 4;
-    const bool archive = argc == 2 && std::string_view(argv[1]) == "archive";
+    if (argc == 3 && std::string_view(argv[1]) == "cloud")
+        useLoopbackHttps(argv[2]);
+    const bool archive = !httpsDestination.empty() || (argc == 2 && std::string_view(argv[1]) == "archive");
     const bool pressure = archive || ((argc == 2 || argc == 7) && std::string_view(argv[1]) == "burst");
     const bool shutdown = argc == 2 && std::string_view(argv[1]) == "shutdown";
     unsigned rotations{};
