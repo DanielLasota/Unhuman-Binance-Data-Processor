@@ -15,4 +15,7 @@ struct sCfg {
         std::array<int, 6> cliCpus{};
         std::array<std::string, 6> cliIps{};
         std::string caFile;
+        std::string wsNic;
+        std::string snapshotNic;
+        std::string bucketNic;
 };

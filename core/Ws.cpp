@@ -49,7 +49,13 @@ bool containsToken(std::string_view value, std::string_view expected) {
 }
 }
 
-Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds, const std::string &ip):
+Ws::Ws(
+    const std::string &url,
+    const std::string &caFile,
+    int connectTimeoutSeconds,
+    const std::string &ip,
+    const std::string &wsNic
+):
     deadline(std::chrono::steady_clock::now() + std::chrono::seconds(connectTimeoutSeconds)) {
     initializeNetwork();
     std::string transportUrl = url;
@@ -96,23 +102,17 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
         "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
         "\r\nSec-WebSocket-Version: 13\r\n\r\n";
     output.reserve(65536);
-    handle = curl_easy_init();
-    multi = curl_multi_init();
-    if (!handle || !multi) {
-        if (handle)
-            curl_easy_cleanup(handle);
-        if (multi)
-            curl_multi_cleanup(multi);
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> easy(curl_easy_init(), curl_easy_cleanup);
+    std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> transport(curl_multi_init(), curl_multi_cleanup);
+    if (!easy || !transport)
         throw std::bad_alloc();
-    }
-    configureHttp(handle, transportUrl, caFile, connectTimeoutSeconds);
+    handle = easy.get();
+    multi = transport.get();
+    configureHttp(handle, transportUrl, caFile, connectTimeoutSeconds, wsNic);
     if (resolve &&
         (curl_easy_setopt(handle, CURLOPT_RESOLVE, resolve.get()) != CURLE_OK ||
-         curl_easy_setopt(handle, CURLOPT_PROXY, "") != CURLE_OK)) {
-        curl_multi_cleanup(multi);
-        curl_easy_cleanup(handle);
+         curl_easy_setopt(handle, CURLOPT_PROXY, "") != CURLE_OK))
         throw std::runtime_error("Cannot configure WebSocket IP");
-    }
     curl_easy_setopt(handle, CURLOPT_CONNECT_ONLY, 1L);
 #ifdef _WIN32
     if (curl_easy_setopt(
@@ -130,26 +130,19 @@ Ws::Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeco
                     ? CURL_SOCKOPT_OK
                     : CURL_SOCKOPT_ERROR;
             }
-        ) != CURLE_OK) {
-        curl_multi_cleanup(multi);
-        curl_easy_cleanup(handle);
+        ) != CURLE_OK)
         throw std::runtime_error("Cannot configure WebSocket receive buffer");
-    }
 #elif defined(__linux__)
     receiveTimestamp.loopback = loopback;
     if (curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, configureWsTls) != CURLE_OK ||
         curl_easy_setopt(handle, CURLOPT_SOCKOPTDATA, &receiveTimestamp) != CURLE_OK ||
-        curl_easy_setopt(handle, CURLOPT_SOCKOPTFUNCTION, enableWsTimestamp) != CURLE_OK) {
-        curl_multi_cleanup(multi);
-        curl_easy_cleanup(handle);
+        curl_easy_setopt(handle, CURLOPT_SOCKOPTFUNCTION, enableWsTimestamp) != CURLE_OK)
         throw WsTimestampError("Cannot configure WebSocket SO_TIMESTAMPING_NEW or TLS read-ahead");
-    }
 #endif
-    if (curl_multi_add_handle(multi, handle) != CURLM_OK) {
-        curl_multi_cleanup(multi);
-        curl_easy_cleanup(handle);
+    if (curl_multi_add_handle(multi, handle) != CURLM_OK)
         throw std::runtime_error("Cannot initialize transport");
-    }
+    easy.release();
+    transport.release();
 }
 
 Ws::~Ws() {

@@ -21,7 +21,13 @@ class WsTimestampError : public std::runtime_error {
 class Ws {
     public:
         using MessageHandler = std::function<void(std::string_view, std::uint64_t)>;
-        Ws(const std::string &url, const std::string &caFile, int connectTimeoutSeconds, const std::string &ip = {});
+        Ws(
+            const std::string &url,
+            const std::string &caFile,
+            int connectTimeoutSeconds,
+            const std::string &ip = {},
+            const std::string &wsNic = {}
+        );
         ~Ws();
         Ws(const Ws &) = delete;
         Ws &operator=(const Ws &) = delete;

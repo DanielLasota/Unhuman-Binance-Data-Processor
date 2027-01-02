@@ -133,6 +133,11 @@ Priority is investigation value, not measured bottleneck rank.
 
 Config path / `savePath` resolve from cwd; `sourcePath` is absolute display metadata. Relative `blobConnParamsEnv` resolves from JSON directory. BlobConnParams owns credential parsing: explicit JSON endpoint/bucket > file > environment filling absent fields (not present-but-empty values). URLFactory owns raw `@trade` / `@depth@100ms` URLs and uppercases only a local REST pair copy.
 
+On Linux, `sCfg.wsNic`, `snapshotNic` and `bucketNic` select local interfaces for both WebSocket CIDs, REST downloads
+and all S3 requests (including spool recovery), respectively. JSON interface indices resolve to names at startup.
+[Network.cpp](core/Network.cpp) sets `CURLOPT_INTERFACE` with the `if!` prefix only for nonempty names.
+Omitted or empty settings keep OS routing. Windows requires empty or omitted settings.
+
 The six optional [WebSocket IP fields](README.md#configuration) in `sCfg` accept one IPv4 or IPv6 address per stream.
 Empty or omitted fields preserve normal resolution. [Client.cpp](core/Client.cpp) indexes `cliIps` and `cliCpus`
 with the same `apSrbIdx` for both CIDs. The order is Spot, USD-M and COIN-M trades, then depth in the same market order.

@@ -12,7 +12,8 @@ class S3Client {
         explicit S3Client(
             BlobConnParams blobConnParams,
             std::string caFile = {},
-            const std::atomic<bool> *stopFlag = nullptr
+            const std::atomic<bool> *stopFlag = nullptr,
+            std::string bucketNic = {}
         );
         void uploadExistingFile(const std::filesystem::path &filePath);
         void uploadZippedJsonedString(
@@ -48,5 +49,6 @@ class S3Client {
         std::string service = "s3";
         std::string host;
         std::string caFile;
+        std::string bucketNic;
         const std::atomic<bool> *stopFlag;
 };

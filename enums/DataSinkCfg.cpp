@@ -11,6 +11,7 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <net/if.h>
 #endif
 
 
@@ -68,11 +69,24 @@ std::string DataSinkCfg::prettyPrint() const {
     output << "],\n";
     for (std::size_t i = 0; i < cliIpKeys.size(); ++i)
         output << "        " << cliIpKeys[i] << "=" << jsonQuote(sCfg.cliIps[i]) << ",\n";
-    output << "        caFile=" << jsonQuote(sCfg.caFile) << "\n    )\n)";
+    output << "        wsNic=" << jsonQuote(sCfg.wsNic) << ",\n"
+           << "        snapshotNic=" << jsonQuote(sCfg.snapshotNic) << ",\n"
+           << "        bucketNic=" << jsonQuote(sCfg.bucketNic) << ",\n"
+           << "        caFile=" << jsonQuote(sCfg.caFile) << "\n    )\n)";
     return output.str();
 }
 
 void DataSinkCfg::validate() {
+    for (const auto *nic : {&sCfg.wsNic, &sCfg.snapshotNic, &sCfg.bucketNic}) {
+        if (nic->empty())
+            continue;
+#ifdef __linux__
+        if (nic->contains('\0') || !if_nametoindex(nic->c_str()))
+            throw std::invalid_argument("Invalid network interface: " + *nic);
+#else
+        throw std::invalid_argument("Network interface selection requires Linux");
+#endif
+    }
     for (std::size_t i = 0; i < cliIpKeys.size(); ++i) {
         const auto &ip = sCfg.cliIps[i];
         in6_addr address{};
@@ -210,6 +224,23 @@ DataSinkCfg DataSinkCfg::fromFile(const std::string &path) {
         if (!sCfg[key].error())
             throw std::invalid_argument(std::string("Removed sCfg setting: ") + key);
     auto &r = cfg.sCfg;
+    auto readNic = [&](const char *key, std::string &nic) {
+#ifdef __linux__
+        if (sCfg[key].is_int64()) {
+            unsigned index{};
+            readInt(sCfg, key, index);
+            char name[IF_NAMESIZE];
+            if (!if_indextoname(index, name))
+                throw std::invalid_argument(std::string("Invalid sCfg.") + key);
+            nic = name;
+            return;
+        }
+#endif
+        readString(sCfg, key, nic);
+    };
+    readNic("wsNic", r.wsNic);
+    readNic("snapshotNic", r.snapshotNic);
+    readNic("bucketNic", r.bucketNic);
     readString(sCfg, "savePath", r.savePath);
     readBool(sCfg, "showLogo", r.showLogo);
     readInt(sCfg, "connTimeOutS", r.connTimeOutS);

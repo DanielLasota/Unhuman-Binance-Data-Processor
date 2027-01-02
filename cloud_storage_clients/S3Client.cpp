@@ -43,9 +43,15 @@ std::string xmlEscape(std::string_view value) {
 }
 }
 
-S3Client::S3Client(BlobConnParams blobConnParams, std::string caFile, const std::atomic<bool> *stopFlag):
+S3Client::S3Client(
+    BlobConnParams blobConnParams,
+    std::string caFile,
+    const std::atomic<bool> *stopFlag,
+    std::string bucketNic
+):
     blobConnParams(std::move(blobConnParams)),
     caFile(std::move(caFile)),
+    bucketNic(std::move(bucketNic)),
     stopFlag(stopFlag) {
     this->blobConnParams.loadEnvironment();
     const auto &p = this->blobConnParams;
@@ -83,7 +89,8 @@ HttpResponse S3Client::request(
         cleanup ? 5 : 120,
         *blobConnParams.backblazeAccessKeyId + ':' + *blobConnParams.backblazeSecretAccessKey,
         "aws:amz:" + region + ':' + service,
-        cleanup ? nullptr : stopFlag
+        cleanup ? nullptr : stopFlag,
+        bucketNic
     );
 }
 

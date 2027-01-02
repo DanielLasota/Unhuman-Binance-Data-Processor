@@ -12,7 +12,13 @@ void secureRandom(void *data, std::size_t size);
 std::string websocketAccept(std::string_view key);
 std::string base64(std::string_view data);
 std::string urlEncode(std::string_view value);
-void configureHttp(CURL *handle, const std::string &url, const std::string &caFile, long timeoutSeconds);
+void configureHttp(
+    CURL *handle,
+    const std::string &url,
+    const std::string &caFile,
+    long timeoutSeconds,
+    const std::string &nic = {}
+);
 
 struct HttpResponse {
         long status = 0;
@@ -29,5 +35,6 @@ HttpResponse httpRequest(
     long timeoutSeconds = 120,
     const std::string &credentials = {},
     const std::string &signature = {},
-    const std::atomic<bool> *stopFlag = nullptr
+    const std::atomic<bool> *stopFlag = nullptr,
+    const std::string &nic = {}
 );

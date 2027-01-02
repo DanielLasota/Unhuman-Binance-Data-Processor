@@ -8,6 +8,9 @@
 #include <iostream>
 #include <memory>
 #include <thread>
+#ifdef __linux__
+#include <net/if.h>
+#endif
 
 
 namespace {
@@ -121,8 +124,14 @@ class WsTimestampTest {
                     socket != CURL_SOCKET_BAD,
                 "Missing client socket"
             );
+            char nic[IF_NAMESIZE]{};
+            socklen_t length = sizeof(nic);
+            require(
+                getsockopt(socket, SOL_SOCKET, SO_BINDTODEVICE, nic, &length) == 0 && std::string_view(nic) == "lo",
+                "WebSocket not bound to loopback"
+            );
             int flags = 0;
-            socklen_t length = sizeof(flags);
+            length = sizeof(flags);
             require(
                 getsockopt(socket, SOL_SOCKET, SO_TIMESTAMPING_NEW, &flags, &length) == 0 &&
                     flags == (SOF_TIMESTAMPING_RX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE),
@@ -163,7 +172,11 @@ int main() {
         server && listener && BIO_do_accept(listener.get()) > 0 && BIO_get_accept_port(listener.get()),
         "Cannot listen on loopback"
     );
-    Ws client(std::string("wss://127.0.0.1:") + BIO_get_accept_port(listener.get()), wsCert, 10);
+    sCfg cfg;
+#ifdef __linux__
+    cfg.wsNic = "lo";
+#endif
+    Ws client(std::string("wss://127.0.0.1:") + BIO_get_accept_port(listener.get()), wsCert, 10, {}, cfg.wsNic);
     std::string peerIp;
     client.onOpen = [&](std::string_view ip) { peerIp = ip; };
     std::jthread handshake(upgrade, server.get(), listener.get());

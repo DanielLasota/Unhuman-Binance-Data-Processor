@@ -20,7 +20,7 @@ void Client::run() {
         try {
             const auto idx = apSrbIdx(ap.market, ap.streamType);
             pinThread(sCfg.cliCpus[idx]);
-            ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS, sCfg.cliIps[idx]);
+            ws = std::make_unique<Ws>(url, sCfg.caFile, sCfg.connTimeOutS, sCfg.cliIps[idx], sCfg.wsNic);
             ws->onOpen = [this](std::string_view ip) {
                 std::cout << std::format(
                     "{} Starting | {:<15} {:<23} | cid={} | ip={}\n",

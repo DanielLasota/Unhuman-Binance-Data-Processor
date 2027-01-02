@@ -91,7 +91,15 @@ std::string urlEncode(std::string_view value) {
     return result;
 }
 
-void configureHttp(CURL *handle, const std::string &url, const std::string &caFile, long timeoutSeconds) {
+void configureHttp(
+    CURL *handle,
+    const std::string &url,
+    const std::string &caFile,
+    long timeoutSeconds,
+    const std::string &nic
+) {
+    if (!nic.empty() && curl_easy_setopt(handle, CURLOPT_INTERFACE, ("if!" + nic).c_str()) != CURLE_OK)
+        throw std::runtime_error("Cannot configure network interface: " + nic);
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, std::min(timeoutSeconds, 15L));
@@ -114,13 +122,14 @@ HttpResponse httpRequest(
     long timeoutSeconds,
     const std::string &credentials,
     const std::string &signature,
-    const std::atomic<bool> *stopFlag
+    const std::atomic<bool> *stopFlag,
+    const std::string &nic
 ) {
     initializeNetwork();
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
     if (!handle)
         throw std::bad_alloc();
-    configureHttp(handle.get(), url, caFile, timeoutSeconds);
+    configureHttp(handle.get(), url, caFile, timeoutSeconds, nic);
     std::string methodString(method);
     curl_easy_setopt(handle.get(), CURLOPT_CUSTOMREQUEST, methodString.c_str());
     if (method != "GET") {

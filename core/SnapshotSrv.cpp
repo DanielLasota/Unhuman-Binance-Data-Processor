@@ -38,7 +38,7 @@ void SnapshotSrv::run() {
 std::string SnapshotSrv::requestSnapshotWithTimestamps(const AssetParams &ap) const {
     auto url = URLFactory::getDifferenceDepthSnapshotUrl(ap);
     auto requestTs = roundEpochNsToMs(epochNs());
-    auto resp = httpRequest(url, "GET", {}, {}, cfg.sCfg.caFile, 10, {}, {}, &stopFlag);
+    auto resp = httpRequest(url, "GET", {}, {}, cfg.sCfg.caFile, 10, {}, {}, &stopFlag, cfg.sCfg.snapshotNic);
     auto recvTs = roundEpochNsToMs(epochNs());
     simdjson::dom::parser parser;
     auto document = parser.parse(resp.body).value();

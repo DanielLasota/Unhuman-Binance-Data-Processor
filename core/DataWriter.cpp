@@ -57,7 +57,12 @@ std::filesystem::path ArchiveOutput::finish() {
 DataWriter::DataWriter(const DataSinkCfg &cfg):
     cfg(cfg) {
     if (cfg.saveTarget == SaveTargetEnum::Backblaze)
-        s3Client = std::make_unique<S3Client>(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.sCfg.caFile);
+        s3Client = std::make_unique<S3Client>(
+            cfg.blobConnParams.value_or(BlobConnParams{}),
+            cfg.sCfg.caFile,
+            nullptr,
+            cfg.sCfg.bucketNic
+        );
 }
 
 void DataWriter::saveData(std::string_view data, const std::string &dir, const std::string &fName) {
@@ -119,7 +124,7 @@ void DataWriter::sendZippedJson(std::string_view data, const std::string &dir, c
 }
 
 bool DataWriter::uploadExistingFile(const std::filesystem::path &filePath, const std::atomic<bool> *stopFlag) {
-    S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.sCfg.caFile, stopFlag);
+    S3Client uploadClient(cfg.blobConnParams.value_or(BlobConnParams{}), cfg.sCfg.caFile, stopFlag, cfg.sCfg.bucketNic);
     for (int attempt = 1; attempt <= 5; ++attempt) {
         if (stopFlag && stopFlag->load(std::memory_order_acquire))
             return false;

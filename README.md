@@ -246,6 +246,19 @@ Configuration keeps the Python field names, converted to camelCase:
 
 The JSON settings section is named `sCfg` (case-sensitive); its C++ counterpart is `cfg.sCfg`. The former JSON key `runtime` is no longer read. Timeouts, retry intervals and CPU assignments are required; other omitted settings retain their defaults.
 
+On Linux, set these optional `sCfg` fields independently using an interface name (`"ens6"`) or a numeric index
+(`3`) from `ip link show`. The sink resolves indices to names at startup and rejects unknown interfaces.
+An empty string or omitted field keeps system routing. Use empty strings or omit these fields on Windows.
+
+| Field | Connections |
+| --- | --- |
+| `wsNic` | All WebSocket streams, including reconnects and rotations |
+| `snapshotNic` | Binance REST snapshot downloads |
+| `bucketNic` | All Backblaze uploads, including snapshots, multipart operations and spool recovery |
+
+Configure routes on the host and enable hardware RX timestamps on the WebSocket interface.
+These settings leave system DNS and other processes unchanged.
+
 Each WebSocket stream has an optional IP in `sCfg`.
 
 | Market | Trade | Depth |
