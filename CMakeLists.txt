@@ -48,7 +48,7 @@ target_compile_options(ubdp_options INTERFACE
 )
 
 add_library(ingress STATIC core/Client.cpp core/Dpdk.cpp core/Tcp.cpp core/Ws.cpp)
-target_link_libraries(ingress PUBLIC ubdp_options lwip ${runtimeLibs} PRIVATE PkgConfig::dpdk)
+target_link_libraries(ingress PUBLIC ubdp_options lwip ${runtimeLibs} PRIVATE PkgConfig::dpdk PkgConfig::psx)
 
 add_executable(UnhumanBinanceDataProcessor
     bin/Main.cpp

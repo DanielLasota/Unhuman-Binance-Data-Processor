@@ -7,6 +7,9 @@
 #include <rte_timer.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
+#include <linux/capability.h>
+#include <sys/psx_syscall.h>
+#include <sys/syscall.h>
 #include <algorithm>
 #include <bit>
 #include <filesystem>
@@ -151,6 +154,13 @@ bool Dpdk::start(const sCfg &cfg) {
     txBase = initial.opackets;
     const bool mapped = queues > 1 && readRss(info.reta_size, info.hash_key_size);
     maintenanceTicks = std::max<std::uint64_t>(1, rte_get_timer_hz() / 1000);
+    __user_cap_header_struct header{_LINUX_CAPABILITY_VERSION_3, 0};
+    __user_cap_data_struct caps[2]{};
+    if (psx_set_sensitivity(PSX_ERROR) ||
+        psx_syscall3(SYS_capset, reinterpret_cast<long>(&header), reinterpret_cast<long>(caps), 0)) {
+        std::cout << "Cannot drop device initialization capabilities\n";
+        return false;
+    }
     std::cout << "ENA running queues=" << queues << " RX/TX=" << rx << '/' << tx << " RSS readback=" << mapped
               << " HW timestamp offset=" << timestampOffset << " flag=" << timestampFlag
               << " RX count=" << rte_eth_rx_queue_count(port, 0)

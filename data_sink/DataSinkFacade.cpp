@@ -81,7 +81,8 @@ void BinanceDataSink::run() {
         return;
     }
     if (!launch<&BinanceDataSink::dataCollector>(collectorThread) || !launch<&BinanceDataSink::qFeeder>(feederThread) ||
-        !launch<&BinanceDataSink::streamSrv>(streamThread) || !launch<&BinanceDataSink::snapshotSrv>(snapshotThread) ||
+        !launch<&BinanceDataSink::streamSrv>(streamThread) || !streamSrv->waitForNetwork() ||
+        !launch<&BinanceDataSink::snapshotSrv>(snapshotThread) ||
         !launch<&BinanceDataSink::emergencySender>(emergencyThread)) {
         failure.fail("Cannot start sink worker");
         requestStop();

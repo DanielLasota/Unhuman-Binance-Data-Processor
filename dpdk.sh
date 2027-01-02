@@ -507,7 +507,7 @@ case ${1:-status} in
     init) initConfig "${3:-}" ;;
     install)
         sudo dnf install -y jq ethtool pciutils iproute acl kmod util-linux gcc14 gcc14-c++ \
-            ninja-build python3-pip pkgconf-pkg-config
+            ninja-build python3-pip pkgconf-pkg-config libcap-devel
         if [[ -d /sys/devices/system/node/node1 ]]; then sudo dnf install -y numactl-devel; fi
         bash "$project/install.sh"
         buildDpdk

@@ -49,5 +49,6 @@ endfunction()
 
 configureDependencies()
 find_package(PkgConfig REQUIRED)
+pkg_check_modules(psx REQUIRED IMPORTED_TARGET libpsx>=2.72)
 pkg_check_modules(dpdk REQUIRED IMPORTED_TARGET libdpdk>=26.11)
 set_property(TARGET PkgConfig::dpdk PROPERTY INTERFACE_COMPILE_OPTIONS "-include;rte_config.h;$<$<CONFIG:Debug>:-mssse3>")

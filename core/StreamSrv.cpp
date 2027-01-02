@@ -23,12 +23,20 @@ StreamSrv::StreamSrv(
     failure(failure) {
 }
 
+bool StreamSrv::waitForNetwork() {
+    initialized.wait();
+    return !failure.failed();
+}
+
 WorkerResult StreamSrv::run() {
     Dpdk network;
-    if (qPool.qLookup.size() > 4 || !network.start(cfg.sCfg)) {
-        failure.fail("DPDK ENA initialization failed, hardware RX timestamps required");
+    const bool ready = qPool.qLookup.size() <= 4 && network.start(cfg.sCfg);
+    if (!ready) {
+        failure.fail("DPDK ENA initialization failed, check hardware RX timestamps and device privileges");
         stopFlag.store(true, std::memory_order_release);
-    } else {
+    }
+    initialized.count_down();
+    if (ready) {
         std::atomic<unsigned> active{};
         struct Controller {
                 pthread_t thread{};
