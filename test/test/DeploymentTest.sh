@@ -3,13 +3,30 @@ set -Eeuo pipefail
 
 source ./dpdk.sh
 
+for action in bind run confirm; do
+    [[ $(deploymentMode "$action" fixture.json) == safe ]]
+    [[ $(deploymentMode "$action" fixture.json --accept-unsafe-noiommu) == noiommu ]]
+    if (deploymentMode "$action") 2>/dev/null; then exit 1; fi
+    if (deploymentMode "$action" fixture.json --accept-unsafe-noiommu extra) 2>/dev/null; then exit 1; fi
+    for flag in --temporary-unsafe-noiommu --accept-unsafe-noiommuX temporary noiommu; do
+        if (deploymentMode "$action" fixture.json "$flag") 2>/dev/null; then exit 1; fi
+    done
+done
+
+status=$'CapInh: 0000\nCapPrm: 0000\nCapEff: 0000\nCapAmb: 0000\nNoNewPrivs: 1'
+unprivileged <(echo "$status") <(echo "$status")
+for field in CapInh CapPrm CapEff CapAmb NoNewPrivs; do
+    if unprivileged <(echo "$status") <(sed "/^$field:/s/ .*/ 2/" <<<"$status"); then exit 1; fi
+    if unprivileged <(echo "$status") <(sed "/^$field:/d" <<<"$status"); then exit 1; fi
+done
+
 (
     fixture=$(mktemp -d)
     pci=$fixture/secondary
     members=$fixture/group/devices
     unsafeFile=$fixture/unsafe
     cleanupGroup() {
-        for path in "$pci/iommu_group" "$members/device0" "$members/device1" "$unsafeFile"; do
+        for path in "$pci/iommu_group" "$members/device0" "$members/device1" "$unsafeFile" "$fixture/group/name"; do
             if [[ -L $path || -f $path ]]; then unlink "$path"; fi
         done
         rmdir "$members" "$fixture/group" "$pci" "$fixture/primary" "$fixture"
@@ -22,10 +39,16 @@ source ./dpdk.sh
     ln -s "$fixture/primary" "$members/device0"
     if isolatedGroup "$pci"; then exit 1; fi
     ln -s "$pci" "$members/device1"
+    if singleMember "$pci"; then exit 1; fi
     if isolatedGroup "$pci"; then exit 1; fi
     unlink "$members/device0"
+    singleMember "$pci"
     isolatedGroup "$pci"
     echo N > "$unsafeFile"
+    isolatedGroup "$pci"
+    echo vfio-noiommu > "$fixture/group/name"
+    if isolatedGroup "$pci"; then exit 1; fi
+    echo isolated > "$fixture/group/name"
     isolatedGroup "$pci"
     echo Y > "$unsafeFile"
     if isolatedGroup "$pci"; then exit 1; fi

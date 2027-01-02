@@ -4,7 +4,7 @@ Linux x86-64 market data sink for two AWS ENA interfaces. The sink records raw B
 
 [Runtime map](MAP.md) · [Measurements and production limits](test/benchmark/evidence/README.md) · [Configuration template](bin/LinuxCfg.json)
 
-**Deployment gate.** This branch has received all four live streams with ENA hardware RX timestamps. The tested EC2 VM exposes no IOMMU group. Normal binding refuses it. Temporary unisolated DMA tests do not qualify a machine for production.
+**Deployment gate.** All four streams have run on ENA with hardware RX timestamps. The default launch requires DMA isolation. The tested VM lacks an IOMMU group. [Continuous operation without IOMMU](#continuous-operation-without-iommu) requires explicit risk acceptance. The [short diagnostic](#temporary-no-iommu-diagnostic) always rolls back.
 
 ## Data path
 
@@ -26,7 +26,7 @@ The PMD steers by the actual TCP tuple even when RSS collides. Workers exchange 
 
 Use Amazon Linux 2023 with systemd-networkd, IMDSv2, Intel x86-64, the two existing ENIs and an unprivileged application account with sudo. Keep SSH, the default route, DNS, NTP and IMDS on device 0. Assign one private IPv4 per ENI. Device 1 needs a valid subnet gateway, outbound TCP 443 and a return path through the VPC. Confirm egress independently for that address. A public address on device 0 alone does not establish this. The scripts create no AWS resources.
 
-A production host needs an isolated VFIO group for device 1, a 2 MiB hugetlbfs at `/dev/hugepages`, ENA RX timestamp capability, sufficient NUMA-local memory and synchronized time. Verify these on the actual host. Consult the [ENA PMD guide](https://doc.dpdk.org/guides/nics/ena.html), [VFIO requirements](https://doc.dpdk.org/guides/linux_gsg/linux_drivers.html) and [AWS time synchronization guidance](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configure-ec2-ntp.html).
+Use an isolated VFIO group for device 1 whenever available. Both launch modes need a 2 MiB hugetlbfs at `/dev/hugepages`, ENA RX timestamp capability, sufficient NUMA-local memory and synchronized time. Verify these on the actual host. Consult the [ENA PMD guide](https://doc.dpdk.org/guides/nics/ena.html), [VFIO requirements](https://doc.dpdk.org/guides/linux_gsg/linux_drivers.html) and [AWS time synchronization guidance](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configure-ec2-ntp.html).
 
 Run the following from the repository root. Installation provisions system packages, Intel oneAPI 2025.3, CMake 4.1.2 and a local DPDK 26.11 build. CMake pins lwIP 2.2.1, curl, zlib and simdjson by digest. Release uses Intel C++26, `-O3 -xHost -fp-model=precise -qopt-streaming-stores=never`. Rebuild on the target CPU.
 
@@ -65,9 +65,9 @@ sudo journalctl -u unhuman-dpdk.service -n 100 --no-pager
 sudo bash dpdk.sh confirm "$cfg"
 ```
 
-Before unbinding, the script checks the real primary route, IMDS device numbers, both NIC identities, CPU mapping, active TCP sessions and source routing. The unprivileged `check` reports a production block separately so that it can also validate a trial configuration. Root verifies that the sole IOMMU group member is the chosen secondary PCI function and unsafe VFIO is disabled. Production repeats the check after loading VFIO, after binding, on reuse, on launch and on confirmation.
+Before unbinding, the script checks the real primary route, IMDS device numbers, both NIC identities, CPU mapping, active TCP sessions and source routing. The unprivileged `check` reports the default IOMMU gate separately. By default root verifies that the sole IOMMU group member is the chosen secondary PCI function and unsafe VFIO is disabled. It repeats the check after loading VFIO, after binding, on reuse, on launch and on confirmation.
 
-A root-owned rollback copy and a **180 s** systemd timer precede any driver change. The script reserves 128 additional 2 MiB pages on the ENA node and grants access to the secondary VFIO group. It leaves the primary interface attached to Linux. Only confirm after checking the ENA report, four receiving PIDs, trusted clock, routes and SSH from another connection. Confirmation checks the current systemd invocation, worker identities, capabilities and descriptors. It cancels rollback only for safe VFIO. The service is transient, with restart on failure after 1 s and a limit of four starts per 120 s. Repeat the checks and launch after reboot.
+A root-owned rollback copy and a **180 s** systemd timer precede any driver change. The script reserves 128 additional 2 MiB pages on the ENA node and grants access to the secondary VFIO group. It leaves the primary interface attached to Linux. Only confirm after checking the ENA report, four receiving PIDs, trusted clock, routes and SSH. Confirmation checks the binding mode, current systemd invocation, parent thread privileges, worker identities, capabilities and descriptors. Confirmation cancels the timer. The service is transient, with restart on failure after 1 s and a limit of four starts per 120 s. After confirmation the binding remains in place until rollback or reboot, even if the restart budget is exhausted. Repeat the checks and launch after reboot.
 
 To stop and restore the machine at any time, including after confirmation, run the following.
 
@@ -81,9 +81,26 @@ bash dpdk.sh check "$cfg"
 
 Rollback stops the service, clears the device override, reprobes ENA, restores the reserved pages when unchanged by another operator and unloads newly loaded VFIO modules if unused. It checks addresses, routes and source rules over four consecutive samples. On failure inspect `networkctl status`, the secondary PCI driver and the journal, then retry rollback. Preserve `/run/unhuman-dpdk` until rollback succeeds. If the checkout is unavailable, run `sudo bash /run/unhuman-dpdk/Rollback.sh rollback` while that copy exists.
 
+### Continuous operation without IOMMU
+
+Use this only on a dedicated VM whose operator accepts unisolated DMA. A faulty or compromised device or driver can corrupt the guest or read its memory, including B2 credentials. Restrict the B2 key to the intended bucket. The kernel flag is global and taint can persist until reboot. Use this mode only when VFIO is unloaded and the secondary lacks an IOMMU group. The flag must match at each step. A temporary trial cannot be promoted.
+
+```bash
+cfg="$HOME/.config/ubdp/LinuxFullDpdk.json"
+mode=--accept-unsafe-noiommu
+bash dpdk.sh check "$cfg"
+sudo bash dpdk.sh bind "$cfg" "$mode"
+bash dpdk.sh run "$cfg" "$mode"
+sudo bash dpdk.sh status
+sudo journalctl -u unhuman-dpdk.service -n 100 --no-pager
+sudo bash dpdk.sh confirm "$cfg" "$mode"
+```
+
+No-IOMMU startup grants `CAP_SYS_RAWIO` for VFIO and `CAP_SYS_ADMIN` for [physical frame numbers](https://docs.kernel.org/admin-guide/mm/pagemap.html). After port initialization the primary clears capabilities across its threads using [libpsx](https://man7.org/linux/man-pages/man3/psx_syscall.3.html) 2.72 or later from `libcap-devel`. Only then do controllers, snapshots and spool recovery start. The primary retains its VFIO mappings and the VM remains exposed to DMA. Each service restart repeats initialization. Use `sudo bash dpdk.sh rollback` to stop collection, turn off unsafe VFIO and restore ENA. No boot setting changes.
+
 ### Temporary no-IOMMU diagnostic
 
-This is a separate, explicitly authorized experiment on an isolated test VM. VFIO without IOMMU permits unrestricted DMA into host memory. The primary process requires `CAP_SYS_RAWIO` and `CAP_SYS_ADMIN` for this trial. Kernel taint can persist until reboot. Do not expose credentials or unrelated services to this mode. There is no production confirmation path for it.
+Use a credential-free local JSON configuration on a dedicated test VM. The same DMA risk applies. The diagnostic refuses cloud output and confirmation.
 
 ```bash
 umask 077

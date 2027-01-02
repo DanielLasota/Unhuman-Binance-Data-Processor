@@ -42,11 +42,42 @@ driverFor() {
     basename "$driver"
 }
 
-isolatedGroup() {
+singleMember() {
     local pci=$1
-    [[ -L $pci/iommu_group && (! -e $unsafeFile || $(cat "$unsafeFile") == N) ]] || return 1
     local -a devices=("$pci"/iommu_group/devices/*)
-    [[ ${#devices[@]} == 1 && ${devices[0]} -ef $pci ]]
+    [[ -L $pci/iommu_group && ${#devices[@]} == 1 && ${devices[0]} -ef $pci ]]
+}
+
+isolatedGroup() {
+    singleMember "$1" && [[ (! -e $unsafeFile || $(cat "$unsafeFile") == N) &&
+        (! -e $1/iommu_group/name || $(cat "$1/iommu_group/name") != vfio-noiommu) ]]
+}
+
+vfioGroup() {
+    local pci=$1 mode=$2 group
+    group=$(basename "$(readlink -e "$pci/iommu_group")")
+    [[ $group =~ ^[0-9]+$ ]] || fail "Invalid VFIO group"
+    case $mode in
+        safe) isolatedGroup "$pci" || fail "Unsafe VFIO state or changed IOMMU membership" ;;
+        temporary|noiommu)
+            singleMember "$pci" && [[ $(cat "$unsafeFile") == Y &&
+                $(cat "$pci/iommu_group/name") == vfio-noiommu ]] || fail "Unexpected no-IOMMU group"
+            group="noiommu-$group"
+            ;;
+        *) fail "Unknown VFIO mode" ;;
+    esac
+    [[ -c /dev/vfio/$group && -c /dev/vfio/vfio ]] || fail "VFIO group device missing"
+    echo "$group"
+}
+
+deploymentMode() {
+    if [[ $# == 2 && -n $2 ]]; then
+        echo safe
+    elif [[ $# == 3 && -n $2 && $3 == --accept-unsafe-noiommu ]]; then
+        echo noiommu
+    else
+        fail "Supply a configuration path and optionally --accept-unsafe-noiommu"
+    fi
 }
 
 identity() {
@@ -259,8 +290,9 @@ rollback() {
     if [[ $(systemctl show unhuman-dpdk.service -p LoadState --value) != not-found ]]; then
         systemctl stop unhuman-dpdk.service
     fi
-    if [[ "$mode" == temporary && -f "$unsafeFile" ]]; then
+    if [[ ($mode == temporary || $mode == noiommu) && -f $unsafeFile ]]; then
         echo 0 > "$unsafeFile"
+        [[ $(cat "$unsafeFile") == N ]] || fail "Cannot disable unsafe VFIO"
     fi
     local pci="/sys/bus/pci/devices/$bdf"
     driver=$(driverFor "$bdf" || true)
@@ -321,9 +353,9 @@ bindNic() {
     local mode=$1 uid=${SUDO_UID:?Use sudo from the application account}
     [[ "$uid" != 0 ]] || fail "Run from a non-root application account"
     if [[ -f $state/device ]]; then
-        [[ "$mode" == safe ]] || fail "Existing state requires rollback"
-        requireBound safe
-        echo "Already bound. Existing rollback deadline remains unchanged."
+        [[ $mode == safe || $mode == noiommu ]] || fail "Existing state requires rollback"
+        requireBound "$mode"
+        echo "Already bound. Existing rollback state remains unchanged."
         return
     fi
     [[ -n ${2:-} ]] || fail "Supply an explicit configuration path for binding"
@@ -331,12 +363,14 @@ bindNic() {
         fail "Existing service requires inspection"
     preflight
     local pci="/sys/bus/pci/devices/$bdf" group module originalPages pages counter
-    if [[ $mode == temporary ]]; then
-        [[ ! -L $pci/iommu_group && ! -d /sys/module/vfio ]] || fail "Trial requires unused VFIO and absent IOMMU"
-        echo "Temporary VFIO no-IOMMU: DMA is unisolated, kernel taint can persist until reboot"
-    else
-        isolatedGroup "$pci" || fail "Production requires a dedicated IOMMU group and safe VFIO"
-    fi
+    case $mode in
+        safe) isolatedGroup "$pci" || fail "Default binding requires a dedicated IOMMU group and safe VFIO" ;;
+        temporary|noiommu)
+            [[ ! -L $pci/iommu_group && ! -d /sys/module/vfio ]] || fail "Require unused VFIO and absent IOMMU"
+            echo "WARNING: VFIO no-IOMMU ($mode), DMA is unisolated, kernel taint can persist until reboot"
+            ;;
+        *) fail "Unknown binding mode" ;;
+    esac
     counter=$(pageCounter "$bdf")
     originalPages=$(cat "$counter")
     pages=$((originalPages + 128))
@@ -360,8 +394,10 @@ bindNic() {
     [[ $(cat "$state/pages") == "$pages" ]] || fail "Hugepage reservation incomplete"
     install -d -m 700 -o "$uid" "$huge"
     modprobe vfio-pci
-    if [[ $mode == temporary ]]; then
+    if [[ $mode != safe ]]; then
+        [[ ! -L $pci/iommu_group && $(cat "$unsafeFile") == N ]] || fail "Unexpected VFIO module options or IOMMU"
         echo 1 > "$unsafeFile"
+        [[ $(cat "$unsafeFile") == Y ]] || fail "Cannot enable no-IOMMU"
     else
         isolatedGroup "$pci" || fail "Check VFIO module options and IOMMU membership"
     fi
@@ -373,11 +409,7 @@ bindNic() {
     echo "$bdf" > /sys/bus/pci/drivers_probe
     udevadm settle --timeout=10
     [[ $(driverFor "$bdf") == vfio-pci ]] || fail "VFIO binding failed"
-    [[ $mode == temporary ]] || isolatedGroup "$pci" || fail "Unsafe group after binding"
-    group=$(basename "$(readlink -f "$pci/iommu_group")")
-    [[ "$group" =~ ^[0-9]+$ ]] || fail "Invalid VFIO group"
-    [[ $mode == safe ]] || group="noiommu-$group"
-    [[ -c /dev/vfio/$group && -c /dev/vfio/vfio ]] || fail "VFIO group device missing"
+    group=$(vfioGroup "$pci" "$mode")
     setfacl -m "u:$uid:rw" "/dev/vfio/$group"
     [[ $(ip -j -4 route get 1.1.1.1 | jq -er '.[0].dev') == "$primary" &&
         ! -d /sys/class/net/$data && $(deviceFor "$kernelBdf") == "$primary" ]] || fail "Primary route changed"
@@ -395,9 +427,8 @@ requireBound() {
         $(ip -j -4 route get 1.1.1.1 | jq -er '.[0].dev') == "$(deviceFor "$kernelBdf")" &&
         $(sha256sum < "$cfg" | cut -d' ' -f1) == "$(cat "$state/configHash")" ]] ||
         fail "Unexpected binding, account, configuration or primary route"
-    if [[ $expected == safe ]]; then
-        isolatedGroup "/sys/bus/pci/devices/$bdf" || fail "Unsafe VFIO state or changed IOMMU membership"
-    else
+    vfioGroup "/sys/bus/pci/devices/$bdf" "$expected" >/dev/null
+    if [[ $expected == temporary || ! -f $state/confirmed ]]; then
         systemctl is-active --quiet "$timer.timer" || fail "No active rollback timer"
     fi
 }
@@ -416,6 +447,12 @@ trialConfig() {
         ([.instruments[] | if type=="array" then . else .pairs end | length] | add)<=2))' >/dev/null
 }
 
+unprivileged() {
+    awk '/^Cap(Inh|Prm|Eff|Amb):/ && $2 ~ /^0+$/ {count++}
+        /^NoNewPrivs:/ && $2=="1" {locked++}
+        END {exit !(locked && locked==ARGC-1 && count==4*locked)}' "$@"
+}
+
 verifyReceivers() {
     local invocation group parent pid lane clients status descriptor target
     systemctl is-active --quiet unhuman-dpdk.service
@@ -424,6 +461,7 @@ verifyReceivers() {
     parent=$(systemctl show unhuman-dpdk.service -p MainPID --value)
     [[ $invocation =~ ^[a-f0-9]{32}$ && $group == /* && $parent =~ ^[1-9][0-9]*$ ]] ||
         fail "Missing service invocation"
+    unprivileged /proc/"$parent"/task/*/status || fail "Check parent thread privileges"
     clients=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat | receivingClients)
     [[ $(awk '{print $1}' <<<"$clients" | sort -u | paste -sd, -) == 0,1,2,3 ]] ||
         fail "Four active lanes must have published data before disarming rollback"
@@ -432,8 +470,7 @@ verifyReceivers() {
         grep -qx "$pid" "/sys/fs/cgroup$group/cgroup.procs" &&
             grep -Eq "^PPid:[[:space:]]+$parent$" "$status" &&
             grep -Eq '^Name:[[:space:]]+UnhumanClient$' "$status" &&
-            grep -Eq '^CapEff:[[:space:]]+0+$' "$status" &&
-            grep -Eq '^NoNewPrivs:[[:space:]]+1$' "$status" ||
+            unprivileged "$status" ||
             fail "Check process identity and privileges for Client $lane"
         for descriptor in /proc/"$pid"/fd/*; do
             target=$(readlink "$descriptor") || fail "Cannot inspect Client $lane"
@@ -475,6 +512,10 @@ audit() {
     lscpu -e
     cat /sys/devices/system/clocksource/clocksource0/current_clocksource
     printf 'Kernel taint = %s\n' "$(cat /proc/sys/kernel/tainted)"
+    if [[ -r $state/device ]]; then
+        awk '{print "Binding", $1, "mode=" $4}' "$state/device"
+        if [[ -f $state/confirmed ]]; then echo "Binding confirmed"; else echo "Rollback pending"; fi
+    fi
     if [[ -f $unsafeFile ]]; then printf 'VFIO no-IOMMU = %s\n' "$(cat "$unsafeFile")"; fi
     if [[ -x "$lab/venv/bin/meson" ]]; then
         PKG_CONFIG_PATH="$lab/install/lib/pkgconfig" pkg-config --modversion libdpdk || true
@@ -520,9 +561,13 @@ case ${1:-status} in
         checkConfig
         preflight
         isolatedGroup "/sys/bus/pci/devices/$bdf" ||
-            echo "Production blocked. Verify dedicated IOMMU group and safe VFIO as root." >&2
+            echo "Default binding blocked. Verify dedicated IOMMU group and safe VFIO as root." >&2
         ;;
-    bind) requireRoot; bindNic safe "${2:-}" ;;
+    bind)
+        mode=$(deploymentMode "$@")
+        requireRoot
+        bindNic "$mode" "$cfg"
+        ;;
     bind-trial)
         [[ ${3:-} == --temporary-unsafe-noiommu ]] || fail "Explicit temporary no-IOMMU authorization required"
         requireRoot
@@ -535,11 +580,17 @@ case ${1:-status} in
         if systemctl is-active --quiet unhuman-dpdk.service; then inspectBar "$(jq -er .dpdk_nic.pci "$cfg")"; fi
         ;;
     confirm)
+        mode=$(deploymentMode "$@")
         requireRoot
-        requireBound safe
+        requireBound "$mode"
         verifyReceivers
         inspectBar "$(jq -er .dpdk_nic.pci "$cfg")"
-        systemctl stop "$timer.timer"
+        if [[ ! -f $state/confirmed ]]; then
+            systemctl stop "$timer.timer"
+            ! systemctl is-active --quiet "$timer.service" || fail "Rollback already started"
+            touch "$state/confirmed"
+        fi
+        echo "Confirmed $mode binding. Use rollback to stop and restore ENA."
         ;;
     run|trial)
         [[ $EUID != 0 ]] || fail "Use the unprivileged application account"
@@ -558,13 +609,16 @@ case ${1:-status} in
                 fail "Trial requires local JSON and at most two symbols for a snapshot test"
             sudo bash "$project/dpdk.sh" bind-trial "$cfg" "$3"
             trap 'sudo bash "$project/dpdk.sh" rollback' EXIT
-            sudo bash "$project/dpdk.sh" verify-bound "$cfg" temporary
-            options=(--pipe --wait --property='AmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN'
-                --property='CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN'
-                --property=RuntimeMaxSec=50s --property=TimeoutStopSec=10s)
+            mode=temporary
+            options=(--pipe --wait --property=RuntimeMaxSec=50s --property=TimeoutStopSec=10s)
             program=(/usr/bin/timeout --foreground --preserve-status --kill-after=8s 35s "$binary" "$cfg")
         else
-            sudo bash "$project/dpdk.sh" verify-bound "$cfg" safe
+            mode=$(deploymentMode "$@")
+        fi
+        sudo bash "$project/dpdk.sh" verify-bound "$cfg" "$mode"
+        if [[ $mode != safe ]]; then
+            options+=(--property='AmbientCapabilities=CAP_SYS_RAWIO CAP_SYS_ADMIN'
+                --property='CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN')
         fi
         launch=(sudo systemd-run --uid="$(id -u)" --gid="$(id -g)" --unit=unhuman-dpdk --collect \
             --working-directory="$project/bin" --property=CPUAffinity="$cpu" --property=LimitMEMLOCK=infinity \
@@ -583,5 +637,5 @@ case ${1:-status} in
             "${launch[@]}"
         fi
         ;;
-    *) fail "Usage: dpdk.sh install|build|init|audit|check|bind|run|confirm|rollback|trial [config]" ;;
+    *) fail "Usage: dpdk.sh install|build|init|audit|check|bind|run|confirm|rollback|trial [config] [mode flag]" ;;
 esac
