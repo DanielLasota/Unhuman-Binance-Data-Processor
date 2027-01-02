@@ -42,6 +42,13 @@ driverFor() {
     basename "$driver"
 }
 
+isolatedGroup() {
+    local pci=$1
+    [[ -L $pci/iommu_group && (! -e $unsafeFile || $(cat "$unsafeFile") == N) ]] || return 1
+    local -a devices=("$pci"/iommu_group/devices/*)
+    [[ ${#devices[@]} == 1 && ${devices[0]} -ef $pci ]]
+}
+
 identity() {
     local name=$1 bdf mac addr
     bdf=$(basename "$(readlink -f "/sys/class/net/$name/device")")
@@ -314,11 +321,8 @@ bindNic() {
     local mode=$1 uid=${SUDO_UID:?Use sudo from the application account}
     [[ "$uid" != 0 ]] || fail "Run from a non-root application account"
     if [[ -f $state/device ]]; then
-        local saved previous
-        read -r saved _ _ previous _ < "$state/device"
-        [[ "$mode" == safe && "$previous" == safe && "$saved" == "$(jq -er .dpdk_nic.pci "$cfg")" &&
-            $(driverFor "$saved") == vfio-pci && $(stat -c %u "$huge") == "$uid" ]] ||
-            fail "Existing state requires rollback"
+        [[ "$mode" == safe ]] || fail "Existing state requires rollback"
+        requireBound safe
         echo "Already bound. Existing rollback deadline remains unchanged."
         return
     fi
@@ -331,9 +335,7 @@ bindNic() {
         [[ ! -L $pci/iommu_group && ! -d /sys/module/vfio ]] || fail "Trial requires unused VFIO and absent IOMMU"
         echo "Temporary VFIO no-IOMMU: DMA is unisolated, kernel taint can persist until reboot"
     else
-        [[ -L $pci/iommu_group ]] || fail "No IOMMU group, safe binding unavailable"
-        [[ $(find -L "$pci/iommu_group/devices" -mindepth 1 -maxdepth 1 | wc -l) == 1 ]] || fail "IOMMU group shared"
-        [[ ! -e $unsafeFile || $(cat "$unsafeFile") == N ]] || fail "Unsafe VFIO was already enabled"
+        isolatedGroup "$pci" || fail "Production requires a dedicated IOMMU group and safe VFIO"
     fi
     counter=$(pageCounter "$bdf")
     originalPages=$(cat "$counter")
@@ -360,6 +362,8 @@ bindNic() {
     modprobe vfio-pci
     if [[ $mode == temporary ]]; then
         echo 1 > "$unsafeFile"
+    else
+        isolatedGroup "$pci" || fail "Check VFIO module options and IOMMU membership"
     fi
     [[ $(driverFor "$bdf") == ena && $(deviceFor "$kernelBdf") == "$primary" ]] || fail "ENI changed"
     checkSessions
@@ -369,6 +373,7 @@ bindNic() {
     echo "$bdf" > /sys/bus/pci/drivers_probe
     udevadm settle --timeout=10
     [[ $(driverFor "$bdf") == vfio-pci ]] || fail "VFIO binding failed"
+    [[ $mode == temporary ]] || isolatedGroup "$pci" || fail "Unsafe group after binding"
     group=$(basename "$(readlink -f "$pci/iommu_group")")
     [[ "$group" =~ ^[0-9]+$ ]] || fail "Invalid VFIO group"
     [[ $mode == safe ]] || group="noiommu-$group"
@@ -391,8 +396,7 @@ requireBound() {
         $(sha256sum < "$cfg" | cut -d' ' -f1) == "$(cat "$state/configHash")" ]] ||
         fail "Unexpected binding, account, configuration or primary route"
     if [[ $expected == safe ]]; then
-        [[ -L /sys/bus/pci/devices/$bdf/iommu_group && (! -e $unsafeFile || $(cat "$unsafeFile") == N) ]] ||
-            fail "Unsafe VFIO state"
+        isolatedGroup "/sys/bus/pci/devices/$bdf" || fail "Unsafe VFIO state or changed IOMMU membership"
     else
         systemctl is-active --quiet "$timer.timer" || fail "No active rollback timer"
     fi
@@ -512,7 +516,12 @@ case ${1:-status} in
         buildDpdk
         bash "$project/scripts/BuildLinux.sh" "${2:-Release}"
         ;;
-    check) checkConfig; preflight ;;
+    check)
+        checkConfig
+        preflight
+        isolatedGroup "/sys/bus/pci/devices/$bdf" ||
+            echo "Production blocked. Verify dedicated IOMMU group and safe VFIO as root." >&2
+        ;;
     bind) requireRoot; bindNic safe "${2:-}" ;;
     bind-trial)
         [[ ${3:-} == --temporary-unsafe-noiommu ]] || fail "Explicit temporary no-IOMMU authorization required"

@@ -65,7 +65,9 @@ sudo journalctl -u unhuman-dpdk.service -n 100 --no-pager
 sudo bash dpdk.sh confirm "$cfg"
 ```
 
-Before unbinding, the script checks the real primary route, IMDS device numbers, both NIC identities, CPU mapping, active TCP sessions and source routing. A root-owned rollback copy and a **180 s** systemd timer precede any driver change. The script reserves 128 additional 2 MiB pages on the ENA node and grants access to the secondary VFIO group. It leaves the primary interface attached to Linux. Only confirm after checking the ENA report, four receiving PIDs, trusted clock, routes and SSH from another connection. Confirmation checks the current systemd invocation, worker identities, capabilities and descriptors. It cancels rollback only for safe VFIO. The service is transient, with restart on failure after 1 s and a limit of four starts per 120 s. Repeat the checks and launch after reboot.
+Before unbinding, the script checks the real primary route, IMDS device numbers, both NIC identities, CPU mapping, active TCP sessions and source routing. The unprivileged `check` reports a production block separately so that it can also validate a trial configuration. Root verifies that the sole IOMMU group member is the chosen secondary PCI function and unsafe VFIO is disabled. Production repeats the check after loading VFIO, after binding, on reuse, on launch and on confirmation.
+
+A root-owned rollback copy and a **180 s** systemd timer precede any driver change. The script reserves 128 additional 2 MiB pages on the ENA node and grants access to the secondary VFIO group. It leaves the primary interface attached to Linux. Only confirm after checking the ENA report, four receiving PIDs, trusted clock, routes and SSH from another connection. Confirmation checks the current systemd invocation, worker identities, capabilities and descriptors. It cancels rollback only for safe VFIO. The service is transient, with restart on failure after 1 s and a limit of four starts per 120 s. Repeat the checks and launch after reboot.
 
 To stop and restore the machine at any time, including after confirmation, run the following.
 

@@ -7,7 +7,7 @@ Unhuman is a Linux x86-64 Binance data sink. Start with the [deployment and arch
 | Concern | Entry point | Contract |
 | --- | --- | --- |
 | Startup and shutdown | [Main.cpp](bin/Main.cpp), [DataSinkFacade.cpp](data_sink/DataSinkFacade.cpp) | Exactly one JSON path. SIGINT/SIGTERM request stop. The facade owns worker lifetimes and the first explicit failure. Internal child exec uses a separate argument shape. |
-| Hardware and host | [dpdk.sh](dpdk.sh), [Dpdk.cpp](core/Dpdk.cpp) | Discover two ENAs, verify route and IMDS roles, arm rollback, bind only device 1. One EAL primary owns one port. Hardware RX timestamps are mandatory. |
+| Hardware and host | [dpdk.sh](dpdk.sh), [Dpdk.cpp](core/Dpdk.cpp) | Discover two ENAs, verify route and IMDS roles, arm rollback, bind only device 1. Production rechecks sole IOMMU group ownership and safe VFIO through confirmation. One EAL primary owns one port. Hardware RX timestamps are mandatory. |
 | Connections | [StreamSrv.cpp](core/StreamSrv.cpp), [Client.cpp](core/Client.cpp), [URLFactory.cpp](core/URLFactory.cpp) | Fixed Spot and USD-M subscriptions, raw trade and 100 ms depth, controller per configured stream, one child process per connection. |
 | TCP and TLS | [Tcp.cpp](core/Tcp.cpp), [lwipopts.h](core/lwip/lwipopts.h), [Ws.cpp](core/Ws.cpp) | Raw lwIP API, nonblocking OpenSSL BIO, HTTP upgrade and bounded WS parser. No sockets in the worker. |
 | Publication | [SharedMemory.hpp](core/SharedMemory.hpp), [PacketLink.hpp](core/PacketLink.hpp), [SRB.hpp](core/SRB.hpp), [SRB.cpp](core/SRB.cpp) | Preallocated shared storage. Distinct RX, TX and record rings, with one writer and one reader each. |

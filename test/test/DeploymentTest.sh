@@ -3,6 +3,36 @@ set -Eeuo pipefail
 
 source ./dpdk.sh
 
+(
+    fixture=$(mktemp -d)
+    pci=$fixture/secondary
+    members=$fixture/group/devices
+    unsafeFile=$fixture/unsafe
+    cleanupGroup() {
+        for path in "$pci/iommu_group" "$members/device0" "$members/device1" "$unsafeFile"; do
+            if [[ -L $path || -f $path ]]; then unlink "$path"; fi
+        done
+        rmdir "$members" "$fixture/group" "$pci" "$fixture/primary" "$fixture"
+    }
+    trap cleanupGroup EXIT
+    mkdir -p "$pci" "$members" "$fixture/primary"
+    if isolatedGroup "$pci"; then exit 1; fi
+    ln -s "$fixture/group" "$pci/iommu_group"
+    if isolatedGroup "$pci"; then exit 1; fi
+    ln -s "$fixture/primary" "$members/device0"
+    if isolatedGroup "$pci"; then exit 1; fi
+    ln -s "$pci" "$members/device1"
+    if isolatedGroup "$pci"; then exit 1; fi
+    unlink "$members/device0"
+    isolatedGroup "$pci"
+    echo N > "$unsafeFile"
+    isolatedGroup "$pci"
+    echo Y > "$unsafeFile"
+    if isolatedGroup "$pci"; then exit 1; fi
+    : > "$unsafeFile"
+    if isolatedGroup "$pci"; then exit 1; fi
+)
+
 topology() {
     local sockets=$1 cores=$2 siblings=$3 i j k id=0
     for ((k=0; k<siblings; k++)); do
